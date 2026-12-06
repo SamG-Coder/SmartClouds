@@ -1,0 +1,17 @@
+<Project>
+
+  <!-- Central package management: versions live here, projects only list package names. -->
+  <PropertyGroup>
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <SilkNetVersion>2.23.0</SilkNetVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageVersion Include="Silk.NET.Vulkan" Version="$(SilkNetVersion)" />
+    <PackageVersion Include="Silk.NET.Vulkan.Extensions.KHR" Version="$(SilkNetVersion)" />
+    <PackageVersion Include="Silk.NET.Vulkan.Extensions.EXT" Version="$(SilkNetVersion)" />
+    <PackageVersion Include="Silk.NET.Windowing.Glfw" Version="$(SilkNetVersion)" />
+    <PackageVersion Include="Silk.NET.Input.Glfw" Version="$(SilkNetVersion)" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,19 @@
+# Build output (see Directory.Build.props: everything goes to /artifacts)
+artifacts/
+bin/
+obj/
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# Runtime output
+screenshot-*.png
+*.rdc
+
+# Private: reference photos and the photo-versus-render overlays stay on the local machine.
+# Only in-game renders (docs/images) are published.
+docs/reference/
+docs/comparison/

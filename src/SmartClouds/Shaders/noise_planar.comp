@@ -1,0 +1,37 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Generates the 512^2 PLANAR noise (run once at start-up): four unrelated 2D patterns used by
+// the weather map and the high cloud layer.
+//   R = Perlin fBm, 4 cells per repeat   - broad, soft variation
+//   G = Worley, 32 cells per repeat      - many small packed cells (ripples)
+//   B = Perlin fBm, 16 cells per repeat  - fine variation (fibres)
+//   A = Perlin fBm, 2 cells per repeat   - very broad variation (regions)
+// Perlin channels are remapped so that 0.5 is the mean.
+
+#include "include/common.glsl"
+#include "include/noise_generation.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba8) uniform writeonly image2D outNoise;
+
+// Each channel is a different slice through 3D noise so the patterns are independent.
+float perlinSlice(vec2 uv, float slice, float frequency, int octaves)
+{
+    return saturate(0.5 + 0.5 * perlinFbm(vec3(uv, slice), frequency, octaves));
+}
+
+void main()
+{
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv = (vec2(texel) + 0.5) / vec2(imageSize(outNoise));
+
+    vec3 cellPoint = vec3(uv, 0.37);
+    float cells = saturate(0.7 * worleyNoise(cellPoint * 32.0, 32.0) + 0.3 * worleyNoise(cellPoint * 64.0, 64.0));
+
+    imageStore(outNoise, texel, vec4(
+        perlinSlice(uv, 0.13, 4.0, 6),
+        cells,
+        perlinSlice(uv, 0.61, 16.0, 5),
+        perlinSlice(uv, 0.83, 2.0, 5)));
+}

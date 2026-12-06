@@ -1,0 +1,75 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Wraps the cloudy parts of the weather map in boxes, one per grid cell, for the ray-tracing
+// hardware (see Rendering/Resources/CloudBoxScene.cs). A ray traced through the resulting
+// acceleration structure is told which boxes it crosses, so the path tracer only samples the cloud
+// density where there can be cloud and skips clear sky in one jump.
+//
+// One box per cell of a GRID x GRID grid laid over one repeat of the weather map:
+//   horizontally the cell itself; vertically from the cloud base up to as high as the tallest
+//   cloud type in the cell reaches. Cells without coverage get a box marked "inactive".
+//
+// Boxes are in "box space": cloud space (world x, altitude, world z) divided by the weather tile,
+// so one repeat of the weather is the unit square and the scene does not depend on the tile size.
+
+#include "include/frame.glsl"
+#include "include/cloud_profile.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) uniform sampler2D weatherMap;
+
+// Six floats per box (min then max), the layout the acceleration structure build reads.
+struct CloudBox
+{
+    float minX, minY, minZ;
+    float maxX, maxY, maxZ;
+};
+layout(set = 1, binding = 1, std430) writeonly buffer CloudBoxes
+{
+    CloudBox boxes[];
+} cloudBoxes;
+
+const int GRID = 256; // must match CloudBoxScene.GridSize
+
+void main()
+{
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 mapSize = textureSize(weatherMap, 0);
+    int texelsPerCell = mapSize.x / GRID;
+
+    // The cloud shader samples the map with bilinear filtering, so a point inside the cell can be
+    // influenced by one texel beyond each edge. Take the maximum over all of them.
+    float coverage = 0.0;
+    float type = 0.0;
+    for (int y = -1; y <= texelsPerCell; y++)
+    {
+        for (int x = -1; x <= texelsPerCell; x++)
+        {
+            ivec2 texel = (cell * texelsPerCell + ivec2(x, y) + mapSize) % mapSize;
+            vec2 weather = texelFetch(weatherMap, texel, 0).rg;
+            coverage = max(coverage, weather.r);
+            type = max(type, weather.g);
+        }
+    }
+
+    float tile = frame.weather.z;
+    float base = frame.cloudLayer.x;
+    float top = mix(base, frame.cloudLayer.y, cloudTopFraction(type));
+
+    CloudBox box;
+    box.minX = float(cell.x) / float(GRID);
+    box.minZ = float(cell.y) / float(GRID);
+    box.maxX = float(cell.x + 1) / float(GRID);
+    box.maxZ = float(cell.y + 1) / float(GRID);
+    box.minY = base / tile;
+    box.maxY = top / tile;
+
+    if (coverage < CLOUD_MIN_COVERAGE)
+    {
+        box.minX = uintBitsToFloat(0x7FC00000u); // NaN in the first component marks a box as inactive
+    }
+
+    cloudBoxes.boxes[cell.y * GRID + cell.x] = box;
+}

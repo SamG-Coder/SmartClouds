@@ -1,0 +1,56 @@
+<Project>
+
+  <!--
+    Compiles every GLSL stage file under <project>/Shaders to SPIR-V with glslc (Vulkan SDK)
+    and embeds the result in the assembly, so the Native AOT executable needs no loose shader files.
+
+      Shaders/clouds.frag  ->  embedded resource "clouds.frag.spv"
+
+    *.glsl files are include-only: they are never compiled on their own, but editing one
+    recompiles every stage. Override the compiler with -p:GlslcPath=... if it is not found.
+  -->
+
+  <PropertyGroup>
+    <GlslcPath Condition="'$(GlslcPath)' == '' and '$(VULKAN_SDK)' != '' and $([MSBuild]::IsOSPlatform('Windows'))">$(VULKAN_SDK)\Bin\glslc.exe</GlslcPath>
+    <GlslcPath Condition="'$(GlslcPath)' == '' and '$(VULKAN_SDK)' != ''">$(VULKAN_SDK)/bin/glslc</GlslcPath>
+    <GlslcPath Condition="'$(GlslcPath)' == ''">glslc</GlslcPath>
+
+    <!-- Debug keeps names/lines for RenderDoc; Release optimises. -->
+    <GlslcFlags Condition="'$(GlslcFlags)' == '' and '$(Configuration)' == 'Debug'">-g</GlslcFlags>
+    <GlslcFlags Condition="'$(GlslcFlags)' == ''">-O</GlslcFlags>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ShaderSource Include="Shaders\**\*.vert;Shaders\**\*.frag;Shaders\**\*.comp" />
+    <ShaderInclude Include="Shaders\**\*.glsl" />
+  </ItemGroup>
+
+  <Target Name="_ResolveShaderOutputs">
+    <ItemGroup>
+      <_ShaderToCompile Include="@(ShaderSource)">
+        <SpvFile>$(IntermediateOutputPath)shaders\%(Filename)%(Extension).spv</SpvFile>
+        <ResourceName>%(Filename)%(Extension).spv</ResourceName>
+      </_ShaderToCompile>
+    </ItemGroup>
+  </Target>
+
+  <!-- Batched per shader: only stages whose inputs changed are recompiled. -->
+  <Target Name="CompileShaders"
+          DependsOnTargets="_ResolveShaderOutputs"
+          Inputs="@(_ShaderToCompile);@(ShaderInclude);$(MSBuildThisFileFullPath)"
+          Outputs="%(_ShaderToCompile.SpvFile)">
+    <MakeDir Directories="$(IntermediateOutputPath)shaders" />
+    <Exec Command="&quot;$(GlslcPath)&quot; --target-env=vulkan1.3 $(GlslcFlags) -I &quot;$(MSBuildProjectDirectory)\Shaders&quot; -o &quot;%(_ShaderToCompile.SpvFile)&quot; &quot;%(_ShaderToCompile.FullPath)&quot;" />
+  </Target>
+
+  <Target Name="EmbedShaders" DependsOnTargets="CompileShaders" BeforeTargets="BeforeBuild">
+    <ItemGroup>
+      <EmbeddedResource Include="%(_ShaderToCompile.SpvFile)"
+                        LogicalName="%(_ShaderToCompile.ResourceName)"
+                        WithCulture="false"
+                        Type="Non-Resx" />
+      <FileWrites Include="%(_ShaderToCompile.SpvFile)" />
+    </ItemGroup>
+  </Target>
+
+</Project>
