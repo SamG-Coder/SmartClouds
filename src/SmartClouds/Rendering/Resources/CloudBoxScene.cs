@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 
 namespace SmartClouds.Rendering.Resources;
 
@@ -65,7 +65,7 @@ internal sealed unsafe class CloudBoxScene : IDisposable
             new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.ComputeBit),
             new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.ComputeBit));
         _layout = PipelineFactory.CreateLayout(ctx, frameLayout, _setLayout);
-        _pipeline = PipelineFactory.CreateCompute(ctx, _layout, ShaderLibrary.Load("cloud_boxes.comp.spv"));
+        _pipeline = PipelineFactory.CreateCompute(ctx, _layout, CloudShaders.Load("cloud_boxes.comp.spv"));
 
         _set = Descriptors.Allocate(ctx, _setLayout);
         Descriptors.WriteSampledImage(ctx, _set, 0, weatherMap, ctx.Samplers.LinearRepeat);

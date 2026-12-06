@@ -1,24 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <!--
+    The sky: atmosphere, volumetric clouds and weather. A module of the SmartCore application;
+    it draws a picture of the sky and works out the light that reaches the ground through it.
+  -->
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <RootNamespace>SmartClouds</RootNamespace>
     <AssemblyName>SmartClouds</AssemblyName>
-  </PropertyGroup>
-
-  <!-- Native AOT: `dotnet publish -c Release` produces a single native executable. -->
-  <PropertyGroup>
-    <PublishAot>true</PublishAot>
-    <InvariantGlobalization>true</InvariantGlobalization>
-    <OptimizationPreference>Speed</OptimizationPreference>
+    <IsAotCompatible>true</IsAotCompatible>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="Silk.NET.Vulkan" />
-    <PackageReference Include="Silk.NET.Vulkan.Extensions.KHR" />
-    <PackageReference Include="Silk.NET.Vulkan.Extensions.EXT" />
-    <PackageReference Include="Silk.NET.Windowing.Glfw" />
-    <PackageReference Include="Silk.NET.Input.Glfw" />
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
   </ItemGroup>
 
   <!-- GLSL -> SPIR-V -> embedded resources. -->

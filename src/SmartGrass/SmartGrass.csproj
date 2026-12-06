@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The lawn: grass, thatch and weeds grown blade by blade on the GPU. A module of the SmartCore
+    application; it draws the ground and everything on it in front of a picture of the sky, lit
+    by whatever light it is told reaches the ground.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartGrass</RootNamespace>
+    <AssemblyName>SmartGrass</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

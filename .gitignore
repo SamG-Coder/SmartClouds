@@ -17,3 +17,5 @@ screenshot-*.png
 # Only in-game renders (docs/images) are published.
 docs/reference/
 docs/comparison/
+docs/grass/reference/
+docs/grass/comparison/

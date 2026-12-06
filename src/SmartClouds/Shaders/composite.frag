@@ -1,12 +1,13 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-// The final image. For each pixel, back to front:
+// The picture of the sky. For each pixel, back to front:
 //   1. clear sky (from the sky-view lookup table) and the sun's disc
 //   2. the high cloud sheet                         include/high_clouds.glsl
 //   3. the main cloud layer, already rendered by cloud_march.frag or cloud_pathtrace.frag
 //   4. camera glare around the sun
-// then exposure and tone mapping.
+// The result is radiance, not yet a colour for the screen: whoever shows the picture puts the
+// rest of the scene in front of it and applies exposure and tone mapping to both.
 
 #include "include/cloud_resources.glsl"
 
@@ -17,7 +18,6 @@ layout(set = 2, binding = 0) uniform sampler2D cloudLayer;
 #include "include/sky_view.glsl"
 #include "include/high_clouds.glsl"
 #include "include/cloud_output.glsl"
-#include "include/tonemap.glsl"
 
 layout(location = 0) out vec4 outColor;
 
@@ -70,5 +70,5 @@ void main()
 
     color += sunGlare(direction);
 
-    outColor = vec4(tonemap(color, frame.timing.y), 1.0);
+    outColor = vec4(color, 1.0);
 }

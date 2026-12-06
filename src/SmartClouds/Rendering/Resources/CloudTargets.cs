@@ -1,5 +1,5 @@
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 
 namespace SmartClouds.Rendering.Resources;
 

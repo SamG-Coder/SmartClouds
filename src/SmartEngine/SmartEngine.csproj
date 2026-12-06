@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    What everything in this repository is built on: thin wrappers over Vulkan, the frame loop,
+    a fly camera, the sun, and a few small utilities. Knows nothing about clouds or grass.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartEngine</RootNamespace>
+    <AssemblyName>SmartEngine</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Silk.NET.Vulkan" />
+    <PackageReference Include="Silk.NET.Vulkan.Extensions.KHR" />
+    <PackageReference Include="Silk.NET.Vulkan.Extensions.EXT" />
+    <PackageReference Include="Silk.NET.Input.Common" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources (the one shader every renderer shares). -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

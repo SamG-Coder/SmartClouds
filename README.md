@@ -1,7 +1,8 @@
-# Smart Clouds
+# Smart Core
 
-Real-time, dynamic volumetric clouds and sky in C# / .NET 11, compiled ahead of time (Native AOT)
-and drawn with Vulkan 1.3.
+A procedural outdoors in C# / .NET 11, compiled ahead of time (Native AOT) and drawn with Vulkan 1.3:
+a lawn grown blade by blade, under a sky of volumetric clouds, lit by that sky. Nothing in it is a
+stored mesh or a painted texture.
 
 ![.NET 11](https://img.shields.io/badge/.NET-11-512BD4)
 ![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C)
@@ -9,31 +10,46 @@ and drawn with Vulkan 1.3.
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
 ![MIT licence](https://img.shields.io/badge/licence-MIT-blue)
 
-![Broken cloud under a midday sun](docs/images/broken.jpg)
+![A dry lawn under scattered cloud](docs/images/core.jpg)
+
+## What is in it
+
+One application, `SmartCore`, built from two modules that know nothing of each other:
+
+| Module | What it makes | Read more |
+| --- | --- | --- |
+| **Smart Clouds** | The sky: atmosphere, volumetric clouds, weather. It also works out how much sunlight and skylight reaches the ground through the clouds | [src/SmartClouds](src/SmartClouds/README.md) |
+| **Smart Grass** | The lawn: tufts, thatch and weeds, grown on the GPU from a recipe, lit by whatever light it is told reaches the ground | [src/SmartGrass](src/SmartGrass/README.md) |
+
+They share `SmartEngine`, a thin layer over Vulkan.
 
 ## Highlights
 
-- **Physically based sky.** Rayleigh and Mie scattering with ozone, so the blue of midday and the
-  colours of a sunset come from the same model.
-- **Volumetric clouds that read as vapour.** Ray-marched density built from layered noise, with
-  edges that thin out gradually, tear at every scale and trail off into fine wisps.
+- **One light for everything.** The lawn is lit by the same sun and sky that are drawn above it.
+  When a cloud drifts in front of the sun its shadow crosses the grass, the hard little shadows
+  of the blades fade, and the light turns soft and grey.
 - **A sky that moves.** Wind carries the clouds, they build and dissolve, weather blends from one
-  preset to the next over ten seconds, and the sun follows the time of day.
-- **Two renderers.** A fast one (about 240 fps at 1600x900 on an RTX 5080) and a path-traced
-  reference that follows light bounce by bounce, using hardware ray queries to skip empty sky.
-- **Small and self-contained.** Native AOT produces a 3.5 MB executable that needs no .NET runtime.
-- **Readable code.** One class per render pass, one topic per shader include, and dependencies
-  that point one way.
+  preset to the next, and the sun follows the time of day.
+- **A lawn, blade by blade.** About 60,000 strands to the square metre up close, each a curved
+  ribbon with its own colour, sheen, translucency and shadow, on a lawn that runs to the horizon.
+- **One wind.** What moves the clouds also sways the grass, more gently and the same way.
+- **Tuned against photographs.** Both the sky and the lawn were set by measuring renders against
+  photos of the real thing. Tuned separately, they turned out to need the same camera exposure.
+- **Small and fast.** A 3.5 MB executable that needs no .NET runtime; about 107 fps standing on the
+  lawn under moving cloud (1600x900, eight samples per pixel, RTX 5080).
 
 ## Gallery
 
-Every image here is an unedited screenshot from the application (fast renderer, 1600x900).
+Every image here is an unedited screenshot from the application (1600x900).
 
 | | |
 | --- | --- |
-| ![Clear](docs/images/clear.jpg) **Clear** | ![Scattered](docs/images/scattered.jpg) **Scattered** |
-| ![Overcast](docs/images/overcast.jpg) **Overcast** | ![Towering](docs/images/towering.jpg) **Towering** |
-| ![Sunset](docs/images/sunset.jpg) **Broken, towards sunset** | ![Looking up](docs/images/zenith.jpg) **Broken, looking up** |
+| ![Under broken cloud](docs/images/core-shadows.jpg) **Broken cloud, the lawn in a cloud's shadow** | ![Overcast](docs/images/core-overcast.jpg) **A mown lawn under an overcast sky** |
+| ![Meadow](docs/images/core-meadow.jpg) **Meadow in a breeze under towering cloud** | ![Evening](docs/images/core-evening.jpg) **Towards the evening sun** |
+| ![Looking down](docs/grass/images/parched-down.jpg) **Looking straight down** | ![Looking up](docs/images/zenith.jpg) **Looking straight up** |
+
+More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
+[Smart Grass README](src/SmartGrass/README.md).
 
 ## Getting started
 
@@ -46,185 +62,139 @@ Every image here is an unedited screenshot from the application (fast renderer, 
 | Visual Studio C++ build tools ("Desktop development with C++") | Linker for Native AOT publish |
 | GPU and driver with Vulkan 1.3 | Dynamic rendering and synchronization2 are required |
 
-Hardware ray tracing (`VK_KHR_ray_query`) is optional and only used by the path-traced renderer.
+Hardware ray tracing (`VK_KHR_ray_query`) is optional and only used by the path-traced cloud renderer.
 Developed and tested on Windows 11 with an NVIDIA RTX 5080.
 
 ### Build and run
 
 ```powershell
-dotnet run --project src/SmartClouds                 # Debug, JIT, validation layers on
-dotnet publish src/SmartClouds -c Release            # Native AOT -> artifacts/publish/SmartClouds/release/SmartClouds.exe
-dotnet publish src/SmartClouds -c Release -p:PublishAot=false -o artifacts/jit   # ordinary Release build (JIT), needs the .NET runtime
+dotnet run --project src/SmartCore                   # Debug, JIT, validation layers on
+dotnet publish src/SmartCore -c Release              # Native AOT -> artifacts/publish/SmartCore/release/SmartCore.exe
 ```
 
-`SmartClouds --help` lists every option (window, quality, weather, time of day, camera, screenshots).
-For example, a paused sunset saved to a file:
+`SmartCore --help` lists every option. A few places to start:
 
 ```powershell
-SmartClouds --weather broken --time 18.9 --yaw -80 --pitch 37 --paused --frames 6 --screenshot sunset.png
+SmartCore --weather broken --lawn patchy                           # cloud shadows crossing a half-dry lawn
+SmartCore --lawn meadow --weather towering --eye-height 0.3 --pitch 6 --wind 6   # lying in long grass
+SmartCore --no-lawn --pitch 42 --quality path                      # the sky alone, clouds path traced
+SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
 ```
 
 ### Controls
 
-| Key | Action |
+| Input | Action |
 | --- | --- |
-| Hold right mouse, WASD, Q/E, Shift | Look, move, down/up, move fast |
-| 1 - 5 | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
-| T / G | Later / earlier in the day |
-| Space, - / = | Pause, slower / faster simulation |
-| R | Switch between the fast and the path-traced renderer |
-| F12, Esc | Screenshot, quit |
-
-## Two ways to render the clouds
-
-| | Fast (default) | Path traced |
-| --- | --- | --- |
-| How light inside the cloud is computed | One ray-march per pixel; bounced light is a formula | Light is followed bounce by bounce through the cloud |
-| Needs | Any Vulkan 1.3 GPU | A GPU with hardware ray tracing (`VK_KHR_ray_query`) |
-| Image | Sharp, a little grain on thin edges | Noisy per frame, averaged over frames; softer, more so while things move |
-| Speed (RTX 5080, 1600x900) | about 240 fps | about 64 fps |
-
-The two look nearly the same, which is the point: the path tracer is the reference that the fast
-lighting formula is checked against. It draws the cloud layer at half resolution, and with the
-simulation paused and the camera still it keeps refining.
-
-## Performance
-
-Measured on an RTX 5080 with clouds moving, vsync off.
-
-| | Release (JIT) | Native AOT |
-| --- | --- | --- |
-| Fast renderer, 1600x900 | 241 fps | 236 fps |
-| Path-traced renderer, 1600x900 | 64 fps | 64 fps |
-| Fast renderer, 320x180 (CPU-bound) | 1,274 fps | 1,267 fps |
-| Start-up to exit, one frame | 1.39 s | 1.23 s |
-| Size on disk | 7.5 MB + .NET runtime | 3.6 MB |
-
-The frame rate is set by the GPU, so the two builds are level. Native AOT starts sooner, is half
-the size and needs nothing installed.
+| Hold right mouse | Look around |
+| `W` `A` `S` `D`, `Q` / `E` | Walk, down / up (`Shift` = fast) |
+| `Tab` | Next view: standing, looking up, looking down, blade level |
+| `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
+| `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
+| `L` | Lawn on / off (the sky alone) |
+| `[` / `]` | Wind over the lawn weaker / stronger |
+| `T` / `G` | Later / earlier in the day |
+| `Space`, `-` / `=` | Pause, sky slower / faster |
+| `R` | Clouds: fast / path traced |
+| `F12`, `Esc` | Screenshot, quit |
 
 ## How a frame is made
 
-1. **`WeatherSystem`** (C#) eases the cloud settings towards the chosen preset and moves every noise
-   field by the wind. The fields move at slightly different velocities, so clouds build, change shape
-   and dissolve instead of just sliding past.
-2. **`WeatherMapPass`** (`weather.comp`) redraws a top-down map of where clouds are and how tall they grow.
-3. **`SkyViewPass`** (`skyview.frag`) computes the colour of the clear sky for every direction into a
-   small lookup table (Rayleigh + Mie scattering, ozone). Sunsets come out of this for free.
-4. **A cloud integrator** draws the main cloud layer into an off-screen HDR image (`CloudTargets`):
-   - **`CloudMarchPass`** (`cloud_march.frag`), the fast one, or
-   - **`CloudPathTracePass`** (`cloud_pathtrace.frag`), which first needs **`CloudBoxScene`**: a compute
-     shader (`cloud_boxes.comp`) wraps the cloudy parts of the weather map in boxes and they are
-     rebuilt into a ray-tracing acceleration structure. Rays traced through it are told where cloud
-     can be, so light paths skip clear sky in one jump. The result is blended with the previous
-     frames (`TemporalAccumulation`), following each piece of cloud as it drifts.
-5. **`CompositePass`** (`composite.frag`) puts it together: sky and sun, the high cloud sheet, the
-   main cloud layer, sun glare, then white balance, exposure and tone mapping.
+1. **`CloudSky`** (Smart Clouds) draws a picture of the sky for the camera, as light rather than
+   as screen colours, and two top-down maps of the ground around it: the sunlight arriving at each
+   spot through the air and the clouds, and the light arriving from the rest of the sky.
+2. **`LawnRenderer`** (Smart Grass) draws the ground and every blade in view in front of that
+   picture. It takes all of its light from the two maps, so a spot under a cloud is in shade.
+3. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
+   exposure, white balance, a tone curve and a trace of lens glare, and puts the result on screen.
 
-Where to look in the shaders:
+The modules never call each other. `Renderer` in the application owns the window's Vulkan objects
+and hands the sky's three images to the lawn; that hand-over is the whole interface between them:
 
-| File | Topic |
-| --- | --- |
-| `include/cloud_density.glsl` | Where there is cloud and how dense: shape noise, detail noise, coverage threshold, the wispy fringe |
-| `include/cloud_profile.glsl` | Which altitudes a cloud type occupies |
-| `include/cloud_lighting.glsl` | Fast lighting: shadowing towards the sun, a formula for multiple scattering, ambient |
-| `include/cloud_scattering.glsl` | Path-traced lighting: following light from droplet to droplet |
-| `include/cloud_boxes.glsl` | Hardware ray queries: finding where along a ray there can be cloud |
-| `include/cloud_history.glsl` | Averaging the path-traced image over frames |
-| `include/cloud_march.glsl` | Stepping a view ray through the curved cloud layer |
-| `include/high_clouds.glsl` | Cirrus streaks and cirrocumulus ripples |
-| `include/cloud_output.glsl` | The air in front of a cloud: the blue-grey tint of its shaded parts, the fade towards the horizon |
-| `include/atmosphere.glsl` | The sky: scattering coefficients and integrals |
-| `include/tonemap.glsl` | The camera: daylight white balance and the tone curve |
-| `noise_*.comp` | The noise textures, generated once at start-up |
+```
+CloudSky ──► sky picture ─────────────┐
+         ──► sunlight on the ground ──┼──► LawnRenderer ──► scene ──► PresentPass ──► screen
+         ──► skylight on the ground ──┘
+```
+
+Each module's own passes are described in its README.
+
+## Performance
+
+Native AOT on an RTX 5080, 1600x900, eight samples per pixel, clouds moving, vsync off.
+
+| View | Clouds fast | Clouds path traced |
+| --- | --- | --- |
+| Standing on the lawn, a third of the picture sky | 107 fps | 77 fps |
+| Standing in a meadow (long grass) | 78 fps | |
+| Looking up at the sky | 296 fps | 134 fps |
+| Looking straight down at the lawn | 610 fps | |
+
+The frame rate is set by the GPU: in a view over the lawn, mostly by how many blades are in sight.
 
 ## Project layout
 
 ```
-SmartClouds/
-├─ SmartClouds.slnx              Solution
+SmartCore/
+├─ SmartCore.slnx                Solution
 ├─ global.json                   Pins the .NET SDK
 ├─ Directory.Build.props         Settings shared by all projects (target framework, artifacts output)
 ├─ Directory.Packages.props      NuGet package versions (central package management)
-├─ build/Shaders.targets         GLSL -> SPIR-V -> embedded resource, runs on every build
-├─ tools/compare_reference.py    Overlays a render on a photo of a real sky and measures the difference
-├─ docs/images/                  Screenshots used in this README
+├─ build/Shaders.targets         GLSL -> SPIR-V -> embedded resource, for every project with a Shaders folder
+├─ tools/                        compare_reference.py (sky) and compare_grass.py (lawn): render against photo
+├─ docs/images/, docs/grass/images/   Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
-└─ src/SmartClouds/
-   ├─ Program.cs                 Entry point
-   ├─ App/                       Window, main loop, key bindings, command-line options
-   ├─ Core/                      Utilities with no graphics dependency (log, PNG writer, simulation clock)
-   ├─ Scene/                     Camera, camera controls, sun (position from time of day)
-   ├─ Clouds/                    The weather: cloud settings, presets, wind and evolution
-   ├─ Graphics/Vulkan/           HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
-   │                             acceleration structures. Knows nothing about clouds
-   ├─ Rendering/                 WHAT gets drawn: frame loop, per-frame uniforms, frame-to-frame accumulation
-   │  ├─ Passes/                 One class per pass (see "How a frame is made")
-   │  └─ Resources/              What the passes share: noise textures, cloud targets, the ray-tracing box scene
-   └─ Shaders/                   GLSL sources
-      └─ include/                Shared code, one topic per file (never compiled on its own)
+└─ src/
+   ├─ SmartCore/                 The application
+   │  ├─ App/                    Window, main loop, key bindings, command-line options, view presets
+   │  ├─ Rendering/              Renderer (puts the modules together) and PresentPass (the camera)
+   │  └─ Shaders/                present.frag and include/tonemap.glsl
+   ├─ SmartClouds/               The sky module   - CloudSky.cs is its front door
+   ├─ SmartGrass/                The lawn module  - LawnRenderer.cs is its front door
+   └─ SmartEngine/               What all three are built on. Knows nothing about clouds or grass
+      ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
+      │                          uniform blocks, acceleration structures, the frame loop
+      ├─ Scene/                  Camera, camera controls, sun (position from time of day)
+      └─ *.cs                    Log, PNG writer, simulation clock, command-line values
 ```
 
-Dependencies point one way: `App -> Rendering -> Graphics/Vulkan`, and `Rendering` only reads plain
-data from `Scene` and `Clouds`.
+Dependencies point one way: `SmartCore -> SmartClouds, SmartGrass -> SmartEngine`. The two modules
+do not reference each other.
 
 ## Extending it
 
-- **A cloud parameter**: add it to `Clouds/CloudSettings.cs`, to `Rendering/SceneUniforms.cs` and to
-  `Shaders/include/frame.glsl` (the last two must stay field-for-field identical). If the weather
-  should drive it, add it to `WeatherPreset` and to `WeatherSystem.WeatherValues`.
-- **A weather preset**: add it to `Clouds/WeatherPreset.cs`; it gets the next number key automatically.
-- **A shader**: put `name.vert` / `name.frag` / `name.comp` in `Shaders/`; it is compiled and embedded
-  automatically and loaded with `ShaderLibrary.Load("name.frag.spv")`.
-- **A render pass**: add a class in `Rendering/Passes/` and call it from `Renderer.Record`.
-
-## Tuning against real skies
-
-The look was tuned by overlaying renders on photographs of a real sky. The photographs are not part
-of this repository; to do the same with your own, put them in `docs/reference/` (git-ignored), render
-a frame with matching framing and compare:
-
-```powershell
-SmartClouds --paused --advance 2000 --frames 6 --width 554 --height 1200 --fov 72 --yaw 126 --pitch 60 --screenshot render.png
-python tools/compare_reference.py out.png docs/reference/photo.jpg render.png
-```
-
-The tool writes photo, render and a 50/50 blend side by side, and prints sky colour, cloud
-brightness, the share of in-between pixels and how soft the cloud edges are, for both pictures.
-A downscaled side-by-side hides whether an edge is torn or merely blurred, so also compare a crop
-at the photo's own pixel scale. Add `--quality path --frames 400` to check the path-traced reference.
+- **Another module** (water, trees, terrain): a class library next to the two that are there, with
+  its own `Shaders` folder and one public class that records its passes into a `Frame`. If it
+  stands on the ground, light it from `CloudSky.GroundLight`; if it should hide the sky, draw it
+  after the sky's picture. Then call it from `Renderer.DrawFrame`.
+- **A shader**: put `name.vert` / `name.frag` / `name.comp` in a project's `Shaders/` folder; it is
+  compiled and embedded automatically.
+- **Camera behaviour**: exposure, white balance, the tone curve and glare are all in
+  `src/SmartCore/Shaders/include/tonemap.glsl` and `Rendering/PresentPass.cs`.
+- Weather presets, cloud parameters, lawn presets and kinds of plant: see the module READMEs.
 
 ## Known limitations
 
-- The grey, shaded parts of a cloud deck form smaller and blotchier lumps than in a real sky.
-- The fast renderer shows a little grain on thin cloud edges seen up close.
-- The path-traced renderer draws the cloud layer at half resolution and is softer while clouds or
-  the camera move.
-- One volumetric cloud layer plus a thin high sheet: no rain, no terrain, no clouds casting shadows
-  on the ground.
-- Only built and tested on Windows.
+- The ground is flat and holds nothing but lawn: no terrain, trees, buildings or water.
+- Cloud shadows are worked out for a square of ground 12 km across; beyond it the nearest value
+  is used. The thin high cloud sheet casts no shadow.
+- Skylight under a cloud is an estimate (part of the blue sky plus a share of the sunlight the
+  cloud passes on), not a measurement of the sky above the spot.
+- The camera meters the light where it stands, so a picture that is half in sun and half in
+  shade is exposed for whichever half the camera is in.
+- Only built and tested on Windows with one GPU.
+
+Each module's README lists its own.
 
 ## Notes
 
-- **Ray tracing is optional.** Without `VK_KHR_ray_query` (or with `--no-raytracing`) only the fast
-  renderer is available; nothing else changes.
-- **The fast formula is fitted to the path tracer.** The constants in `cloud_lighting.glsl` were
-  adjusted until the fast renderer's cloud brightness matched the path-traced result. If the
-  density model changes, re-check one against the other (currently fast is up to 10/255 darker).
-- **Wisps cost nothing per frame.** They are the fourth channel of the detail noise texture, which
-  is generated once at start-up and was being sampled anyway.
+- **Ray tracing is optional.** Without `VK_KHR_ray_query` (or with `--no-raytracing`) the clouds
+  are drawn by the fast renderer; nothing else changes.
 - **Native AOT.** Windowing and input use Silk.NET's GLFW backend, registered explicitly in
   `Application` (AOT has no reflection-based plugin discovery). `glfw3.dll` ships next to the
   executable. Publishing prints trim warnings (`IL2104`, `IL3000`, `IL3002`) that originate inside
   Silk.NET's native-library lookup; they are expected, and the published executable is verified to run.
-
-## References
-
-- Sébastien Hillaire, *A Scalable and Production Ready Sky and Atmosphere Rendering Technique* (2020)
-- Sébastien Hillaire, *Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite* (2016)
-- Andrew Schneider, *The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn* (2015) and
-  *Nubis: Authoring Real-Time Volumetric Cloudscapes with the Decima Engine* (2017)
-- Magnus Wrenninge, Chris Kulla and Viktor Lundqvist, *Oz: The Great and Volumetric* (2013)
+- **The reference photographs are not in the repository.** `docs/reference/` and
+  `docs/grass/reference/` are git-ignored; every image here comes from the application.
 
 ## Licence
 

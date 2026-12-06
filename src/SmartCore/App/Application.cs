@@ -1,0 +1,334 @@
+using System.Diagnostics;
+using System.Numerics;
+using Silk.NET.Input;
+using Silk.NET.Input.Glfw;
+using Silk.NET.Maths;
+using Silk.NET.Windowing;
+using Silk.NET.Windowing.Glfw;
+using SmartClouds.Clouds;
+using SmartClouds.Rendering;
+using SmartCore.Rendering;
+using SmartEngine;
+using SmartEngine.Scene;
+using SmartGrass.Lawn;
+
+namespace SmartCore.App;
+
+/// <summary>Owns the window, input, scene state and renderer, and runs the main loop.</summary>
+internal sealed class Application : IDisposable
+{
+    private const string Title = "Smart Core";
+    private const float DegreesToRadians = MathF.PI / 180f;
+    private const float RadiansToDegrees = 180f / MathF.PI;
+
+    /// <summary>Metres per second the camera moves at: a walking pace (Shift is ten times faster).</summary>
+    private const float CameraSpeed = 1.4f;
+
+    /// <summary>Hours the sun moves per real second while a time-of-day key is held.</summary>
+    private const float TimeOfDayKeySpeed = 1.5f;
+
+    /// <summary>
+    /// The wind over the lawn as a share of the wind that moves the clouds three kilometres up:
+    /// the air is slowed by the ground it drags over.
+    /// </summary>
+    private const float GroundWindShare = 0.25f;
+
+    /// <summary>How fast the wind keys change the wind's strength, per real second, and how far they can take it.</summary>
+    private const float WindKeySpeed = 1f;
+    private const float MaxWindStrength = 4f;
+
+    /// <summary>One exposure serves both: sunlit cloud and sunlit straw are about equally bright.</summary>
+    private const float DefaultExposure = 0.30f;
+
+    private readonly AppOptions _options;
+    private readonly IWindow _window;
+    private readonly IInputContext _input;
+    private readonly IKeyboard? _keyboard;
+    private readonly Renderer _renderer;
+
+    private readonly Camera _camera = new() { Exposure = DefaultExposure };
+    private readonly Sun _sun = new();
+
+    /// <summary>Real clouds drift slowly, so the sky's time runs ten times faster than real unless told otherwise.</summary>
+    private readonly SimulationClock _clock = new() { TimeScale = 10f };
+
+    private readonly WeatherSystem _weather;
+    private readonly LawnSystem _lawn;
+    private readonly Wind _wind = new();
+    private readonly CameraController _cameraController;
+
+    private RenderQuality _quality;
+    private bool _drawLawn;
+    private float _windStrength = 1f;
+    private float _lawnTime;
+    private int _viewIndex;
+    private string? _pendingScreenshot;
+
+    public Application(AppOptions options)
+    {
+        _options = options;
+        _weather = new WeatherSystem(options.Weather);
+        _lawn = new LawnSystem(options.LawnState);
+        _drawLawn = options.Lawn;
+        ApplyView(ViewPreset.Standing);
+        ApplyStartOptions(options);
+
+        // Native AOT has no reflection-based plugin discovery, so the GLFW backends are registered explicitly.
+        GlfwWindowing.RegisterPlatform();
+        GlfwInput.RegisterPlatform();
+
+        WindowOptions windowOptions = WindowOptions.DefaultVulkan with
+        {
+            Title = Title,
+            Size = new Vector2D<int>(options.Width, options.Height),
+        };
+
+        _window = Window.Create(windowOptions);
+        _window.Initialize();
+
+        _input = _window.CreateInput();
+        _keyboard = _input.Keyboards.Count > 0 ? _input.Keyboards[0] : null;
+        IMouse? mouse = _input.Mice.Count > 0 ? _input.Mice[0] : null;
+        if (_keyboard is not null)
+        {
+            _keyboard.KeyDown += OnKeyDown;
+        }
+
+        _cameraController = new CameraController(_camera, _keyboard, mouse, CameraSpeed);
+
+        _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing);
+        _window.FramebufferResize += _ => _renderer.NotifyResized();
+
+        _quality = options.Quality ?? RenderQuality.Fast;
+        if (_quality == RenderQuality.PathTraced && !_renderer.SupportsPathTracing)
+        {
+            Log.Warn("Path tracing needs a GPU and driver with ray-query support; using the fast cloud renderer instead.");
+            _quality = RenderQuality.Fast;
+        }
+
+        Log.Info($"GPU: {_renderer.DeviceName}, {_renderer.Samples} samples per pixel");
+        Log.Info("Camera:  hold right mouse = look, WASD = move, Q/E = down/up, Shift = fast, Tab = next view");
+        Log.Info($"Weather: {string.Join(", ", WeatherPreset.All.Select((p, i) => $"{i + 1} = {p.Name}"))}");
+        Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
+        Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
+        Log.Info("Time:    T/G = later/earlier in the day, Space = pause, -/= = slower/faster");
+        Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit");
+    }
+
+    public void Run()
+    {
+        var stopwatch = Stopwatch.StartNew();
+        double lastTime = 0;
+        double titleTimer = 0;
+        int titleFrames = 0;
+        int renderedFrames = 0;
+
+        while (!_window.IsClosing)
+        {
+            _window.DoEvents();
+            if (_window.IsClosing)
+            {
+                break;
+            }
+
+            double now = stopwatch.Elapsed.TotalSeconds;
+            double frameSeconds = now - lastTime;
+            lastTime = now;
+
+            // Clamp so a long stall (window drag, breakpoint) does not teleport anything.
+            Update((float)Math.Min(frameSeconds, 0.1));
+
+            Vector2D<int> size = _window.FramebufferSize;
+            if (size.X <= 0 || size.Y <= 0)
+            {
+                Thread.Sleep(16); // minimised
+                continue;
+            }
+
+            bool lastFrame = _options.FrameLimit > 0 && renderedFrames + 1 >= _options.FrameLimit;
+            string? screenshot = _pendingScreenshot ?? (lastFrame ? _options.ScreenshotPath : null);
+
+            bool drawn = _renderer.DrawFrame(
+                _camera, _sun, _weather, (float)_clock.Time, _quality,
+                _lawn.Settings, _wind, _lawnTime, _drawLawn, screenshot);
+            if (drawn)
+            {
+                _pendingScreenshot = null;
+                renderedFrames++;
+                titleFrames++;
+                if (lastFrame)
+                {
+                    _window.Close();
+                }
+            }
+
+            titleTimer += frameSeconds;
+            if (titleTimer >= 0.5)
+            {
+                UpdateTitle(titleFrames / titleTimer);
+                titleTimer = 0;
+                titleFrames = 0;
+            }
+        }
+    }
+
+    private void Update(float realSeconds)
+    {
+        _cameraController.Update(realSeconds);
+        _camera.Yaw += _options.TurnDegreesPerSecond * DegreesToRadians * realSeconds;
+
+        // Walking, not flying: the camera stays above the ground.
+        Vector3 position = _camera.Position;
+        _camera.Position = position with { Y = Math.Max(position.Y, 0.03f) };
+
+        if (_keyboard is not null)
+        {
+            if (_keyboard.IsKeyPressed(Key.T)) _sun.AdvanceHours(TimeOfDayKeySpeed * realSeconds);
+            if (_keyboard.IsKeyPressed(Key.G)) _sun.AdvanceHours(-TimeOfDayKeySpeed * realSeconds);
+            if (_keyboard.IsKeyPressed(Key.RightBracket)) _windStrength += WindKeySpeed * realSeconds;
+            if (_keyboard.IsKeyPressed(Key.LeftBracket)) _windStrength -= WindKeySpeed * realSeconds;
+            _windStrength = Math.Clamp(_windStrength, 0f, MaxWindStrength);
+        }
+
+        // The sky runs on its own, faster clock; the grass sways in real time.
+        float skySeconds = _clock.Advance(realSeconds);
+        _sun.AdvanceHours(skySeconds / 3600f);
+        _weather.Update(realSeconds, skySeconds);
+
+        float lawnSeconds = _clock.Paused ? 0f : realSeconds;
+        _lawnTime += lawnSeconds;
+        _lawn.Update(realSeconds);
+        BlowOverLawn(lawnSeconds);
+    }
+
+    /// <summary>One wind for both: what moves the clouds also sways the grass, more gently and in the same direction.</summary>
+    private void BlowOverLawn(float seconds)
+    {
+        CloudSettings sky = _weather.Settings;
+        _wind.DirectionDegrees = sky.WindDirection * RadiansToDegrees;
+        _wind.Speed = (_options.WindSpeed ?? sky.WindSpeed * GroundWindShare) * _windStrength;
+        _wind.Update(seconds);
+    }
+
+    private void ApplyView(ViewPreset view)
+    {
+        _camera.Position = _camera.Position with { Y = view.EyeHeight };
+        _camera.Pitch = view.PitchDegrees * DegreesToRadians;
+        _camera.FovY = view.FovDegrees * DegreesToRadians;
+    }
+
+    private void ApplyStartOptions(AppOptions options)
+    {
+        Vector3 position = _camera.Position;
+        if (options.East is { } east) position.X = east;
+        if (options.South is { } south) position.Z = south;
+        if (options.EyeHeight is { } eyeHeight) position.Y = eyeHeight;
+        _camera.Position = position;
+
+        if (options.YawDegrees is { } yaw) _camera.Yaw = yaw * DegreesToRadians;
+        if (options.PitchDegrees is { } pitch) _camera.Pitch = Math.Clamp(pitch, -90f, 90f) * DegreesToRadians;
+        if (options.FovDegrees is { } fov) _camera.FovY = Math.Clamp(fov, 5f, 140f) * DegreesToRadians;
+        if (options.Exposure is { } exposure) _camera.Exposure = exposure;
+
+        if (options.TimeOfDay is { } timeOfDay) _sun.TimeOfDay = timeOfDay;
+        if (options.TimeScale is { } timeScale) _clock.TimeScale = timeScale;
+        _clock.Paused = options.Paused;
+
+        if (options.AdvanceSeconds > 0f)
+        {
+            // Wind and evolution are linear in time, so one big step equals many small ones.
+            _weather.Update(0f, options.AdvanceSeconds);
+            BlowOverLawn(options.AdvanceSeconds / _clock.TimeScale);
+        }
+    }
+
+    private void OnKeyDown(IKeyboard keyboard, Key key, int scancode)
+    {
+        switch (key)
+        {
+            case Key.Escape:
+                _window.Close();
+                break;
+            case Key.F12:
+                _pendingScreenshot = $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png";
+                break;
+            case Key.Space:
+                _clock.Paused = !_clock.Paused;
+                break;
+            case Key.Tab:
+                _viewIndex = (_viewIndex + 1) % ViewPreset.All.Count;
+                ApplyView(ViewPreset.All[_viewIndex]);
+                Log.Info($"View -> {ViewPreset.All[_viewIndex].Name}");
+                break;
+            case Key.R:
+                ToggleQuality();
+                break;
+            case Key.L:
+                _drawLawn = !_drawLawn;
+                Log.Info(_drawLawn ? "Lawn -> on" : "Lawn -> off (sky alone)");
+                break;
+            case Key.Minus:
+                _clock.TimeScale *= 0.5f;
+                break;
+            case Key.Equal:
+                _clock.TimeScale *= 2f;
+                break;
+            case >= Key.Number1 and <= Key.Number9:
+                SelectWeather(key - Key.Number1);
+                break;
+            case >= Key.F1 and <= Key.F9:
+                SelectLawn(key - Key.F1);
+                break;
+        }
+    }
+
+    private string QualityName => _quality == RenderQuality.PathTraced ? "path traced" : "fast";
+
+    private void ToggleQuality()
+    {
+        if (!_renderer.SupportsPathTracing)
+        {
+            Log.Warn("Path tracing is not available on this GPU.");
+            return;
+        }
+
+        _quality = _quality == RenderQuality.PathTraced ? RenderQuality.Fast : RenderQuality.PathTraced;
+        Log.Info($"Clouds -> {QualityName}");
+    }
+
+    private void SelectWeather(int index)
+    {
+        if (index < WeatherPreset.All.Count)
+        {
+            _weather.TransitionTo(WeatherPreset.All[index]);
+            Log.Info($"Weather -> {_weather.Target.Name}");
+        }
+    }
+
+    private void SelectLawn(int index)
+    {
+        if (index < LawnPreset.All.Count)
+        {
+            _lawn.TransitionTo(LawnPreset.All[index]);
+            Log.Info($"Lawn -> {_lawn.Target.Name}");
+        }
+    }
+
+    private void UpdateTitle(double fps)
+    {
+        int hours = (int)_sun.TimeOfDay;
+        int minutes = (int)((_sun.TimeOfDay - hours) * 60f);
+        string speed = _clock.Paused ? "paused" : $"x{_clock.TimeScale:0.##}";
+        string lawn = _drawLawn ? _lawn.Target.Name : "no lawn";
+
+        _window.Title =
+            $"{Title}  |  {fps:F0} fps  |  {_weather.Target.Name}, {QualityName}  |  {lawn}  |  {hours:00}:{minutes:00}  |  {speed}";
+    }
+
+    public void Dispose()
+    {
+        _renderer.Dispose();
+        _input.Dispose();
+        _window.Dispose();
+    }
+}

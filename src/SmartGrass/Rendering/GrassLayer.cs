@@ -1,0 +1,125 @@
+using System.Runtime.InteropServices;
+using Silk.NET.Vulkan;
+
+namespace SmartGrass.Rendering;
+
+/// <summary>
+/// One kind of plant and how finely it is laid out: every tile of lawn is cut into
+/// <see cref="CellsPerSide"/>² cells, and every cell has <see cref="Slots"/> places where a blade
+/// may grow. What grows there is decided in <c>Shaders/include/plants.glsl</c>.
+/// </summary>
+/// <param name="Kind">One of the KIND_ values in <c>Shaders/include/layer.glsl</c>.</param>
+/// <param name="CellsPerSide">Cells along one side of a tile.</param>
+/// <param name="Slots">Blade slots per cell at the highest level of detail.</param>
+/// <param name="Segments">Pieces each blade is cut into along its length at the highest level of detail.</param>
+/// <param name="FadeStart">Distance from the camera (m) at which this kind of plant starts to thin out.</param>
+/// <param name="FadeEnd">Distance at which the last of it is gone and the ground has taken over its colour.</param>
+internal readonly record struct GrassLayer(
+    uint Kind, uint CellsPerSide, uint Slots, uint Segments, float FadeStart, float FadeEnd)
+{
+    /// <summary>
+    /// Dead grass lying on the ground: many short strands, 4 cm cells. A strand is a millimetre or
+    /// two wide, so a few metres away it is far smaller than a pixel and no longer worth drawing.
+    /// </summary>
+    public static readonly GrassLayer Thatch = new(
+        Kind: 0, CellsPerSide: 10, Slots: 64, Segments: 3, FadeStart: 3.5f, FadeEnd: 8f);
+
+    /// <summary>Grass in tufts: one tuft per 5 cm cell, each with up to 96 blades.</summary>
+    public static readonly GrassLayer Tufts = new(
+        Kind: 1, CellsPerSide: 8, Slots: 96, Segments: 5, GrassField.ThinningStart, GrassField.DrawDistance);
+
+    /// <summary>Broad-leaved weeds: at most one rosette per 20 cm cell.</summary>
+    public static readonly GrassLayer Weeds = new(
+        Kind: 2, CellsPerSide: 2, Slots: 12, Segments: 8, GrassField.ThinningStart, GrassField.DrawDistance);
+
+    /// <summary>Drawn in this order.</summary>
+    public static readonly GrassLayer[] All = [Thatch, Tufts, Weeds];
+
+    public float CellSize => GrassField.TileSize / CellsPerSide;
+
+    /// <summary>Every level of detail has half the blades of the one before it.</summary>
+    public uint SlotsAt(int level) => Math.Max(Slots >> level, 1);
+
+    /// <summary>Distant blades are also cut into fewer pieces, down to two.</summary>
+    public uint SegmentsAt(int level)
+    {
+        const uint levels = GrassField.Levels;
+        return Math.Max((Segments * (levels - (uint)level) + levels - 1) / levels, 2);
+    }
+
+    /// <summary>
+    /// Draws every kind of plant on the given runs of tiles (one run per level of detail) with the
+    /// currently bound pipeline, whose vertex shader reads <see cref="LayerConstants"/>.
+    /// </summary>
+    /// <param name="minWidth">Blades are drawn at least this many metres wide.</param>
+    public static unsafe void DrawAll(
+        Vk vk, CommandBuffer cmd, PipelineLayout layout, ReadOnlySpan<TileRun> runs, float minWidth)
+    {
+        foreach (GrassLayer layer in All)
+        {
+            for (int level = 0; level < runs.Length; level++)
+            {
+                // Levels of detail that lie wholly beyond where this kind of plant ends are skipped.
+                TileRun run = runs[level];
+                if (run.Count == 0 || GrassField.LevelStart(level) >= layer.FadeEnd)
+                {
+                    continue;
+                }
+
+                uint slots = layer.SlotsAt(level);
+                uint segments = layer.SegmentsAt(level);
+                LayerConstants constants = new()
+                {
+                    Kind = layer.Kind,
+                    CellsPerSide = layer.CellsPerSide,
+                    Slots = slots,
+                    FullSlots = layer.Slots,
+                    Segments = segments,
+                    FirstTile = run.First,
+                    CellSize = layer.CellSize,
+                    MinWidth = minWidth,
+                    FadeStart = layer.FadeStart,
+                    FadeEnd = layer.FadeEnd,
+                };
+                vk.CmdPushConstants(cmd, layout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(LayerConstants), &constants);
+
+                // A blade is a triangle strip: two vertices per cut plus one at the tip.
+                vk.CmdDraw(cmd, 2 * segments + 1, run.Count * layer.CellsPerSide * layer.CellsPerSide * slots, 0, 0);
+            }
+        }
+    }
+}
+
+/// <summary>
+/// Push constants of the blade vertex shaders: which blades one draw call makes.
+/// Mirrors <c>LayerConstants</c> in <c>Shaders/include/layer.glsl</c>.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct LayerConstants
+{
+    public uint Kind;
+    public uint CellsPerSide;
+
+    /// <summary>Slots per cell drawn at this level of detail.</summary>
+    public uint Slots;
+
+    /// <summary>Slots per cell at the highest level of detail.</summary>
+    public uint FullSlots;
+
+    public uint Segments;
+
+    /// <summary>Index of the draw's first tile in the tile list.</summary>
+    public uint FirstTile;
+
+    /// <summary>Metres.</summary>
+    public float CellSize;
+
+    /// <summary>Blades are drawn at least this many metres wide.</summary>
+    public float MinWidth;
+
+    /// <summary>Distance from the camera (m) at which this kind of plant starts to thin out.</summary>
+    public float FadeStart;
+
+    /// <summary>Distance at which the last of it is gone.</summary>
+    public float FadeEnd;
+}

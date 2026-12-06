@@ -1,0 +1,23 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SmartCore/SmartCore.csproj" />
+    <Project Path="src/SmartClouds/SmartClouds.csproj" />
+    <Project Path="src/SmartGrass/SmartGrass.csproj" />
+    <Project Path="src/SmartEngine/SmartEngine.csproj" />
+  </Folder>
+  <Folder Name="/build/">
+    <File Path="build/Shaders.targets" />
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+  </Folder>
+  <Folder Name="/docs/">
+    <File Path="README.md" />
+    <File Path="src/SmartClouds/README.md" />
+    <File Path="src/SmartGrass/README.md" />
+  </Folder>
+  <Folder Name="/tools/">
+    <File Path="tools/compare_grass.py" />
+    <File Path="tools/compare_reference.py" />
+  </Folder>
+</Solution>

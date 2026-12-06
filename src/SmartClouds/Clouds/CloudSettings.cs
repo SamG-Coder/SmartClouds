@@ -5,7 +5,7 @@ namespace SmartClouds.Clouds;
 /// <see cref="WeatherSystem"/>; the rest describe the layers and the noise that shapes them.
 /// Everything is uploaded each frame, so any change is visible immediately.
 /// </summary>
-internal sealed class CloudSettings
+public sealed class CloudSettings
 {
     // ---- Driven by the weather ------------------------------------------------------------
 

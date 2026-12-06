@@ -1,0 +1,60 @@
+using Silk.NET.Vulkan;
+
+namespace SmartEngine.Graphics.Vulkan;
+
+/// <summary>The few samplers the renderer needs, created once and shared.</summary>
+public sealed unsafe class SamplerSet : IDisposable
+{
+    private readonly VulkanContext _ctx;
+
+    /// <summary>Bilinear, tiles in every direction (noise textures).</summary>
+    public Sampler LinearRepeat { get; }
+
+    /// <summary>Bilinear, stops at the edges (screen-sized images).</summary>
+    public Sampler LinearClamp { get; }
+
+    /// <summary>Bilinear, tiles horizontally only (panoramic lookup tables such as the sky view).</summary>
+    public Sampler LinearRepeatUClampV { get; }
+
+    /// <summary>
+    /// For shadow maps: each lookup compares a reference depth with the stored one and returns the
+    /// lit fraction, filtered over the four nearest texels. Everything outside the map counts as lit.
+    /// </summary>
+    public Sampler ShadowCompare { get; }
+
+    public SamplerSet(VulkanContext ctx)
+    {
+        _ctx = ctx;
+        LinearRepeat = Create(SamplerAddressMode.Repeat, SamplerAddressMode.Repeat);
+        LinearClamp = Create(SamplerAddressMode.ClampToEdge, SamplerAddressMode.ClampToEdge);
+        LinearRepeatUClampV = Create(SamplerAddressMode.Repeat, SamplerAddressMode.ClampToEdge);
+        ShadowCompare = Create(SamplerAddressMode.ClampToBorder, SamplerAddressMode.ClampToBorder, compare: true);
+    }
+
+    private Sampler Create(SamplerAddressMode u, SamplerAddressMode v, bool compare = false)
+    {
+        SamplerCreateInfo info = new()
+        {
+            SType = StructureType.SamplerCreateInfo,
+            MagFilter = Filter.Linear,
+            MinFilter = Filter.Linear,
+            MipmapMode = SamplerMipmapMode.Nearest,
+            AddressModeU = u,
+            AddressModeV = v,
+            AddressModeW = u,
+            CompareEnable = compare,
+            CompareOp = CompareOp.LessOrEqual,
+            BorderColor = BorderColor.FloatOpaqueWhite,
+        };
+        _ctx.Vk.CreateSampler(_ctx.Device, &info, null, out Sampler sampler).Check();
+        return sampler;
+    }
+
+    public void Dispose()
+    {
+        _ctx.Vk.DestroySampler(_ctx.Device, LinearRepeat, null);
+        _ctx.Vk.DestroySampler(_ctx.Device, LinearClamp, null);
+        _ctx.Vk.DestroySampler(_ctx.Device, LinearRepeatUClampV, null);
+        _ctx.Vk.DestroySampler(_ctx.Device, ShadowCompare, null);
+    }
+}

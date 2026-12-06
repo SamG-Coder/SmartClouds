@@ -16,7 +16,7 @@ Also prints, for both pictures:
   edge sharpness   how abruptly cloud turns into sky (lower = softer)
 
 Render a matching frame with, for example:
-    SmartClouds --width 554 --height 1200 --fov 72 --yaw -54 --pitch 66 --paused --advance 2000 --screenshot render.png
+    SmartCore --no-lawn --weather broken --eye-height 2 --width 554 --height 1200 --fov 72 --yaw -54 --pitch 66 --paused --advance 2000 --screenshot render.png
 
 Requires Pillow and NumPy.
 """

@@ -1,5 +1,5 @@
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 using SmartClouds.Rendering.Resources;
 
 namespace SmartClouds.Rendering.Passes;
@@ -35,7 +35,7 @@ internal sealed unsafe class WeatherMapPass : IDisposable
             new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.ComputeBit),
             new DescriptorBinding(DescriptorType.StorageImage, ShaderStageFlags.ComputeBit));
         _layout = PipelineFactory.CreateLayout(ctx, frameLayout, _setLayout);
-        _pipeline = PipelineFactory.CreateCompute(ctx, _layout, ShaderLibrary.Load("weather.comp.spv"));
+        _pipeline = PipelineFactory.CreateCompute(ctx, _layout, CloudShaders.Load("weather.comp.spv"));
 
         _set = Descriptors.Allocate(ctx, _setLayout);
         Descriptors.WriteSampledImage(ctx, _set, 0, noise.Planar, ctx.Samplers.LinearRepeat);

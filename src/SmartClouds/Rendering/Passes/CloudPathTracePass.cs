@@ -1,5 +1,5 @@
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 using SmartClouds.Rendering.Resources;
 
 namespace SmartClouds.Rendering.Passes;
@@ -47,7 +47,7 @@ internal sealed unsafe class CloudPathTracePass : IDisposable
         SetTargets(targets);
 
         _pipeline = PipelineFactory.CreateFullscreen(
-            ctx, _layout, ShaderLibrary.Load("clouds.vert.spv"), ShaderLibrary.Load("cloud_pathtrace.frag.spv"),
+            ctx, _layout, CloudShaders.Load("clouds.vert.spv"), CloudShaders.Load("cloud_pathtrace.frag.spv"),
             CloudTargets.ImageFormat);
     }
 

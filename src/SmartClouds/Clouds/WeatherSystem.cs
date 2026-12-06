@@ -11,7 +11,7 @@ namespace SmartClouds.Clouds;
 /// </list>
 /// The drifts are positions (integrated velocity), so changing the wind never makes clouds jump.
 /// </summary>
-internal sealed class WeatherSystem
+public sealed class WeatherSystem
 {
     /// <summary>Real seconds a preset change takes.</summary>
     private const float TransitionSeconds = 10f;

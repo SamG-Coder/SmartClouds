@@ -1,0 +1,80 @@
+#ifndef SMARTGRASS_LAYER_GLSL
+#define SMARTGRASS_LAYER_GLSL
+
+#include "frame.glsl"
+
+// How the instances of one draw call map to blades (vertex shaders only).
+//
+// The lawn is cut into square tiles, each tile into square cells, and each cell has a fixed
+// number of slots that may each hold one blade. One draw call covers a run of tiles for one kind
+// of plant at one level of detail: instance i is slot (i mod slots) of cell (i / slots) of tile
+// (i / slots / cells). The CPU only decides which tiles to draw (Rendering/GrassField.cs).
+
+const uint KIND_THATCH = 0u;  // dead grass lying on the ground
+const uint KIND_TUFT = 1u;    // grass growing in tufts
+const uint KIND_WEED = 2u;    // broad-leaved weeds
+
+// Mirrors Rendering/LayerConstants.cs.
+layout(push_constant) uniform LayerConstants
+{
+    uint kind;          // one of the KIND_ values
+    uint cellsPerSide;  // cells along one side of a tile
+    uint slots;         // slots per cell drawn at this level of detail
+    uint fullSlots;     // slots per cell at the highest level of detail
+    uint segments;      // pieces each blade is cut into along its length
+    uint firstTile;     // index of this draw's first tile in the tile list
+    float cellSize;     // m
+    float minWidth;     // blades are drawn at least this many metres wide (shadow map texels)
+    float fadeStart;    // distance from the camera (m) at which this kind of plant starts to thin out
+    float fadeEnd;      // distance at which the last of it is gone
+} layer;
+
+struct Tile
+{
+    ivec2 coordinate;   // position in whole tiles
+    float keep;         // share of this level's slots that are drawn, 1 near the camera and falling with distance
+    float unused;
+};
+
+layout(set = 1, binding = 2, std430) readonly buffer TileList
+{
+    Tile tiles[];
+};
+
+const float WIDEN_POWER = 0.6;
+
+// Where one instance's blade may grow.
+struct BladeSlot
+{
+    ivec2 cell;     // position in whole cells of this kind
+    uint index;     // slot within the cell
+    float share;    // share of the full number of slots that is being drawn here, 0 to 1
+    float widened;  // how many times wider than life the blades are drawn
+};
+
+BladeSlot bladeSlot(int instance)
+{
+    uint slotsPerTile = layer.cellsPerSide * layer.cellsPerSide * layer.slots;
+    Tile tile = tiles[layer.firstTile + uint(instance) / slotsPerTile];
+    uint local = uint(instance) % slotsPerTile;
+    uint cellIndex = local / layer.slots;
+
+    ivec2 cell = tile.coordinate * int(layer.cellsPerSide)
+               + ivec2(cellIndex % layer.cellsPerSide, cellIndex / layer.cellsPerSide);
+
+    // Two things reduce the number of blades with distance. Levels of detail thin them out, and
+    // the blades that are left are drawn wider: by 1 / share^WIDEN_POWER. With a power of 1 they
+    // would cover exactly as much ground as before, but a few broad blades shade one another
+    // less than many narrow ones and the lawn would come out brighter; this power keeps its
+    // colour the same (measured, like the numbers in ground.glsl).
+    float thinned = tile.keep * float(layer.slots) / float(layer.fullSlots);
+
+    // And near the end of its range each kind of plant fades away, with nothing to make up for
+    // it: there the ground takes over its colour (include/ground.glsl).
+    vec2 centre = (vec2(cell) + 0.5) * layer.cellSize;
+    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, distance(vec3(centre.x, 0.0, centre.y), frame.cameraPosition.xyz));
+
+    return BladeSlot(cell, local % layer.slots, thinned * (1.0 - faded), pow(thinned, -WIDEN_POWER));
+}
+
+#endif

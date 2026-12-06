@@ -1,0 +1,293 @@
+using SmartClouds.Clouds;
+using SmartClouds.Rendering;
+using SmartEngine;
+using SmartGrass.Lawn;
+
+namespace SmartCore.App;
+
+/// <summary>Command-line configuration for one run of the application.</summary>
+internal sealed record AppOptions
+{
+    public int Width { get; init; } = 1600;
+    public int Height { get; init; } = 900;
+    public bool VSync { get; init; } = true;
+
+    /// <summary>Vulkan validation layers. On by default in Debug builds, off in Release.</summary>
+#if DEBUG
+    public bool Validation { get; init; } = true;
+#else
+    public bool Validation { get; init; }
+#endif
+
+    /// <summary>Samples per pixel for anti-aliasing: 2, 4 or 8.</summary>
+    public int Samples { get; init; } = 8;
+
+    /// <summary>Exit after this many rendered frames. 0 = run until the window is closed.</summary>
+    public int FrameLimit { get; init; }
+
+    /// <summary>Save the last rendered frame to this PNG before exiting (implies a frame limit).</summary>
+    public string? ScreenshotPath { get; init; }
+
+    /// <summary>How the clouds are rendered, or null for the default (fast).</summary>
+    public RenderQuality? Quality { get; init; }
+
+    /// <summary>False to ignore the GPU's ray-tracing support, which leaves only the fast cloud renderer.</summary>
+    public bool RayTracing { get; init; } = true;
+
+    /// <summary>False to show the sky alone, with no lawn under it.</summary>
+    public bool Lawn { get; init; } = true;
+
+    /// <summary>Weather the sky starts with.</summary>
+    public WeatherPreset Weather { get; init; } = WeatherPreset.Scattered;
+
+    /// <summary>State the lawn starts in.</summary>
+    public LawnPreset LawnState { get; init; } = LawnPreset.Parched;
+
+    /// <summary>Starting local solar time in hours, or null for the default.</summary>
+    public float? TimeOfDay { get; init; }
+
+    /// <summary>Wind speed over the lawn in metres per second, or null to take it from the weather.</summary>
+    public float? WindSpeed { get; init; }
+
+    /// <summary>Simulation seconds per real second for the sky, or null for the default.</summary>
+    public float? TimeScale { get; init; }
+
+    /// <summary>Start with the simulation paused (useful for repeatable screenshots).</summary>
+    public bool Paused { get; init; }
+
+    /// <summary>Simulation seconds to skip before the first frame.</summary>
+    public float AdvanceSeconds { get; init; }
+
+    /// <summary>Height of the camera above the ground in metres, or null for the default.</summary>
+    public float? EyeHeight { get; init; }
+
+    /// <summary>Where on the lawn the camera stands: metres east, or null for the default.</summary>
+    public float? East { get; init; }
+
+    /// <summary>Where on the lawn the camera stands: metres south, or null for the default.</summary>
+    public float? South { get; init; }
+
+    /// <summary>Starting camera heading in degrees (0 = north, 90 = east), or null for the default.</summary>
+    public float? YawDegrees { get; init; }
+
+    /// <summary>Starting camera elevation in degrees (negative looks down), or null for the default.</summary>
+    public float? PitchDegrees { get; init; }
+
+    /// <summary>Vertical field of view in degrees, or null for the default.</summary>
+    public float? FovDegrees { get; init; }
+
+    /// <summary>Multiplier on the scene's brightness before tone mapping, or null for the default.</summary>
+    public float? Exposure { get; init; }
+
+    /// <summary>Turns the camera steadily by this many degrees per second (0 = off).</summary>
+    public float TurnDegreesPerSecond { get; init; }
+
+    public static string Usage => $"""
+        Usage: SmartCore [options]
+
+        Window
+          --width <px>           Window width (default 1600)
+          --height <px>          Window height (default 900)
+          --vsync | --no-vsync   Present mode (default: vsync)
+          --validation | --no-validation
+                                 Vulkan validation layers (default: on in Debug builds)
+          --samples <2|4|8>      Samples per pixel for anti-aliasing (default 8)
+
+        Sky
+          --weather <name>       {string.Join(", ", WeatherPreset.All.Select(p => p.Name))} (default Scattered)
+          --quality <fast|path>  How the clouds are drawn: fast = one ray-march per pixel (default);
+                                 path = path-traced scattering with hardware ray tracing, a slower reference
+          --no-raytracing        Do not use hardware ray tracing even if the GPU has it
+          --time <hours>         Local solar time, 0-24 (default 13.2)
+          --timescale <x>        Speed of the sky relative to real time (default 10)
+
+        Lawn
+          --lawn <name>          {string.Join(", ", LawnPreset.All.Select(p => p.Name))} (default Parched)
+          --wind <m/s>           Wind over the lawn (default: a quarter of the wind that moves the clouds)
+          --no-lawn              Show the sky alone
+
+        Both
+          --paused               Start with everything paused
+          --advance <seconds>    Skip this much of the sky's time before the first frame
+
+        Camera
+          --eye-height <m>       Height above the ground (default 1.6)
+          --east <m>             Where the camera stands, metres east of the origin
+          --south <m>            Where the camera stands, metres south of the origin
+          --yaw <degrees>        Heading: 0 = north, 90 = east
+          --pitch <degrees>      Elevation: positive looks up, -90 is straight down (default -12)
+          --fov <degrees>        Vertical field of view (default 70)
+          --exposure <x>         Brightness multiplier (default 0.3)
+          --turn <deg/s>         Turn the camera steadily
+
+        Capture
+          --frames <n>           Exit after n rendered frames
+          --screenshot <png>     Save the last frame to a PNG, then exit (default 6 frames, 30 path traced)
+
+          -h, --help             Show this help
+        """;
+
+    private const int DefaultScreenshotFrames = 6;
+    private const int DefaultPathTracedScreenshotFrames = 30;
+
+    /// <returns>False if the app should not start; <paramref name="error"/> is null when help was requested.</returns>
+    public static bool TryParse(string[] args, out AppOptions options, out string? error)
+    {
+        options = new AppOptions();
+        error = null;
+
+        try
+        {
+            for (int i = 0; i < args.Length; i++)
+            {
+                switch (args[i])
+                {
+                    case "--width":
+                        options = options with { Width = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--height":
+                        options = options with { Height = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--vsync":
+                        options = options with { VSync = true };
+                        break;
+                    case "--no-vsync":
+                        options = options with { VSync = false };
+                        break;
+                    case "--validation":
+                        options = options with { Validation = true };
+                        break;
+                    case "--no-validation":
+                        options = options with { Validation = false };
+                        break;
+                    case "--samples":
+                        options = options with { Samples = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--weather":
+                        options = options with { Weather = ParseWeather(args, ref i) };
+                        break;
+                    case "--quality":
+                        options = options with { Quality = ParseQuality(args, ref i) };
+                        break;
+                    case "--no-raytracing":
+                        options = options with { RayTracing = false };
+                        break;
+                    case "--time":
+                        options = options with { TimeOfDay = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--timescale":
+                        options = options with { TimeScale = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--lawn":
+                        options = options with { LawnState = ParseLawn(args, ref i) };
+                        break;
+                    case "--wind":
+                        options = options with { WindSpeed = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--no-lawn":
+                        options = options with { Lawn = false };
+                        break;
+                    case "--paused":
+                        options = options with { Paused = true };
+                        break;
+                    case "--advance":
+                        options = options with { AdvanceSeconds = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--eye-height":
+                        options = options with { EyeHeight = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--east":
+                        options = options with { East = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--south":
+                        options = options with { South = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--yaw":
+                        options = options with { YawDegrees = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--pitch":
+                        options = options with { PitchDegrees = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--fov":
+                        options = options with { FovDegrees = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--exposure":
+                        options = options with { Exposure = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--turn":
+                        options = options with { TurnDegreesPerSecond = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--frames":
+                        options = options with { FrameLimit = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--screenshot":
+                        options = options with { ScreenshotPath = CommandLine.Value(args, ref i) };
+                        break;
+                    case "-h" or "--help":
+                        return false;
+                    default:
+                        error = $"Unknown argument '{args[i]}'.";
+                        return false;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is FormatException or OverflowException or ArgumentException)
+        {
+            error = ex.Message;
+            return false;
+        }
+
+        if (options.Width <= 0 || options.Height <= 0 || options.FrameLimit < 0 || options.AdvanceSeconds < 0)
+        {
+            error = "--width and --height must be positive; --frames and --advance must not be negative.";
+            return false;
+        }
+
+        if (options.Samples is not (2 or 4 or 8))
+        {
+            error = "--samples must be 2, 4 or 8.";
+            return false;
+        }
+
+        if (options.EyeHeight is <= 0f)
+        {
+            error = "--eye-height must be above the ground.";
+            return false;
+        }
+
+        if (options.ScreenshotPath is not null && options.FrameLimit == 0)
+        {
+            bool pathTraced = options.Quality == RenderQuality.PathTraced;
+            options = options with { FrameLimit = pathTraced ? DefaultPathTracedScreenshotFrames : DefaultScreenshotFrames };
+        }
+
+        return true;
+    }
+
+    private static RenderQuality ParseQuality(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return value.ToLowerInvariant() switch
+        {
+            "fast" => RenderQuality.Fast,
+            "path" => RenderQuality.PathTraced,
+            _ => throw new ArgumentException($"Unknown quality '{value}'. Choose 'fast' or 'path'."),
+        };
+    }
+
+    private static WeatherPreset ParseWeather(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return WeatherPreset.Find(value)
+            ?? throw new ArgumentException(
+                $"Unknown weather '{value}'. Choose one of: {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}.");
+    }
+
+    private static LawnPreset ParseLawn(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return LawnPreset.Find(value)
+            ?? throw new ArgumentException(
+                $"Unknown lawn '{value}'. Choose one of: {string.Join(", ", LawnPreset.All.Select(p => p.Name))}.");
+    }
+}

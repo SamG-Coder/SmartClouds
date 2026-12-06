@@ -1,7 +1,7 @@
 namespace SmartClouds.Rendering;
 
 /// <summary>How the main cloud layer is rendered.</summary>
-internal enum RenderQuality
+public enum RenderQuality
 {
     /// <summary>One ray-march per pixel; multiple scattering is approximated by a formula. No noise, no history.</summary>
     Fast,

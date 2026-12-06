@@ -12,7 +12,7 @@ namespace SmartClouds.Clouds;
 /// <param name="WindDirectionDegrees">Direction the clouds travel towards (0 = east, 90 = south).</param>
 /// <param name="CirrusAmount">Fibrous high cloud, 0 to 1.</param>
 /// <param name="RippleAmount">Rippled high cloud, 0 to 1.</param>
-internal sealed record WeatherPreset(
+public sealed record WeatherPreset(
     string Name,
     float Coverage,
     float CloudType,

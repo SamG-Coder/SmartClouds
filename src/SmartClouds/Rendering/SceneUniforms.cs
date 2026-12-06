@@ -1,7 +1,7 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using SmartClouds.Clouds;
-using SmartClouds.Scene;
+using SmartEngine.Scene;
 
 namespace SmartClouds.Rendering;
 
@@ -34,7 +34,7 @@ internal struct SceneUniforms
     /// <summary>xy = size in pixels, zw = 1 / size.</summary>
     public Vector4 Resolution;
 
-    /// <summary>x = simulation time (s), y = exposure.</summary>
+    /// <summary>x = simulation time (s).</summary>
     public Vector4 Timing;
 
     // ---- Sun ----
@@ -75,7 +75,14 @@ internal struct SceneUniforms
     /// <summary>xy = offset of the high cloud pattern (m).</summary>
     public Vector4 HighDrift;
 
-    public static SceneUniforms Create(Camera camera, Sun sun, WeatherSystem weather, float simulationTime, int width, int height)
+    // ---- Ground light maps ----
+
+    /// <summary>xy = world position of the maps' centre (m), z = length of their side (m).</summary>
+    public Vector4 GroundLight;
+
+    /// <param name="groundLightCentre">World position (x, z) the ground light maps are centred on.</param>
+    public static SceneUniforms Create(
+        Camera camera, Sun sun, WeatherSystem weather, float simulationTime, uint width, uint height, Vector2 groundLightCentre)
     {
         CloudSettings clouds = weather.Settings;
         float tanHalfFov = MathF.Tan(camera.FovY * 0.5f);
@@ -88,7 +95,7 @@ internal struct SceneUniforms
             CameraUp = new Vector4(camera.Up, tanHalfFov),
             CameraForward = new Vector4(camera.Forward, 0f),
             Resolution = new Vector4(width, height, 1f / width, 1f / height),
-            Timing = new Vector4(simulationTime, camera.Exposure, 0f, 0f),
+            Timing = new Vector4(simulationTime, 0f, 0f, 0f),
 
             SunDirection = new Vector4(sun.Direction, 0f),
             SunIlluminance = new Vector4(sun.Illuminance, 0f),
@@ -103,6 +110,8 @@ internal struct SceneUniforms
 
             HighClouds = new Vector4(clouds.HighAltitude, clouds.CirrusAmount, clouds.RippleAmount, clouds.HighTile),
             HighDrift = new Vector4(weather.HighDrift, 0f, 0f),
+
+            GroundLight = new Vector4(groundLightCentre, Passes.GroundLightPass.AreaSize, 0f),
         };
     }
 

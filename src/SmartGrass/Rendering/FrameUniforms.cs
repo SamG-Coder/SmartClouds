@@ -1,0 +1,80 @@
+using System.Numerics;
+using System.Runtime.InteropServices;
+
+namespace SmartGrass.Rendering;
+
+/// <summary>
+/// The per-frame uniform block (set 0, binding 0), shared by every shader. Mirrors
+/// <c>Shaders/include/frame.glsl</c> - keep both in sync, field for field. Only matrices and
+/// <see cref="Vector4"/> fields are used, so the C# layout and std140 agree without padding surprises.
+/// <para>
+/// System.Numerics matrices transform row vectors (v * M) and are stored row by row; GLSL reads the
+/// same sixteen numbers column by column and multiplies M * v. The two cancel out, so the
+/// matrices are uploaded exactly as they are.
+/// </para>
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct FrameUniforms
+{
+    /// <summary>World to the camera's clip space.</summary>
+    public Matrix4x4 ViewProjection;
+
+    /// <summary>World to the shadow map's clip space.</summary>
+    public Matrix4x4 SunViewProjection;
+
+    // ---- Camera ----
+
+    /// <summary>xyz = position (m).</summary>
+    public Vector4 CameraPosition;
+
+    /// <summary>xyz = right, w = tan(fovY / 2) * aspect.</summary>
+    public Vector4 CameraRight;
+
+    /// <summary>xyz = up, w = tan(fovY / 2).</summary>
+    public Vector4 CameraUp;
+
+    /// <summary>xyz = forward.</summary>
+    public Vector4 CameraForward;
+
+    /// <summary>xy = size in pixels, zw = 1 / size.</summary>
+    public Vector4 Resolution;
+
+    /// <summary>x = time (s), z = angle one pixel covers (radians).</summary>
+    public Vector4 Timing;
+
+    // ---- Light ----
+
+    /// <summary>xyz = unit vector towards the sun.</summary>
+    public Vector4 SunDirection;
+
+    /// <summary>
+    /// xy = world position of the middle of the ground-light maps (m), z = 1 / length of their side (1/m),
+    /// w = 1 if the lawn is drawn, 0 if only the sky is.
+    /// </summary>
+    public Vector4 GroundLight;
+
+    /// <summary>x = 1 / shadow map size, y = distance at which shadows start to fade (m), z = where they are gone (m).</summary>
+    public Vector4 Shadow;
+
+    // ---- Wind ----
+
+    /// <summary>xy = unit direction the wind blows towards, z = speed (m/s), w = gustiness.</summary>
+    public Vector4 Wind;
+
+    /// <summary>xy = how far the gusts have travelled (m).</summary>
+    public Vector4 WindDrift;
+
+    // ---- Lawn ----
+
+    /// <summary>x = vitality, y = cover, z = patchiness, w = lawn map tile (m).</summary>
+    public Vector4 Lawn;
+
+    /// <summary>x = blade length (m), y = thatch, z = weeds, w = size of a tuft cell (m).</summary>
+    public Vector4 Growth;
+
+    /// <summary>
+    /// Distances from the camera (m): x = where plants start to thin out, y = where the last are gone,
+    /// z = where thatch starts to thin out, w = where the last is gone.
+    /// </summary>
+    public Vector4 Detail;
+}

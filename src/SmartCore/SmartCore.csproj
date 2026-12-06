@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The application: one window in which the modules run together - the lawn (SmartGrass) under
+    the sky (SmartClouds), lit by it. Owns the window, the input, the camera and the final step
+    that turns the scene into a picture.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>SmartCore</RootNamespace>
+    <AssemblyName>SmartCore</AssemblyName>
+  </PropertyGroup>
+
+  <!-- Native AOT: `dotnet publish -c Release` produces a single native executable. -->
+  <PropertyGroup>
+    <PublishAot>true</PublishAot>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <OptimizationPreference>Speed</OptimizationPreference>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+    <ProjectReference Include="..\SmartClouds\SmartClouds.csproj" />
+    <ProjectReference Include="..\SmartGrass\SmartGrass.csproj" />
+    <PackageReference Include="Silk.NET.Windowing.Glfw" />
+    <PackageReference Include="Silk.NET.Input.Glfw" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

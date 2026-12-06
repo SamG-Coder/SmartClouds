@@ -1,5 +1,5 @@
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 
 namespace SmartClouds.Rendering.Passes;
 
@@ -30,7 +30,7 @@ internal sealed unsafe class SkyViewPass : IDisposable
 
         _layout = PipelineFactory.CreateLayout(ctx, frameLayout);
         _pipeline = PipelineFactory.CreateFullscreen(
-            ctx, _layout, ShaderLibrary.Load("fullscreen.vert.spv"), ShaderLibrary.Load("skyview.frag.spv"), Lut.Format);
+            ctx, _layout, ShaderLibrary.FullscreenVertex, CloudShaders.Load("skyview.frag.spv"), Lut.Format);
     }
 
     public void Record(CommandBuffer cmd, DescriptorSet frameSet)

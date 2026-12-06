@@ -14,7 +14,7 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 cameraUp;        // xyz = up,      w = tan(fovY / 2)
     vec4 cameraForward;   // xyz = forward
     vec4 resolution;      // xy = size in pixels, zw = 1 / size
-    vec4 timing;          // x = simulation time (s), y = exposure
+    vec4 timing;          // x = simulation time (s)
 
     // Sun
     vec4 sunDirection;    // xyz = unit vector towards the sun
@@ -33,6 +33,9 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     // High cloud layer
     vec4 highClouds;      // x = altitude (m), y = cirrus amount, z = ripple amount, w = pattern tile (m)
     vec4 highDrift;       // xy = offset of the high cloud pattern (m)
+
+    // Ground light maps (see ground_light.comp)
+    vec4 groundLight;     // xy = world position of the maps' centre (m), z = length of their side (m)
 
     // ---- Temporal: how this frame relates to the previous one ----
 

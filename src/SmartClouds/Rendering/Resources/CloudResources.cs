@@ -1,5 +1,5 @@
 using Silk.NET.Vulkan;
-using SmartClouds.Graphics.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 
 namespace SmartClouds.Rendering.Resources;
 
@@ -19,7 +19,8 @@ internal sealed unsafe class CloudResources : IDisposable
         _ctx = ctx;
 
         var sampled = new DescriptorBinding(
-            DescriptorType.CombinedImageSampler, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit);
+            DescriptorType.CombinedImageSampler,
+            ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit | ShaderStageFlags.ComputeBit);
         Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled, sampled, sampled);
 
         Set = Descriptors.Allocate(ctx, Layout);
