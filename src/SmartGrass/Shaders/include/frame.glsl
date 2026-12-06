@@ -34,8 +34,8 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
                              //                                z = where thatch starts to thin out, w = where the last is gone
 
     // Paving
-    vec4 paved;              // the strip of ground the lawn leaves bare: xy = a point on its centre line (m), zw = unit vector along it
-    vec4 pavedSize;          // x = half the strip's width (m); 0 if there is no strip
+    vec4 paved[6];           // the strips of ground the lawn leaves bare (see paving.glsl), each as xy = unit vector across it,
+                             // z = where its middle is along that vector (m), w = half its width (m); all zero where there is none
 } frame;
 
 #endif

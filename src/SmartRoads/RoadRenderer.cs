@@ -21,8 +21,8 @@ public readonly record struct SkyOverRoad(
 
 /// <summary>
 /// The road as a module: adds a street to a scene someone else has started. It draws the shape
-/// of the street - road, channels, kerbs - as a few flat strips, and everything that makes it a road in
-/// the fragment shader: every stone, the bitumen between them, tar, paint, concrete.
+/// of the street - road, channels, kerbs, footpaths, rows of edging bricks - as a few flat strips, and everything that makes it a road in
+/// the fragment shader: every chip, the bitumen between them, tar, paint, concrete, every brick.
 /// <para>
 /// There is nothing to prepare each frame and nothing stored: a stone depends only on where it
 /// lies, so the same road is there whenever the camera comes back.
@@ -32,6 +32,9 @@ public sealed unsafe class RoadRenderer : IDisposable
 {
     /// <summary>Points of the road's cross-section (ROAD_ACROSS in road.vert); a strip of the mesh has two vertices at each.</summary>
     private const uint PointsAcross = 9;
+
+    /// <summary>Vertices across one of the flat strips beside the road (a footpath, a row of bricks): two at each edge.</summary>
+    private const uint StripVertices = 4;
 
     /// <summary>Pieces the road is cut into along its length: short ones near the camera, long ones far away.</summary>
     private const uint PiecesAlong = 64;
@@ -97,6 +100,9 @@ public sealed unsafe class RoadRenderer : IDisposable
             Lines = new Vector4(layout.Width * 0.5f - layout.LineOffset, layout.LineWidth * 0.5f, surface.LineWear, 0f),
             Surface = new Vector4(surface.Wear, surface.Bleeding, surface.Cracking, surface.Patching),
             Mesh = new Vector4(PiecesAlong, Reach, 0f, 0f),
+            Path = new Vector4(layout.PathStart, layout.PathWidth, RoadLayout.PathHeight, RoadLayout.SlabLength),
+            Edging = new Vector4(layout.EdgingStart, RoadLayout.EdgingWidth, RoadLayout.BrickHeight, 0f),
+            Brick = new Vector4(RoadLayout.BrickLength, RoadLayout.BrickWidth, RoadLayout.BrickPlay, 0f),
         };
 
         Vk vk = _ctx.Vk;
@@ -106,7 +112,20 @@ public sealed unsafe class RoadRenderer : IDisposable
         SceneTarget.Begin(vk, cmd, extent, targets.Color, targets.Depth, clear: false, keepDepth: false);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
+
+        // The road with its kerbs, then the flat strips beside it: a footpath and a row of bricks
+        // on either side. Which is which the vertex shader tells from the number of the first vertex.
         vk.CmdDraw(cmd, PointsAcross * 2, PiecesAlong, 0, 0);
+        uint firstVertex = PointsAcross * 2;
+        for (int strip = 0; strip < 4; strip++, firstVertex += StripVertices)
+        {
+            bool wanted = strip < 2 ? layout.HasPaths : layout.HasEdging;
+            if (wanted)
+            {
+                vk.CmdDraw(cmd, StripVertices, PiecesAlong, firstVertex, 0);
+            }
+        }
+
         SceneTarget.End(vk, cmd);
     }
 

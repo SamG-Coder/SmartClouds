@@ -20,6 +20,11 @@ layout(set = 0, binding = 0, std140) uniform RoadFrame
                           // line (m), z = how worn the lines are, 0 to 1
     vec4 surface;         // x = wear, y = bleeding, z = cracking, w = patching, each 0 to 1
     vec4 mesh;            // x = pieces the road is cut into along its length, y = how far it runs ahead of and behind the camera (m)
+    vec4 path;            // the footpaths: x = distance of their near edge from the centre line (m), y = their width (m),
+                          // z = how far they stand above the lawn's soil (m), w = length of a slab (m)
+    vec4 edging;          // the rows of edging bricks: x = distance of their near edge from the centre line (m), y = width of
+                          // the ground a row takes up (m), z = how far the bricks stand above the lawn's soil (m)
+    vec4 brick;           // x = length of a brick (m), y = its width (m), z = room either side of the row for bricks out of line (m)
 } frame;
 
 #endif

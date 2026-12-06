@@ -3,9 +3,11 @@ using System.Numerics;
 namespace SmartRoads.Road;
 
 /// <summary>
-/// Where the road runs and what it is like in cross-section: a straight street with a kerb and
-/// a channel on either side, highest along its middle so that rain runs off to the channels. The
-/// lawn's level is height 0; the tops of the kerbs are at that level and the road lies below it.
+/// Where the road runs and what the street is like in cross-section: a straight road with a
+/// kerb and a channel on either side, highest along its middle so that rain runs off to the
+/// channels; beyond each kerb a verge of lawn, a concrete footpath, and a row of bricks edging
+/// the lawn behind it. The lawn's level is height 0; the tops of the kerbs are at that level
+/// and the road lies below it.
 /// </summary>
 /// <param name="Point">A point on the road's centre line (x, z), in metres.</param>
 /// <param name="Along">Direction of the road (x, z); it is made a unit vector.</param>
@@ -16,6 +18,9 @@ namespace SmartRoads.Road;
 /// <param name="Crossfall">How much the road rises from the channels to its middle, as rise over run.</param>
 /// <param name="LineOffset">Distance of the painted lines from the feet of the kerbs (m): the edge of the parking lanes.</param>
 /// <param name="LineWidth">Width of a painted line (m).</param>
+/// <param name="VergeWidth">Width of the strip of lawn between each kerb and its footpath (m).</param>
+/// <param name="PathWidth">Width of each footpath (m); 0 for none.</param>
+/// <param name="EdgingGap">Width of the lawn between each footpath and the row of bricks behind it (m); negative for no bricks.</param>
 public sealed record RoadLayout(
     Vector2 Point,
     Vector2 Along,
@@ -25,7 +30,10 @@ public sealed record RoadLayout(
     float KerbHeight,
     float Crossfall,
     float LineOffset,
-    float LineWidth)
+    float LineWidth,
+    float VergeWidth,
+    float PathWidth,
+    float EdgingGap)
 {
     /// <summary>How far the top of a kerb's face leans back from its foot (m).</summary>
     public const float KerbLean = 0.035f;
@@ -39,7 +47,7 @@ public sealed record RoadLayout(
     /// <summary>A quiet street running east to west, a few metres north of the origin.</summary>
     public static RoadLayout Street { get; } = new(
         new Vector2(0f, -13f), Vector2.UnitX, Width: 8f, ChannelWidth: 0.30f, KerbWidth: 0.16f, KerbHeight: 0.12f,
-        Crossfall: 0.025f, LineOffset: 2.2f, LineWidth: 0.1f);
+        Crossfall: 0.025f, LineOffset: 2.2f, LineWidth: 0.1f, VergeWidth: 2.5f, PathWidth: 1.4f, EdgingGap: 0.45f);
 
     public Vector2 Along { get; } = Along.LengthSquared() > 1e-12f
         ? Vector2.Normalize(Along)
@@ -57,6 +65,61 @@ public sealed record RoadLayout(
         ? KerbHeight
         : throw new ArgumentOutOfRangeException(nameof(KerbHeight), "A kerb has to stand above the channel.");
 
-    /// <summary>Half the width of everything the road takes up, kerbs included (m).</summary>
+    /// <summary>Length of one slab of footpath, from joint to joint (m).</summary>
+    public const float SlabLength = 1.5f;
+
+    /// <summary>How far a footpath stands above the lawn's soil (m).</summary>
+    public const float PathHeight = 0.012f;
+
+    /// <summary>Length and width of an edging brick as it lies, on its side (m).</summary>
+    public const float BrickLength = 0.230f;
+    public const float BrickWidth = 0.076f;
+
+    /// <summary>Room on either side of the row for bricks that sit a little out of line (m).</summary>
+    public const float BrickPlay = 0.008f;
+
+    /// <summary>How far the bricks stand above the lawn's soil (m).</summary>
+    public const float BrickHeight = 0.015f;
+
+    /// <summary>Half the width of the road, kerbs included (m).</summary>
     public float HalfWidth => Width * 0.5f + KerbWidth;
+
+    /// <summary>Distance from the centre line to the near edge of each footpath (m).</summary>
+    public float PathStart => HalfWidth + VergeWidth;
+
+    /// <summary>Distance from the centre line to the near edge of each row of bricks, play included (m).</summary>
+    public float EdgingStart => PathStart + PathWidth + EdgingGap - BrickPlay;
+
+    /// <summary>Width of the ground a row of bricks takes up, play included (m).</summary>
+    public const float EdgingWidth = BrickWidth + 2f * BrickPlay;
+
+    public bool HasPaths => PathWidth > 0f;
+
+    public bool HasEdging => HasPaths && EdgingGap >= 0f;
+
+    /// <summary>
+    /// Everything the street paves, as strips parallel to the road: for each, how far its middle
+    /// is from the centre line (m, to one side or the other) and half its width (m). The lawn has
+    /// to leave these bare.
+    /// </summary>
+    public IEnumerable<(float Offset, float HalfWidth)> Paved()
+    {
+        yield return (0f, HalfWidth);
+        if (HasPaths)
+        {
+            float middle = PathStart + PathWidth * 0.5f;
+            yield return (middle, PathWidth * 0.5f);
+            yield return (-middle, PathWidth * 0.5f);
+        }
+
+        if (HasEdging)
+        {
+            float middle = EdgingStart + EdgingWidth * 0.5f;
+            yield return (middle, EdgingWidth * 0.5f);
+            yield return (-middle, EdgingWidth * 0.5f);
+        }
+    }
+
+    /// <summary>The middle of a strip that lies <paramref name="offset"/> metres to one side of the centre line (x, z).</summary>
+    public Vector2 PointBeside(float offset) => Point + new Vector2(-Along.Y, Along.X) * offset;
 }

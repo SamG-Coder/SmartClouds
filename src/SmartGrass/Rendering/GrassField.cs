@@ -113,8 +113,8 @@ internal sealed class GrassField : IDisposable
 
     /// <summary>Rebuilds the tile lists for a camera and writes them to the frame slot's buffer.</summary>
     /// <param name="toSun">Unit vector towards the sun; shadows are skipped when it is below the horizon.</param>
-    /// <param name="paved">The strip of ground that is not lawn; tiles wholly on it are left out.</param>
-    public void Update(int frameSlot, Vector3 eye, in Matrix4x4 viewProjection, Vector3 toSun, in PavedStrip paved)
+    /// <param name="paved">The strips of ground that are not lawn; tiles wholly on one are left out.</param>
+    public void Update(int frameSlot, Vector3 eye, in Matrix4x4 viewProjection, Vector3 toSun, ReadOnlySpan<PavedStrip> paved)
     {
         foreach (List<Tile> list in _view) list.Clear();
         foreach (List<Tile> list in _shadow) list.Clear();
@@ -140,7 +140,7 @@ internal sealed class GrassField : IDisposable
                 Vector3 min = new(x * TileSize - Overhang, 0f, z * TileSize - Overhang);
                 Vector3 max = new((x + 1) * TileSize + Overhang, MaxPlantHeight, (z + 1) * TileSize + Overhang);
                 float distance = Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, 0f, (z + 0.5f) * TileSize));
-                if (distance >= DrawDistance || paved.Covers(new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
+                if (distance >= DrawDistance || IsPaved(paved, new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
                 {
                     continue;
                 }
@@ -219,6 +219,20 @@ internal sealed class GrassField : IDisposable
         }
 
         return count;
+    }
+
+    /// <summary>True if a whole rectangle of ground lies on one of the strips.</summary>
+    private static bool IsPaved(ReadOnlySpan<PavedStrip> paved, Vector2 min, Vector2 max)
+    {
+        foreach (PavedStrip strip in paved)
+        {
+            if (strip.Covers(min, max))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     public void Dispose()

@@ -2,11 +2,13 @@
 #extension GL_GOOGLE_include_directive : require
 
 // Everything that makes the street a street. The mesh (road.vert) is a few flat strips; here
-// every pixel of them is given its chips, its bitumen, its paint or its concrete, and lit.
+// every pixel of them is given its chips, its bitumen, its paint, its concrete or its bricks, and lit.
 
 #include "include/road_coordinates.glsl"
 #include "include/asphalt.glsl"
 #include "include/concrete.glsl"
+#include "include/footpath.glsl"
+#include "include/bricks.glsl"
 
 layout(location = 0) in vec3 inWorld;  // world position (m)
 layout(location = 1) in vec2 inRoad;   // x = metres across the road from its centre line, y = metres along it
@@ -34,18 +36,22 @@ void main()
     vec3 view = toRoad(toCamera / viewDistance);
     RoadLight light = roadLightAt(inWorld.xz);
 
-    float fromFoot = abs(inRoad.x) - frame.section.x;     // metres outwards from the foot of the kerb
+    // Which part of the street this is, from how far it lies from the centre line.
+    float fromCentre = abs(inRoad.x);
+    float side = sign(inRoad.x);
+    float kerbBack = frame.section.x + frame.section.y;
+    float pathEnd = frame.path.x + frame.path.y;
+    float flatFootprint = viewDistance * frame.camera.w / max(view.y, FLATTEST_VIEW);  // one pixel covers more the further away and the flatter it is seen
+
     vec3 colour;
-    if (fromFoot < -frame.edges.x)
+    if (fromCentre < asphaltEdge())
     {
-        // The road itself. One pixel covers more of it the further away and the flatter it is seen.
-        float footprint = viewDistance * frame.camera.w / max(view.y, FLATTEST_VIEW);
-        colour = asphaltRadiance(inRoad, view, light, footprint);
+        colour = asphaltRadiance(inRoad, view, light, flatFootprint);
     }
-    else
+    else if (fromCentre < 0.5 * (kerbBack + frame.path.x))
     {
         // Concrete: the channel, the face of the kerb, or its top.
-        float side = sign(inRoad.x);
+        float fromFoot = fromCentre - frame.section.x;     // metres outwards from the foot of the kerb
         float kerbHeight = frame.section.z;
         float lean = frame.edges.y;
         vec3 normal = vec3(0.0, 1.0, 0.0);
@@ -62,6 +68,14 @@ void main()
 
         float footprint = viewDistance * frame.camera.w / max(dot(normal, view), FLATTEST_VIEW);
         colour = kerbRadiance(across, inRoad.y, side, normal, view, light, footprint);
+    }
+    else if (fromCentre < 0.5 * (pathEnd + frame.edging.x))
+    {
+        colour = pathRadiance(fromCentre - frame.path.x, inRoad.y, side, view, light, flatFootprint);
+    }
+    else
+    {
+        colour = brickRadiance(fromCentre - frame.edging.x, inRoad.y, side, view, light, flatFootprint);
     }
 
     vec3 sky = texelFetch(skyImage, ivec2(gl_FragCoord.xy), 0).rgb;

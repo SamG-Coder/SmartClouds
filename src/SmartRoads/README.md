@@ -1,7 +1,7 @@
 # Smart Roads
 
-The street of [Smart Core](../../README.md): asphalt, kerbs and painted lines, with every stone of
-the road worked out where it lies. There are no textures painted by hand and nothing stored. A
+The street of [Smart Core](../../README.md): asphalt, kerbs, painted lines, footpaths and a row of
+bricks edging the lawn, with every stone of the road worked out where it lies. There are no textures painted by hand and nothing stored. A
 module, not a program of its own: it adds a street to a scene someone else has started, on the
 strip of ground the lawn leaves bare, lit by whatever light it is told reaches the ground.
 
@@ -19,6 +19,8 @@ strip of ground the lawn leaves bare, lit by whatever light it is told reaches t
   along the channel, patches, crazing, lines that wear away in flakes.
 - **Kerb and channel.** Weathered concrete with its joints, the dirty line where the rain runs,
   and old chewing gum.
+- **Footpaths and edging.** Concrete laid a slab at a time, with tooled grooves, the float's arcs
+  and the odd hairline crack; and rows of clay bricks set in the soil, no two quite in line.
 - **Endless and repeatable.** A chip depends only on where it lies, so the same road is there
   whenever you come back, and it runs to the horizon.
 - **Lit from outside.** The road has no sun or sky of its own. Cloud shadows cross it; through
@@ -35,6 +37,8 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![Close up](../../docs/road/images/closeup.jpg) **From 40 cm** | ![Kerb](../../docs/road/images/kerb.jpg) **Kerb, channel and a relaid strip** |
 | ![Line](../../docs/road/images/line.jpg) **A line, a few years old** | ![Fresh](../../docs/road/images/fresh.jpg) **Fresh** |
 | ![Tired](../../docs/road/images/tired.jpg) **Tired** | ![From the lawn](../../docs/road/images/from-the-lawn.jpg) **From the lawn, towards evening** |
+| ![Footpath](../../docs/road/images/footpath.jpg) **Footpath and brick edging** | ![Bricks](../../docs/road/images/bricks.jpg) **The bricks, up close** |
+| ![Along the path](../../docs/road/images/along-the-path.jpg) **Along the footpath** | |
 
 Road states are chosen with `--road <name>` or `F6` to `F8`; `--no-road` leaves the street out.
 See the [main README](../../README.md) for building, running and the other controls.
@@ -42,8 +46,8 @@ See the [main README](../../README.md) for building, running and the other contr
 ## How the road is made
 
 The mesh is next to nothing: a cross-section of nine points - kerb, channel, the middle of the
-road, and the same again mirrored - swept along the street in 64 pieces (`Shaders/road.vert`,
-no vertex buffer). Everything else happens per pixel, in road coordinates (metres across the
+road, and the same again mirrored - swept along the street in 64 pieces, and four flat strips
+beside it for the footpaths and the rows of bricks (`Shaders/road.vert`, no vertex buffer). Everything else happens per pixel, in road coordinates (metres across the
 street, metres along it):
 
 1. **The state of the surface** at that spot (`include/surface.glsl`): how worn it is, whether
@@ -83,7 +87,9 @@ so no seam shows - with grain on top, as strong as photographs show unresolved c
 | `include/road_cover.glsl` | What time has left at a spot - age, dust, dirt, paint - worked out once per pixel |
 | `include/asphalt.glsl` | What shows where, chip by chip, and how it is lit |
 | `include/asphalt_afar.glsl` | The road too far away for chips: the measured average, its sheen and its grain |
-| `include/concrete.glsl` | Kerbs and channels |
+| `include/concrete.glsl` | Weathered concrete; kerbs and channels |
+| `include/footpath.glsl` | The footpaths: slabs, grooves, the finish |
+| `include/bricks.glsl` | The rows of edging bricks, brick by brick |
 
 ## Project layout
 
@@ -104,8 +110,9 @@ src/SmartRoads/
   `Shaders/include/road_frame.glsl` (the last two must stay field-for-field identical).
 - **Something that happens to roads** (potholes, oil stains, manhole covers): work it out in
   `roadStateAt()` in `surface.glsl`, as the patches and cracks are, and let `asphalt.glsl` draw it.
-- **Another street**: `Road/RoadLayout.cs` says where it runs, how wide it is, and where its lines are.
-- **A colour**: all of them are at the top of `asphalt.glsl` and `concrete.glsl`.
+- **Another street**: `Road/RoadLayout.cs` says where it runs, how wide it is, where its lines are,
+  and how wide its verges and footpaths are (a width of 0 leaves the footpaths out).
+- **A colour**: all of them are at the top of `road_materials.glsl`, `concrete.glsl` and `bricks.glsl`.
 
 ## Tuning against a real street
 
@@ -136,7 +143,9 @@ Where the default road ended up against one of the close-ups (22 x 22 cm of road
 | Contrast at 8, 16, 32, 64 mm | 6.0, 3.6, 1.8, 1.2 | 5.5, 3.6, 2.4, 1.5 |
 
 In a photograph that shows all three in soft light, the worn road is 1.2 times as bright as the
-lawn beside it and the kerb 1.8 times as bright as the road; under cloud the render gives 1.2 and 2.0.
+lawn beside it and the kerb 1.8 times as bright as the road; under cloud the render gives 1.2 and 1.8.
+In photographs of a footpath beside a green lawn the concrete is 3.3 to 3.4 times as bright as the
+grass, and the bricks 0.82 times as bright as the concrete; the render gives 3.7 and 0.81.
 
 ## Known limitations
 
@@ -149,6 +158,9 @@ lawn beside it and the kerb 1.8 times as bright as the road; under cloud the ren
 - The fresh seal was matched less closely than the worn road: its chips should be larger, and it
   has about two thirds of the contrast of the photographs between 4 and 16 mm.
 - One straight street, level along its length, with no junctions, driveways, drains or covers.
+  Footpaths and bricks are the same on both sides.
+- The footpath and the bricks are flat: a brick has no sides, and casts no shadow on the soil.
+  The concrete is plainer than a real path, whose finish and stains were only matched by eye.
 - Chips are drawn only while a pixel is smaller than a chip: on a small window that is within two
   or three metres. Further away the grain is right in strength but is noise, not chips, and cracks
   are not drawn at all.

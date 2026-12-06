@@ -20,7 +20,7 @@ One application, `SmartCore`, built from three modules that know nothing of each
 | --- | --- | --- |
 | **Smart Clouds** | The sky: atmosphere, volumetric clouds, weather. It also works out how much sunlight and skylight reaches the ground through the clouds | [src/SmartClouds](src/SmartClouds/README.md) |
 | **Smart Grass** | The lawn: tufts, thatch and weeds, grown on the GPU from a recipe, lit by whatever light it is told reaches the ground | [src/SmartGrass](src/SmartGrass/README.md) |
-| **Smart Roads** | The street: every chip of the asphalt, its wear, tar, seams, patches, cracks and painted lines, and the kerbs | [src/SmartRoads](src/SmartRoads/README.md) |
+| **Smart Roads** | The street: every chip of the asphalt, its wear, tar, seams, patches, cracks and painted lines; kerbs, footpaths and brick edging | [src/SmartRoads](src/SmartRoads/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -39,7 +39,7 @@ They share `SmartEngine`, a thin layer over Vulkan.
 - **Tuned against photographs.** Sky, lawn and road were each set by measuring renders against
   photos of the real thing. Tuned separately, sky and lawn turned out to need the same camera
   exposure.
-- **Small and fast.** A 4 MB executable that needs no .NET runtime; about 110 fps standing on the
+- **Small and fast.** A 4 MB executable that needs no .NET runtime; about 120 fps standing on the
   lawn with the street ahead, under moving cloud (1600x900, eight samples per pixel, RTX 5080).
 
 ## Gallery
@@ -52,7 +52,7 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![Meadow](docs/images/core-meadow.jpg) **Meadow in a breeze under towering cloud** | ![Evening](docs/images/core-evening.jpg) **Towards the evening sun** |
 | ![Looking down](docs/grass/images/parched-down.jpg) **Looking straight down** | ![Looking up](docs/images/zenith.jpg) **Looking straight up** |
 
-| ![The street](docs/road/images/street.jpg) **A worn street** | ![Kerb](docs/road/images/kerb.jpg) **Lawn, kerb, channel and road** |
+| ![The street](docs/road/images/street.jpg) **A worn street** | ![Footpath](docs/road/images/footpath.jpg) **Footpath and brick edging** |
 
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
 [Smart Grass README](src/SmartGrass/README.md), more of the street in the
@@ -113,9 +113,9 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
    spot through the air and the clouds, and the light arriving from the rest of the sky.
 2. **`LawnRenderer`** (Smart Grass) starts the scene: the ground and every blade in view in front
    of that picture. It takes all of its light from the two maps, so a spot under a cloud is in
-   shade. Where it is told the ground is paved it grows nothing and draws nothing.
-3. **`RoadRenderer`** (Smart Roads) adds the street to the same scene, on that strip, lit from the
-   same two maps.
+   shade. Where it is told the ground is paved it grows nothing.
+3. **`RoadRenderer`** (Smart Roads) adds the street to the same scene, on those strips - the road,
+   its footpaths, the rows of bricks - lit from the same two maps.
 4. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
    exposure, white balance, a tone curve and a trace of lens glare, and puts the result on screen.
 
@@ -137,9 +137,9 @@ Native AOT on an RTX 5080, 1600x900, eight samples per pixel, clouds moving, vsy
 
 | View | Clouds fast | Clouds path traced |
 | --- | --- | --- |
-| Standing on the lawn, the street ahead, a third of the picture sky | 113 fps | |
+| Standing on the lawn, the street ahead, a third of the picture sky | 120 fps | |
 | The same without the street | 103 fps | 77 fps |
-| Standing on the street, looking along it | 169 fps | |
+| Standing on the street, looking along it | 174 fps | |
 | Standing in a meadow (long grass) | 78 fps | |
 | Looking up at the sky | 296 fps | 134 fps |
 | Looking straight down at the lawn | 610 fps | |
@@ -192,8 +192,8 @@ three modules do not reference each other.
 
 ## Known limitations
 
-- The ground is flat and holds a lawn and one straight street: no terrain, trees, buildings or
-  water, and nothing on the lawn casts a shadow on the road.
+- The ground is flat and holds a lawn and one straight street with its footpaths: no terrain,
+  trees, buildings or water, and nothing on the lawn casts a shadow on the road.
 - Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a
   photograph of both says; in full sun that was not checked.
 - Cloud shadows are worked out for a square of ground 12 km across; beyond it the nearest value

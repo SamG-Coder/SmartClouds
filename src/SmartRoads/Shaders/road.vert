@@ -2,7 +2,8 @@
 #extension GL_GOOGLE_include_directive : require
 
 // The shape of the street: a cross-section of nine points - kerb, channel, the middle of the
-// road, and the same again mirrored - swept along the road. There is no vertex buffer:
+// road, and the same again mirrored - swept along the road, and beside it the flat strips of the
+// footpaths and the edging bricks. There is no vertex buffer:
 // gl_InstanceIndex says which piece along the road and gl_VertexIndex which corner of the strip
 // across it. The pieces are short near the camera and long far away, so that what is
 // interpolated across them stays exact where it can be seen to matter.
@@ -41,9 +42,26 @@ vec2 crossSection(int index)
     return vec2(0.0, edge + frame.section.w * asphaltEdge());
 }
 
+// After the road's own vertices come four flat strips, four vertices each (RoadRenderer draws
+// each on its own): the footpath on one side and on the other, then the row of edging bricks
+// on one side and on the other.
+vec2 sectionPoint(int point)
+{
+    if (point < ROAD_ACROSS)
+    {
+        return crossSection(point);
+    }
+
+    int strip = (point - ROAD_ACROSS) >> 1;                   // 0, 1 = footpaths; 2, 3 = rows of bricks
+    float outer = float((point - ROAD_ACROSS) & 1);           // 0 = the edge nearer the road, 1 = the further one
+    float side = (strip & 1) == 0 ? 1.0 : -1.0;
+    vec4 flatStrip = strip < 2 ? frame.path : frame.edging;   // x = near edge, y = width, z = height
+    return vec2(side * (flatStrip.x + outer * flatStrip.y), flatStrip.z);
+}
+
 void main()
 {
-    vec2 section = crossSection(gl_VertexIndex >> 1);
+    vec2 section = sectionPoint(gl_VertexIndex >> 1);
     vec2 road = vec2(section.x, frame.edges.w + pieceStart(gl_InstanceIndex + (gl_VertexIndex & 1)));
     vec3 world = roadPoint(road, section.y);
 

@@ -73,12 +73,17 @@ public sealed class LawnRenderer : IDisposable
     /// <param name="targets">The scene to start.</param>
     /// <param name="time">Time in seconds; drives the trembling of the blades in the wind.</param>
     /// <param name="sky">This frame's sky. Its images must be the ones last given to the constructor or <see cref="SetSky"/>.</param>
-    /// <param name="paved">The strip of ground that is not lawn, if any.</param>
+    /// <param name="paved">The strips of ground that are not lawn, if any: at most <see cref="PavedStrip.Most"/>.</param>
     /// <param name="drawLawn">False to show the sky's picture alone, with no ground in front of it.</param>
     public void Record(
         in Frame frame, SceneTargets targets, Camera camera, Sun sun, LawnSettings lawn, Wind wind, float time,
-        in SkyOverLawn sky, in PavedStrip paved, bool drawLawn = true)
+        in SkyOverLawn sky, ReadOnlySpan<PavedStrip> paved, bool drawLawn = true)
     {
+        if (paved.Length > PavedStrip.Most)
+        {
+            throw new ArgumentException($"The lawn can leave at most {PavedStrip.Most} strips bare.", nameof(paved));
+        }
+
         Extent2D extent = targets.Extent;
         float aspect = (float)extent.Width / extent.Height;
         float tanHalfFov = MathF.Tan(camera.FovY * 0.5f);
@@ -88,7 +93,7 @@ public sealed class LawnRenderer : IDisposable
         Vector3 toSun = sun.Direction;
         if (drawLawn)
         {
-            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, in paved);
+            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, paved);
         }
         else
         {
@@ -120,10 +125,12 @@ public sealed class LawnRenderer : IDisposable
             Growth = new Vector4(lawn.BladeLength, lawn.Thatch, lawn.Weeds, GrassLayer.Tufts.CellSize),
             Detail = new Vector4(
                 GrassField.ThinningStart, GrassField.DrawDistance, GrassLayer.Thatch.FadeStart, GrassLayer.Thatch.FadeEnd),
-
-            Paved = new Vector4(paved.Point, paved.Along.X, paved.Along.Y),
-            PavedSize = new Vector4(paved.HalfWidth, 0f, 0f, 0f),
         };
+
+        for (int i = 0; i < paved.Length; i++)
+        {
+            uniforms.Paved[i] = paved[i].AsLine();
+        }
 
         CommandBuffer cmd = frame.CommandBuffer;
         DescriptorSet frameSet = _uniforms.Write(frame.Slot, in uniforms);
@@ -131,7 +138,7 @@ public sealed class LawnRenderer : IDisposable
 
         _lawnMapPass.Record(cmd, frameSet);
         _shadowPass.Record(cmd, frameSet, lawnSet, _field, shadowTexel);
-        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: paved.HalfWidth > 0f);
+        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: paved.Length > 0);
     }
 
     public void Dispose()

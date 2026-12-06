@@ -1,5 +1,7 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SmartGrass.Lawn;
 
 namespace SmartGrass.Rendering;
 
@@ -80,9 +82,16 @@ internal struct FrameUniforms
 
     // ---- Paving ----
 
-    /// <summary>The strip of ground the lawn leaves bare: xy = a point on its centre line (m), zw = unit vector along it.</summary>
-    public Vector4 Paved;
+    /// <summary>
+    /// The strips of ground the lawn leaves bare, each as xy = unit vector across it, z = where its
+    /// middle is along that vector (m), w = half its width (m). All zero where there is no strip.
+    /// </summary>
+    public PavedLines Paved;
+}
 
-    /// <summary>x = half the strip's width (m); 0 if there is no strip.</summary>
-    public Vector4 PavedSize;
+/// <summary>One <see cref="Vector4"/> for each strip the lawn can leave bare: a fixed-size array for the uniform block.</summary>
+[InlineArray(PavedStrip.Most)]
+internal struct PavedLines
+{
+    private Vector4 _first;
 }

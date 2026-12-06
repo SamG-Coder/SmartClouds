@@ -45,4 +45,19 @@ internal struct RoadUniforms
 
     /// <summary>x = pieces the road is cut into along its length, y = how far it runs ahead of and behind the camera (m).</summary>
     public Vector4 Mesh;
+
+    /// <summary>
+    /// The footpaths: x = distance of their near edge from the centre line (m), y = their width (m), z = how far they
+    /// stand above the lawn's soil (m), w = length of a slab (m).
+    /// </summary>
+    public Vector4 Path;
+
+    /// <summary>
+    /// The rows of edging bricks: x = distance of their near edge from the centre line (m), y = width of the ground a
+    /// row takes up (m), z = how far the bricks stand above the lawn's soil (m).
+    /// </summary>
+    public Vector4 Edging;
+
+    /// <summary>x = length of a brick (m), y = its width (m), z = room either side of the row for bricks out of line (m).</summary>
+    public Vector4 Brick;
 }

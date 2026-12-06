@@ -72,8 +72,8 @@ lawn. The colours it takes over with were measured from the blades themselves, s
 | `ScenePass` | Draws the backdrop (one triangle: each pixel follows its own ray to the ground, or shows the sky's picture where there is none), then the blades in view, into a multisampled floating-point image. Blades thinner than a pixel are faded by alpha to coverage |
 
 The lawn starts the scene and leaves it open: other modules add to it afterwards. Where the
-application says the ground is paved (a `PavedStrip`: a road), nothing grows and the backdrop draws
-nothing, and whoever paved it fills it in. The result is light, not screen colour; the
+application says the ground is paved (up to six `PavedStrip`s: a road, a path, a row of bricks),
+nothing grows, and whoever paved it draws over the lawn's ground there. The result is light, not screen colour; the
 application's camera turns it into the picture.
 
 The shaders, one topic per file under `Shaders/include/`:

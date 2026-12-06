@@ -110,8 +110,17 @@ internal sealed class Renderer : IDisposable
             road = null;
         }
 
-        PavedStrip paved = road is null ? PavedStrip.None : new PavedStrip(road.Point, road.Along, road.HalfWidth);
-        _lawn.Record(in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in paved, drawLawn);
+        Span<PavedStrip> paved = stackalloc PavedStrip[PavedStrip.Most];
+        int strips = 0;
+        if (road is not null)
+        {
+            foreach ((float offset, float halfWidth) in road.Paved())
+            {
+                paved[strips++] = new PavedStrip(road.PointBeside(offset), road.Along, halfWidth);
+            }
+        }
+
+        _lawn.Record(in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), paved[..strips], drawLawn);
         if (road is not null)
         {
             _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad());
