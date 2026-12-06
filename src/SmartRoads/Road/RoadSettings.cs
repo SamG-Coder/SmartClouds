@@ -4,9 +4,9 @@ namespace SmartRoads.Road;
 /// The state of the road's surface, as a handful of numbers from 0 to 1 that can be blended.
 /// </summary>
 /// <param name="Wear">
-/// How much traffic and weather the surface has had. 0 is a new seal: sharp, dark stones standing
-/// proud of black bitumen. 1 is an old one: stones ground flat and pale, the gaps between them
-/// filled with fines.
+/// How much traffic and weather the surface has had. 0 is a new seal: sharp, clean chips standing
+/// proud of black bitumen. 1 is an old one: chips ground flat and polished dark, the gaps between
+/// them filled to the brim with grey mastic, grit and dust, so that the road as a whole is paler.
 /// </param>
 /// <param name="Bleeding">How much bitumen has come up through the stones and lies on top as black patches.</param>
 /// <param name="Cracking">How much of the surface has cracked.</param>

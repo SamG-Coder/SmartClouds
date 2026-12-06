@@ -39,7 +39,7 @@ They share `SmartEngine`, a thin layer over Vulkan.
 - **Tuned against photographs.** Sky, lawn and road were each set by measuring renders against
   photos of the real thing. Tuned separately, sky and lawn turned out to need the same camera
   exposure.
-- **Small and fast.** A 4 MB executable that needs no .NET runtime; about 120 fps standing on the
+- **Small and fast.** A 4 MB executable that needs no .NET runtime; about 110 fps standing on the
   lawn with the street ahead, under moving cloud (1600x900, eight samples per pixel, RTX 5080).
 
 ## Gallery
@@ -137,9 +137,9 @@ Native AOT on an RTX 5080, 1600x900, eight samples per pixel, clouds moving, vsy
 
 | View | Clouds fast | Clouds path traced |
 | --- | --- | --- |
-| Standing on the lawn, the street ahead, a third of the picture sky | 119 fps | |
+| Standing on the lawn, the street ahead, a third of the picture sky | 113 fps | |
 | The same without the street | 103 fps | 77 fps |
-| Standing on the street, looking along it | 165 fps | |
+| Standing on the street, looking along it | 169 fps | |
 | Standing in a meadow (long grass) | 78 fps | |
 | Looking up at the sky | 296 fps | 134 fps |
 | Looking straight down at the lawn | 610 fps | |

@@ -33,8 +33,11 @@ public sealed unsafe class RoadRenderer : IDisposable
     /// <summary>Points of the road's cross-section (ROAD_ACROSS in road.vert); a strip of the mesh has two vertices at each.</summary>
     private const uint PointsAcross = 9;
 
-    /// <summary>Pieces the road is cut into along its length (ROAD_PIECES in road.vert): short ones near the camera, long ones far away.</summary>
+    /// <summary>Pieces the road is cut into along its length: short ones near the camera, long ones far away.</summary>
     private const uint PiecesAlong = 64;
+
+    /// <summary>How far the mesh runs ahead of and behind the camera (m): a little further than the camera can see.</summary>
+    private const float Reach = Camera.FarPlane * 1.1f;
 
     private readonly VulkanContext _ctx;
     private readonly UniformBlock<RoadUniforms> _uniforms;
@@ -77,17 +80,23 @@ public sealed unsafe class RoadRenderer : IDisposable
         float aspect = (float)extent.Width / extent.Height;
         Vector2 fromRoad = new Vector2(camera.Position.X, camera.Position.Z) - layout.Point;
 
+        // The sun in the road's own frame: x across the road, y up, z along it.
+        Vector3 toSun = sun.Direction;
+        Vector2 along = layout.Along;
+        Vector3 sunOnRoad = new(-toSun.X * along.Y + toSun.Z * along.X, toSun.Y, toSun.X * along.X + toSun.Z * along.Y);
+
         RoadUniforms uniforms = new()
         {
             ViewProjection = camera.ViewProjection(aspect),
             Camera = new Vector4(camera.Position, 2f * MathF.Tan(camera.FovY * 0.5f) / extent.Height),
-            Sun = new Vector4(sun.Direction, 0f),
+            Sun = new Vector4(sunOnRoad, 0f),
             GroundLight = new Vector4(sky.LightCentre, 1f / sky.LightSize, 0f),
             CentreLine = new Vector4(layout.Point, layout.Along.X, layout.Along.Y),
             Section = new Vector4(layout.Width * 0.5f, layout.KerbWidth, layout.KerbHeight, layout.Crossfall),
-            Lines = new Vector4(layout.LineOffset, layout.LineWidth, Vector2.Dot(fromRoad, layout.Along), layout.ChannelWidth),
+            Edges = new Vector4(layout.ChannelWidth, RoadLayout.KerbLean, RoadLayout.ChannelLip, Vector2.Dot(fromRoad, layout.Along)),
+            Lines = new Vector4(layout.Width * 0.5f - layout.LineOffset, layout.LineWidth * 0.5f, surface.LineWear, 0f),
             Surface = new Vector4(surface.Wear, surface.Bleeding, surface.Cracking, surface.Patching),
-            Marking = new Vector4(surface.LineWear, 0f, 0f, 0f),
+            Mesh = new Vector4(PiecesAlong, Reach, 0f, 0f),
         };
 
         Vk vk = _ctx.Vk;

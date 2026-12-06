@@ -16,7 +16,7 @@ internal struct RoadUniforms
     /// <summary>xyz = camera position (m), w = angle one pixel covers (radians).</summary>
     public Vector4 Camera;
 
-    /// <summary>xyz = unit vector towards the sun.</summary>
+    /// <summary>xyz = unit vector towards the sun, in the road's frame (x across, y up, z along).</summary>
     public Vector4 Sun;
 
     /// <summary>xy = world position of the middle of the ground-light maps (m), z = 1 / length of their side (1/m).</summary>
@@ -29,14 +29,20 @@ internal struct RoadUniforms
     public Vector4 Section;
 
     /// <summary>
-    /// x = distance of the painted lines from the kerbs (m), y = width of a line (m), z = the camera's position along the road (m),
-    /// w = width of the channel at the foot of each kerb (m).
+    /// x = width of the channel at the foot of each kerb (m), y = how far the top of a kerb's face leans back from its
+    /// foot (m), z = how much higher the asphalt's edge stands than the channel (m), w = the camera's position along the road (m).
+    /// </summary>
+    public Vector4 Edges;
+
+    /// <summary>
+    /// x = distance of the middle of each painted line from the centre line (m), y = half the width of a line (m),
+    /// z = how worn the lines are, 0 to 1.
     /// </summary>
     public Vector4 Lines;
 
     /// <summary>x = wear, y = bleeding, z = cracking, w = patching, each 0 to 1.</summary>
     public Vector4 Surface;
 
-    /// <summary>x = wear of the painted lines, 0 to 1.</summary>
-    public Vector4 Marking;
+    /// <summary>x = pieces the road is cut into along its length, y = how far it runs ahead of and behind the camera (m).</summary>
+    public Vector4 Mesh;
 }

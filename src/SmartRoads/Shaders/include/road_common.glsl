@@ -1,9 +1,7 @@
 #ifndef SMARTROADS_ROAD_COMMON_GLSL
 #define SMARTROADS_ROAD_COMMON_GLSL
 
-const float PI = 3.14159265359;
 const float TAU = 6.28318530718;
-const vec3 UP = vec3(0.0, 1.0, 0.0);
 
 float saturate(float x)
 {
@@ -43,6 +41,26 @@ float nextRandom(inout uint state)
 {
     state = pcgHash(state);
     return float(state >> 8u) * (1.0 / 16777216.0);
+}
+
+// ---- Detail and distance ----
+// 'footprint' is how many metres of surface one pixel covers.
+
+// How much of a detail 'size' metres across a pixel still shows: 1 while the pixel is much
+// smaller than the detail, 0 once it is as big.
+float seenAt(float footprint, float size)
+{
+    return 1.0 - smoothstep(0.3, 1.0, footprint / size);
+}
+
+// How much of a pixel a thin line covers: the line is 'halfWidth' either side of its middle,
+// which is 'away' metres from the middle of the pixel. Close up this is the line with a soft
+// edge; from far away it is the share of the pixel the line takes up, which goes to nothing -
+// a line does not get wider with distance, only fainter.
+float lineCover(float away, float halfWidth, float footprint)
+{
+    float pixel = max(footprint, 1e-6);
+    return clamp((halfWidth + 0.5 * pixel - abs(away)) / pixel, 0.0, min(1.0, 2.0 * halfWidth / pixel));
 }
 
 #endif

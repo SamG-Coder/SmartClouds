@@ -81,27 +81,6 @@ public sealed unsafe class GpuBuffer : IDisposable
         }
     }
 
-    /// <summary>
-    /// Creates a GPU-only buffer holding a copy of <paramref name="data"/>: for things that are
-    /// worked out once on the CPU and then only read by shaders. Blocks until the copy is done.
-    /// </summary>
-    public static GpuBuffer CreateFilled<T>(VulkanContext ctx, ReadOnlySpan<T> data, BufferUsageFlags usage)
-        where T : unmanaged
-    {
-        ReadOnlySpan<byte> bytes = System.Runtime.InteropServices.MemoryMarshal.AsBytes(data);
-        ulong size = (ulong)Math.Max(bytes.Length, 16); // an empty buffer is not allowed
-
-        using var staging = new GpuBuffer(ctx, size, BufferUsageFlags.TransferSrcBit);
-        bytes.CopyTo(staging.Bytes);
-
-        var buffer = new GpuBuffer(ctx, size, usage | BufferUsageFlags.TransferDstBit, BufferMemory.GpuOnly);
-        CommandBuffer cmd = ctx.BeginImmediate();
-        BufferCopy region = new() { Size = size };
-        ctx.Vk.CmdCopyBuffer(cmd, staging.Handle, buffer.Handle, 1, &region);
-        ctx.SubmitImmediate(cmd);
-        return buffer;
-    }
-
     /// <summary>The mapped contents (CPU-mapped buffers only). Only valid while the buffer is alive.</summary>
     public Span<byte> Bytes => _mapped != null
         ? new Span<byte>(_mapped, checked((int)Size))

@@ -19,17 +19,19 @@ it is brightened or darkened (in light, not in screen values) until its median b
 photo's, so that what is compared is how the brightness is spread, not how much of it there is.
 
 Prints, for both pictures:
-  paint / sparkle / stone / gap / tar
+  paint / pale / mid / dark / tar
                  share of the pixels in each class, and the average colour of the class.
-                 paint = line marking (light over much more than a stone's width),
-                 tar = bitumen that has come up and covers the stones (darker than the road at
-                 large, in patches too wide to be a gap between stones), and of the rest: sparkle = glints, much lighter than the road
-                 around them, stone = the lit tops of the stones, gap = the binder and the shadow
-                 between them, clearly darker than the road around them
+                 paint = line marking (light over much more than a chip's width),
+                 tar = bitumen that has come up and covers the chips (darker than the road at
+                 large, in patches too wide to be one chip), and of the rest: pale = pale grit
+                 and glints, much lighter than the road around them, dark = dark chips and
+                 the shade between chips, clearly darker than the road around them, mid = the
+                 rest
   brightness     the 5th..95th percentile of all pixels (0-255)
-  contrast at    how much the brightness varies at each size, from the facets of a stone (1 mm)
-                 through the stones themselves (4-16 mm) to stains and patches (64 mm): the
-                 standard deviation of a band-pass filtered copy
+  contrast at    how much the brightness varies at each size, from a grain of sand (1 mm)
+                 through the chips themselves (4-16 mm) to stains and patches (64 mm): the
+                 standard deviation of a band-pass filtered copy. At MEASURE_SCALE the 1 mm
+                 figure sits at the limit of what the pixels can hold: read it as rough
   tar spots      how many patches of tar there are per square metre and how big the typical one is
 
 Leave RENDER out to measure the photo alone.
@@ -49,16 +51,16 @@ MEASURE_SCALE = 2.0
 BANDS_MM = (1, 2, 4, 8, 16, 32, 64)
 
 # Classification thresholds, on 0-1 sRGB values.
-PAINT_MM = 15.0        # paint is judged on a copy blurred by this much: wider than any stone
+PAINT_MM = 15.0        # paint is judged on a copy blurred by this much: wider than any chip
 PAINT_LUMA = 0.70      # lighter than this over that width is paint
 TAR = 0.78             # darker than the road at large by this factor ...
-TAR_MM = 7.0           # ... over a patch that a disc this wide fits into, is tar: gaps between stones are narrower
+TAR_MM = 7.0           # ... over a patch that a disc this wide fits into, is tar: wider than the dark between chips
 AT_LARGE_MM = 40.0     # "the road at large" is the average over this much
 SURROUND_MM = 10.0     # "the road around a pixel" is the average over this much
-SPARKLE = 1.45         # brighter than the road around it by this factor is a glint
-GAP = 0.80             # darker than the road around it by this factor is a gap
+PALE = 1.45            # brighter than the road around it by this factor is pale grit or a glint
+DARK = 0.80            # darker than the road around it by this factor is a dark chip or shade
 
-CLASS_NAMES = ("paint", "sparkle", "stone", "gap", "tar")
+CLASS_NAMES = ("paint", "pale", "mid", "dark", "tar")
 CLASS_COLOURS = np.array(
     [[250, 250, 240], [255, 200, 60], [150, 150, 160], [70, 70, 90], [10, 10, 10]], dtype=np.uint8)
 
@@ -116,7 +118,7 @@ def classify(pixels):
 
     paint = blurred(brightness, PAINT_MM) > PAINT_LUMA
 
-    # Tar and the gaps between stones are both dark; what tells them apart is size. A dark
+    # Tar and single dark chips are both dark; what tells them apart is size. A dark
     # patch counts as tar, all of it, if somewhere a disc TAR_MM wide fits into it.
     dark = ~paint & (blurred(brightness, 1.5) < TAR * around(AT_LARGE_MM, without=paint))
     dark = ndimage.binary_closing(dark, disc(1.0))
@@ -126,8 +128,8 @@ def classify(pixels):
     surround = around(SURROUND_MM, without=paint | tar)
 
     classes = np.full(brightness.shape, 2, dtype=np.uint8)
-    classes[brightness > surround * SPARKLE] = 1
-    classes[brightness < surround * GAP] = 3
+    classes[brightness > surround * PALE] = 1
+    classes[brightness < surround * DARK] = 3
     classes[paint] = 0
     classes[tar] = 4
     return classes

@@ -38,12 +38,4 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 pavedSize;          // x = half the strip's width (m); 0 if there is no strip
 } frame;
 
-// How far a spot on the ground (x, z) is from the paved strip, in metres: negative on the strip,
-// where there is no lawn, positive on the lawn.
-float beyondPaving(vec2 ground)
-{
-    vec2 from = ground - frame.paved.xy;
-    return abs(from.x * frame.paved.w - from.y * frame.paved.z) - frame.pavedSize.x;
-}
-
 #endif

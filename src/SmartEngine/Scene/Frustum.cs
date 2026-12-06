@@ -34,11 +34,6 @@ public readonly struct Frustum
         Inside(_left, min, max) && Inside(_right, min, max) && Inside(_bottom, min, max)
         && Inside(_top, min, max) && Inside(_near, min, max) && Inside(_far, min, max);
 
-    /// <summary>False only if the sphere is entirely outside one of the planes.</summary>
-    public bool Sees(Vector3 centre, float radius) =>
-        Distance(_left, centre) > -radius && Distance(_right, centre) > -radius && Distance(_bottom, centre) > -radius
-        && Distance(_top, centre) > -radius && Distance(_near, centre) > -radius && Distance(_far, centre) > -radius;
-
     private static Plane Normalized(Vector4 plane) => Plane.Normalize(new Plane(plane));
 
     private static float Distance(Plane plane, Vector3 point) => Vector3.Dot(plane.Normal, point) + plane.D;

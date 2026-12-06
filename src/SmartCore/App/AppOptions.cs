@@ -117,7 +117,7 @@ internal sealed record AppOptions
           --road <name>          {string.Join(", ", RoadPreset.All.Select(p => p.Name))} (default Worn)
           --no-road              Leave the street out
 
-        Both
+        Time
           --paused               Start with everything paused
           --advance <seconds>    Skip this much of the sky's time before the first frame
 

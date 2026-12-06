@@ -82,6 +82,7 @@ The shaders, one topic per file under `Shaders/include/`:
 | --- | --- |
 | `frame.glsl` | The per-frame uniform block (mirrors `Rendering/FrameUniforms.cs`) |
 | `lawn.glsl` | The lawn map and the noise texture |
+| `paving.glsl` | The strip of ground that is not lawn (mirrors `Lawn/PavedStrip.cs`) |
 | `daylight.glsl` | The sky as the lawn sees it: its picture, and the sunlight and skylight at each spot |
 | `materials.glsl` | Every colour: leaf, straw, soil |
 | `plants.glsl` | WHAT grows: tufts, thatch, weeds |
@@ -97,7 +98,7 @@ The shaders, one topic per file under `Shaders/include/`:
 ```
 src/SmartGrass/
 ├─ LawnRenderer.cs            The module's front door: draws the lawn in front of a sky it is handed
-├─ Lawn/                      The lawn's state: settings, presets and the blend between them, wind
+├─ Lawn/                      The lawn's state: settings, presets and the blend between them, wind; the strip left to a road
 ├─ Rendering/                 Per-frame uniforms, tile list, plant layers, shadow fit
 │  ├─ Passes/                 One class per pass (see "The passes")
 │  └─ Resources/              What the passes share: the lawn's and the sky's descriptor sets

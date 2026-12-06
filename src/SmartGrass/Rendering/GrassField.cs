@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using SmartEngine.Graphics.Vulkan;
 using SmartEngine.Scene;
+using SmartGrass.Lawn;
 
 namespace SmartGrass.Rendering;
 

@@ -99,7 +99,7 @@ internal sealed class Application : IDisposable
 
         _cameraController = new CameraController(_camera, _keyboard, mouse, CameraSpeed);
 
-        _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing);
+        _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -115,7 +115,7 @@ internal sealed class Application : IDisposable
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
         Log.Info("Time:    T/G = later/earlier in the day, Space = pause, -/= = slower/faster");
-        Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{i + 6} = {p.Name}"))}");
+        Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
         Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit");
     }
 
@@ -281,11 +281,18 @@ internal sealed class Application : IDisposable
             case >= Key.Number1 and <= Key.Number9:
                 SelectWeather(key - Key.Number1);
                 break;
-            case >= Key.F1 and <= Key.F5:
-                SelectLawn(key - Key.F1);
-                break;
-            case >= Key.F6 and <= Key.F9:
-                SelectRoad(key - Key.F6);
+            case >= Key.F1 and <= Key.F11:
+                // The function keys go to the lawn's presets first and the road's after them.
+                int preset = key - Key.F1;
+                if (preset < LawnPreset.All.Count)
+                {
+                    SelectLawn(preset);
+                }
+                else
+                {
+                    SelectRoad(preset - LawnPreset.All.Count);
+                }
+
                 break;
         }
     }

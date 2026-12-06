@@ -382,7 +382,7 @@ public sealed unsafe class VulkanContext : IDisposable
         PhysicalDeviceVulkan13Features features13 = new() { SType = StructureType.PhysicalDeviceVulkan13Features };
         PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &features13 };
         Vk.GetPhysicalDeviceFeatures2(device, &features);
-        if (!features13.DynamicRendering || !features13.Synchronization2 || !features13.ShaderDemoteToHelperInvocation)
+        if (!features13.DynamicRendering || !features13.Synchronization2)
         {
             return 0;
         }
@@ -535,7 +535,6 @@ public sealed unsafe class VulkanContext : IDisposable
             PNext = SupportsRayQuery ? &features12 : null,
             DynamicRendering = true,
             Synchronization2 = true,
-            ShaderDemoteToHelperInvocation = true, // what 'discard' in a fragment shader compiles to
         };
         PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &features13 };
 

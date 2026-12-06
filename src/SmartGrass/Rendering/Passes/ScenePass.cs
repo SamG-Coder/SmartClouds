@@ -43,16 +43,17 @@ internal sealed unsafe class ScenePass : IDisposable
             targets with { Topology = PrimitiveTopology.TriangleStrip, AlphaToCoverage = true });
     }
 
+    /// <param name="othersFollow">True if something else is drawn into the scene after the lawn, and needs its depth.</param>
     public void Record(
         CommandBuffer cmd, DescriptorSet frameSet, DescriptorSet lawnSet, DescriptorSet shadowSet, DescriptorSet skySet,
-        SceneTargets targets, GrassField field)
+        SceneTargets targets, GrassField field, bool othersFollow)
     {
         Vk vk = _ctx.Vk;
         DescriptorSet* sets = stackalloc DescriptorSet[] { frameSet, lawnSet, shadowSet, skySet };
 
         targets.Color.Transition(cmd, ImageLayout.ColorAttachmentOptimal);
         targets.Depth.Transition(cmd, ImageLayout.DepthStencilAttachmentOptimal);
-        SceneTarget.Begin(vk, cmd, targets.Extent, targets.Color, targets.Depth, clear: true, keepDepth: true);
+        SceneTarget.Begin(vk, cmd, targets.Extent, targets.Color, targets.Depth, clear: true, keepDepth: othersFollow);
 
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 4, sets, 0, (uint*)null);
 

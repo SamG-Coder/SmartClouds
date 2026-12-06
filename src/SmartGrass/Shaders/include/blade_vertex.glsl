@@ -2,6 +2,7 @@
 #define SMARTGRASS_BLADE_VERTEX_GLSL
 
 #include "layer.glsl"
+#include "paving.glsl"
 #include "plants.glsl"
 #include "wind.glsl"
 

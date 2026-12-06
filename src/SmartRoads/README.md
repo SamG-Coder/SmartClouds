@@ -71,12 +71,18 @@ so no seam shows - with grain on top, as strong as photographs show unresolved c
 | File | Topic |
 | --- | --- |
 | `road.vert` | The shape of the street |
-| `road.frag` | Which material a pixel is, and the haze |
-| `include/road_frame.glsl` | The per-frame uniform block (mirrors `Rendering/RoadUniforms.cs`) and road coordinates |
-| `include/road_light.glsl` | The sky as the road sees it; when sunlight is a beam and when it is not |
-| `include/surface.glsl` | The road at every scale bigger than a stone: wear, tar, seams, patches, cracks, lines |
-| `include/stones.glsl` | One chip: outline, shape, wear |
-| `include/asphalt.glsl` | Every colour of the road, what shows where, how it is lit, and the road from afar |
+| `road.frag` | Which material a pixel is, the rounding of the kerb, and the haze |
+| `include/road_frame.glsl` | The per-frame uniform block (mirrors `Rendering/RoadUniforms.cs`) |
+| `include/road_coordinates.glsl` | The road's own coordinates: metres across it, metres along it |
+| `include/road_light.glsl` | The sky as the road sees it; when sunlight is a beam and when it is not; what a surface mirrors |
+| `include/road_noise.glsl` | Grain (a small texture) and variation (worked out from position, never repeating) |
+| `include/surface.glsl` | The road at every scale bigger than a chip: wear, tar, seams, patches, cracks |
+| `include/markings.glsl` | The painted lines and how they wear |
+| `include/chips.glsl` | One chip: outline, shape, wear |
+| `include/road_materials.glsl` | Every colour of the asphalt: rock, mastic, grit, dust |
+| `include/road_cover.glsl` | What time has left at a spot - age, dust, dirt, paint - worked out once per pixel |
+| `include/asphalt.glsl` | What shows where, chip by chip, and how it is lit |
+| `include/asphalt_afar.glsl` | The road too far away for chips: the measured average, its sheen and its grain |
 | `include/concrete.glsl` | Kerbs and channels |
 
 ## Project layout
@@ -123,11 +129,11 @@ Where the default road ended up against one of the close-ups (22 x 22 cm of road
 
 | | Photograph | Render |
 | --- | --- | --- |
-| Pale grit / dark chips | 2.1% / 16.6% | 1.5% / 10.9% |
-| Average colour (sRGB) | 147 147 145 | 142 144 148 |
-| Brightness at 5, 25, 50, 75, 95% | 101, 123, 144, 168, 202 | 106, 124, 144, 159, 193 |
-| Contrast at 1, 2, 4 mm | 8.4, 8.2, 7.8 | 6.9, 6.9, 6.6 |
-| Contrast at 8, 16, 32, 64 mm | 6.0, 3.6, 1.8, 1.2 | 5.1, 3.4, 2.1, 1.4 |
+| Pale grit / dark chips | 2.1% / 16.6% | 1.3% / 17.4% |
+| Average colour (sRGB) | 147 147 145 | 143 145 149 |
+| Brightness at 5, 25, 50, 75, 95% | 101, 123, 144, 168, 202 | 102, 119, 144, 168, 196 |
+| Contrast at 1, 2, 4 mm | 8.4, 8.2, 7.8 | 7.9, 8.5, 8.1 |
+| Contrast at 8, 16, 32, 64 mm | 6.0, 3.6, 1.8, 1.2 | 5.5, 3.6, 2.4, 1.5 |
 
 In a photograph that shows all three in soft light, the worn road is 1.2 times as bright as the
 lawn beside it and the kerb 1.8 times as bright as the road; under cloud the render gives 1.2 and 2.0.
@@ -135,8 +141,8 @@ lawn beside it and the kerb 1.8 times as bright as the road; under cloud the ren
 ## Known limitations
 
 - Up close it is still more of a drawing than a surface: chips have crisp outlines and flat tops,
-  where real ones are pitted and merge into what they sit in. It has about a sixth less contrast
-  than the photographs at the size of a grain of sand, and fewer dark chips (11% against 12-18%).
+  where real ones are pitted and merge into what they sit in. Pale grit is scarcer than in the
+  photographs, and the road is a little more uneven than they are at the size of a hand.
 - There are per-pixel normals (from the shape of every chip, and a grain-sized roughness), but
   shine is one of four fixed values - rock, polished rock, mastic, tar - not something that varies
   from point to point.
@@ -144,7 +150,12 @@ lawn beside it and the kerb 1.8 times as bright as the road; under cloud the ren
   has about two thirds of the contrast of the photographs between 4 and 16 mm.
 - One straight street, level along its length, with no junctions, driveways, drains or covers.
 - Chips are drawn only while a pixel is smaller than a chip: on a small window that is within two
-  or three metres. Further away the grain is right in strength but is noise, not chips.
+  or three metres. Further away the grain is right in strength but is noise, not chips, and cracks
+  are not drawn at all.
+- The average that stands in for the chips at a distance matches them within a few per cent under
+  cloud and in low sun, and is about 8% too bright in high sun.
+- Positions along the street are single-precision numbers counted from where it starts: more than
+  a kilometre or two along it the finest grain begins to break up.
 - Nothing lies on the road - no leaves, no litter, no water - and nothing casts a shadow on it but
   clouds and its own chips.
 - How the road compares with the lawn in full sun was not checked against a photograph, only
