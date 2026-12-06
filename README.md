@@ -7,6 +7,7 @@ and drawn with Vulkan 1.3.
 ![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C)
 ![Native AOT](https://img.shields.io/badge/Native-AOT-2EA44F)
 ![Windows](https://img.shields.io/badge/platform-Windows-0078D6)
+![MIT licence](https://img.shields.io/badge/licence-MIT-blue)
 
 ![Broken cloud under a midday sun](docs/images/broken.jpg)
 
@@ -224,3 +225,7 @@ at the photo's own pixel scale. Add `--quality path --frames 400` to check the p
 - Andrew Schneider, *The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn* (2015) and
   *Nubis: Authoring Real-Time Volumetric Cloudscapes with the Decima Engine* (2017)
 - Magnus Wrenninge, Chris Kulla and Viktor Lundqvist, *Oz: The Great and Volumetric* (2013)
+
+## Licence
+
+Released under the [MIT licence](LICENSE).
