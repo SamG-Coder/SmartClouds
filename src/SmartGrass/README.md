@@ -72,7 +72,8 @@ lawn. The colours it takes over with were measured from the blades themselves, s
 | `ScenePass` | Draws the backdrop (one triangle: each pixel follows its own ray to the ground, or shows the sky's picture where there is none), then the blades in view, into a multisampled floating-point image. Blades thinner than a pixel are faded by alpha to coverage |
 
 The lawn starts the scene and leaves it open: other modules add to it afterwards. Where the
-application says the ground is paved (up to six `PavedStrip`s: a road, a path, a row of bricks),
+application says the ground is paved (up to six `PavedStrip`s: a road, a path, a row of bricks;
+and up to 32 `PavedPatch`es, rectangles: a slab, a floor),
 nothing grows, and whoever paved it draws over the lawn's ground there. The result is light, not screen colour; the
 application's camera turns it into the picture.
 
@@ -82,14 +83,14 @@ The shaders, one topic per file under `Shaders/include/`:
 | --- | --- |
 | `frame.glsl` | The per-frame uniform block (mirrors `Rendering/FrameUniforms.cs`) |
 | `lawn.glsl` | The lawn map and the noise texture |
-| `paving.glsl` | The strip of ground that is not lawn (mirrors `Lawn/PavedStrip.cs`) |
+| `paving.glsl` | The strips and patches of ground that are not lawn (mirrors `Lawn/PavedStrip.cs`, `Lawn/PavedPatch.cs`) |
 | `daylight.glsl` | The sky as the lawn sees it: its picture, and the sunlight and skylight at each spot |
 | `materials.glsl` | Every colour: leaf, straw, soil |
 | `plants.glsl` | WHAT grows: tufts, thatch, weeds |
 | `blade.glsl` | A blade's shape: a ribbon bent along a curve |
 | `wind.glsl` | Gusts, ripples and trembling |
 | `layer.glsl`, `blade_vertex.glsl` | From instance and vertex number to a corner of a blade |
-| `shadow.glsl` | Does the sun reach this point past the other blades? |
+| `shadow.glsl` | Does the sun reach this point past the other blades - and past whatever solid stands by the lawn, which it is handed as a second map? |
 | `ambient.glsl` | Light that does not come straight from the sun: sky, and what the plants hand on |
 | `ground.glsl` | Soil, and the lawn from too far away to draw its blades |
 

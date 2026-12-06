@@ -25,6 +25,9 @@ layout(set = 0, binding = 0, std140) uniform RoadFrame
     vec4 edging;          // the rows of edging bricks: x = distance of their near edge from the centre line (m), y = width of
                           // the ground a row takes up (m), z = how far the bricks stand above the lawn's soil (m)
     vec4 brick;           // x = length of a brick (m), y = its width (m), z = room either side of the row for bricks out of line (m)
+    mat4 shadeToMap;      // world -> the clip space of the map of the shade of solid things (shared/solid_shade.glsl)
+    vec4 shade;           // x = 1 / that map's size in texels, y = metres a texel covers, z = how far it reaches (m), w = 0 if nothing casts shade
+    vec4 shadeMiddle;     // xy = middle of the ground that map covers (m)
 } frame;
 
 #endif

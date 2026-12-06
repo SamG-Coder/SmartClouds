@@ -3,6 +3,7 @@
 
 #include "road_frame.glsl"
 #include "road_common.glsl"
+#include "shared/solid_shade.glsl"
 
 // The sky over the road (set 1, with the grain texture). The road does not know how the sky is
 // made; it is handed three pictures of it by whoever draws the sky:
@@ -15,6 +16,9 @@
 layout(set = 1, binding = 1) uniform sampler2D skyImage;
 layout(set = 1, binding = 2) uniform sampler2D sunOnGround;
 layout(set = 1, binding = 3) uniform sampler2D skyOnGround;
+
+// And the shade of whatever solid stands near the road - walls, houses - as the sun sees it.
+layout(set = 1, binding = 4) uniform sampler2DShadow solidShadeMap;
 
 // The light at one spot on the road.
 struct RoadLight
@@ -29,15 +33,17 @@ struct RoadLight
 const float SUN_HIDDEN = 0.6;  // sunlight this many times the skylight, or less, is all scattered
 const float SUN_OUT = 2.5;     // ... and this many times or more, all beam
 
-// 'xz' in world metres.
-RoadLight roadLightAt(vec2 xz)
+// The light at a point of the street (world, m): what the sky sends there, less the sunlight
+// that something solid keeps off. (The street is taken to lie level for that.)
+RoadLight roadLightAt(vec3 position)
 {
-    vec2 uv = (xz - frame.groundLight.xy) * frame.groundLight.z + 0.5;
+    vec2 uv = (position.xz - frame.groundLight.xy) * frame.groundLight.z + 0.5;
     vec3 sun = textureLod(sunOnGround, uv, 0.0).rgb;
     vec3 sky = textureLod(skyOnGround, uv, 0.0).rgb;
 
     float beam = smoothstep(SUN_HIDDEN, SUN_OUT, luminance(sun) / max(luminance(sky), 1e-5));
-    return RoadLight(sun * beam, sky + sun * (1.0 - beam) * max(frame.sun.y, 0.0));
+    float reaches = sunPastSolids(solidShadeMap, frame.shadeToMap, frame.shade, frame.shadeMiddle.xy, position, vec3(0.0, 1.0, 0.0), frame.sun.y);
+    return RoadLight(sun * beam * reaches, sky + sun * (1.0 - beam) * max(frame.sun.y, 0.0));
 }
 
 // True if any sunlight arrives as a beam.

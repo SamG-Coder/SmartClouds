@@ -60,4 +60,13 @@ internal struct RoadUniforms
 
     /// <summary>x = length of a brick (m), y = its width (m), z = room either side of the row for bricks out of line (m).</summary>
     public Vector4 Brick;
+
+    /// <summary>World to the clip space of the map of the shade of solid things.</summary>
+    public Matrix4x4 ShadeToMap;
+
+    /// <summary>x = 1 / that map's size in texels, y = metres a texel covers, z = how far it reaches (m), w = 0 if nothing casts shade.</summary>
+    public Vector4 Shade;
+
+    /// <summary>xy = middle of the ground that map covers (m).</summary>
+    public Vector4 ShadeMiddle;
 }

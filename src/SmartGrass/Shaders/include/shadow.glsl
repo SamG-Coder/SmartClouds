@@ -3,10 +3,15 @@
 
 #include "frame.glsl"
 #include "common.glsl"
+#include "shared/solid_shade.glsl"
 
 // The sun's shadow map (set 2, fragment shaders only): the lawn's depth as seen from the sun,
 // drawn by the shadow pass. Sampling it with a depth returns how much of the sun gets there.
 layout(set = 2, binding = 0) uniform sampler2DShadow shadowMap;
+
+// And the shade of whatever solid stands on or by the lawn - walls, houses - as the sun sees it:
+// not the lawn's to draw, but handed to it.
+layout(set = 2, binding = 1) uniform sampler2DShadow solidShadeMap;
 
 // Share of the sunlight that reaches the ground far from the camera, where there is no shadow
 // map, under a high sun. What is high in the canopy is lit; what is near the ground mostly is
@@ -33,7 +38,10 @@ float sunVisibility(vec3 position, float heightInCanopy)
     // The map only reaches so far; beyond it, fade to what a point at this height gets on average.
     float fade = smoothstep(frame.shadow.y, frame.shadow.z, distance(position, frame.cameraPosition.xyz));
     float low = FAR_SUN_LOW * smoothstep(0.0, 0.7, frame.sunDirection.y);
-    return mix(lit, mix(low, 1.0, saturate(heightInCanopy)), fade);
+    float pastPlants = mix(lit, mix(low, 1.0, saturate(heightInCanopy)), fade);
+
+    // ... and past whatever solid stands in the sun's way.
+    return pastPlants * sunPastSolids(solidShadeMap, frame.shadeToMap, frame.shade, frame.shadeMiddle.xy, position, vec3(0.0, 1.0, 0.0), frame.sunDirection.y);
 }
 
 #endif

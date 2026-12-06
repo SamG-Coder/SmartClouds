@@ -87,8 +87,8 @@ so no seam shows - with grain on top, as strong as photographs show unresolved c
 | `include/road_cover.glsl` | What time has left at a spot - age, dust, dirt, paint - worked out once per pixel |
 | `include/asphalt.glsl` | What shows where, chip by chip, and how it is lit |
 | `include/asphalt_afar.glsl` | The road too far away for chips: the measured average, its sheen and its grain |
-| `include/concrete.glsl` | Weathered concrete; kerbs and channels |
-| `include/footpath.glsl` | The footpaths: slabs, grooves, the finish |
+| `include/concrete.glsl` | Kerbs and channels. (What concrete is, and the slabs it is laid in, is in `SmartEngine/Shaders/shared/concrete_surface.glsl`, shared with the buildings' slabs) |
+| `include/footpath.glsl` | The footpaths: one slab after another along the road |
 | `include/bricks.glsl` | The rows of edging bricks, brick by brick |
 
 ## Project layout
@@ -168,8 +168,8 @@ grass, and the bricks 0.82 times as bright as the concrete; the render gives 3.7
   cloud and in low sun, and is about 8% too bright in high sun.
 - Positions along the street are single-precision numbers counted from where it starts: more than
   a kilometre or two along it the finest grain begins to break up.
-- Nothing lies on the road - no leaves, no litter, no water - and nothing casts a shadow on it but
-  clouds and its own chips.
+- Nothing lies on the road - no leaves, no litter, no water. What casts a shadow on it are clouds,
+  its own chips, and whatever solid the application has standing by it (the buildings).
 - How the road compares with the lawn in full sun was not checked against a photograph, only
   under cloud. In sun the render's road is 1.6 times as bright as the lawn.
 - The relaid strip and the fresh seal are darker than the photographs have them (the strip is

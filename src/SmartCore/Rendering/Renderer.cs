@@ -1,6 +1,9 @@
+using System.Numerics;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
 using Silk.NET.Windowing;
+using SmartBuildings;
+using SmartBuildings.Structure;
 using SmartClouds;
 using SmartClouds.Clouds;
 using SmartClouds.Rendering;
@@ -19,12 +22,14 @@ namespace SmartCore.Rendering;
 /// frame loop and the scene the modules draw into; the modules only record their passes.
 /// <list type="number">
 /// <item><see cref="CloudSky"/> draws the picture of the sky and works out the light on the ground.</item>
+/// <item><see cref="SolidShadows"/> takes the sun's view of everything solid - the buildings draw themselves into it.</item>
 /// <item><see cref="LawnRenderer"/> starts the scene: the lawn in front of that picture, lit by that light.</item>
 /// <item><see cref="RoadRenderer"/> adds the street to the scene, on the strip the lawn is told to leave bare.</item>
+/// <item><see cref="BuildingRenderer"/> adds the buildings.</item>
 /// <item><see cref="PresentPass"/> turns the scene into the image on screen.</item>
 /// </list>
-/// The modules do not know each other: this class hands the sky's images to the lawn and the
-/// road, and tells the lawn where the road is.
+/// The modules do not know each other: this class hands the sky's images and the shade of solid
+/// things to the lawn, the road and the buildings, and tells the lawn what ground the others cover.
 /// </summary>
 internal sealed class Renderer : IDisposable
 {
@@ -33,9 +38,11 @@ internal sealed class Renderer : IDisposable
     private readonly Swapchain _swapchain;
     private readonly FrameLoop _frameLoop;
     private readonly SceneTargets _scene;
+    private readonly SolidShadows _shade;
     private readonly CloudSky _sky;
     private readonly LawnRenderer _lawn;
     private readonly RoadRenderer? _road;
+    private readonly BuildingRenderer? _buildings;
     private readonly PresentPass _presentPass;
 
     private bool _swapchainDirty;
@@ -51,7 +58,9 @@ internal sealed class Renderer : IDisposable
     /// <param name="samples">Samples per pixel wanted for anti-aliasing: 2, 4 or 8.</param>
     /// <param name="allowRayTracing">False to run without hardware ray tracing even if the GPU has it.</param>
     /// <param name="withRoad">False if no road will ever be drawn: nothing is set up for one.</param>
-    public Renderer(IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad)
+    /// <param name="withBuildings">False if no buildings will ever be drawn: nothing is set up for any.</param>
+    public Renderer(
+        IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings)
     {
         _window = window;
 
@@ -68,9 +77,11 @@ internal sealed class Renderer : IDisposable
 
         _scene = new SceneTargets(_ctx, _swapchain.Extent, ChooseSampleCount(samples));
 
+        _shade = new SolidShadows(_ctx);
         _sky = new CloudSky(_ctx, _swapchain.Extent);
-        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn());
-        _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad()) : null;
+        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map);
+        _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
+        _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
         _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
     }
 
@@ -83,14 +94,26 @@ internal sealed class Renderer : IDisposable
     /// <param name="quality">Which cloud integrator to use. Falls back to fast if path tracing is not supported.</param>
     /// <param name="road">Where the road runs, or null for none. Ignored if the renderer was made without a road.</param>
     /// <param name="roadSurface">The state of the road's surface.</param>
+    /// <param name="buildings">The buildings to draw, or null for none. Ignored if the renderer was made without buildings.</param>
     /// <param name="drawLawn">False to show the sky alone: no lawn and no road.</param>
     /// <param name="screenshotPath">If set, the frame is also saved to this PNG file.</param>
     /// <returns>False if nothing was drawn (swapchain had to be rebuilt, or the window has no area).</returns>
     public bool DrawFrame(
         Camera camera, Sun sun, WeatherSystem weather, float skyTime, RenderQuality quality,
-        LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, bool drawLawn,
+        LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, Estate? buildings, bool drawLawn,
         string? screenshotPath = null)
     {
+        // Before the frame is begun: handing the GPU other buildings waits for the frames in flight.
+        if (!drawLawn || _buildings is null)
+        {
+            buildings = null;
+        }
+
+        if (_buildings is not null)
+        {
+            _buildings.Estate = buildings ?? Estate.Empty;
+        }
+
         if (_swapchainDirty && !RecreateSwapchain())
         {
             return false;
@@ -104,7 +127,8 @@ internal sealed class Renderer : IDisposable
 
         _sky.Record(in frame, camera, sun, weather, skyTime, quality);
 
-        // The scene: the lawn starts it and leaves the road's strip of ground bare; the road fills that in.
+        // The scene: the lawn starts it and leaves the road's strips of ground bare; the road fills
+        // those in; the buildings come last. Each is told whether another follows and needs its depth.
         if (!drawLawn || _road is null)
         {
             road = null;
@@ -120,10 +144,30 @@ internal sealed class Renderer : IDisposable
             }
         }
 
-        _lawn.Record(in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), paved[..strips], drawLawn);
+        // ... and the ground the buildings' slabs cover, which it leaves bare as well: the nearest, if there are too many.
+        bool haveBuildings = buildings is { FaceCount: > 0 };
+
+        // The shade of solid things: whatever is solid draws itself as the sun sees it, and
+        // everything drawn after is shaded by that.
+        SolidShade shade = _shade.Begin(frame.CommandBuffer, camera, sun);
+        bool anyShade = haveBuildings && _buildings!.RecordShade(in frame, in shade);
+        _shade.End(frame.CommandBuffer);
+        shade = shade with { Cast = anyShade };
+
+        Span<PavedPatch> patches = stackalloc PavedPatch[PavedPatch.Most];
+        int patchCount = haveBuildings ? NearestPaving(buildings!.Paving, camera.Position, patches) : 0;
+
+        _lawn.Record(
+            in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in shade, paved[..strips], patches[..patchCount],
+            drawLawn, othersFollow: haveBuildings);
         if (road is not null)
         {
-            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad());
+            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad(), in shade, othersFollow: haveBuildings);
+        }
+
+        if (haveBuildings)
+        {
+            _buildings!.Record(in frame, _scene, camera, sun, SkyOverBuildings(), in shade);
         }
 
         // Final image, into the swapchain.
@@ -143,6 +187,45 @@ internal sealed class Renderer : IDisposable
         return true;
     }
 
+    /// <summary>Fills <paramref name="patches"/> with the paved rectangles nearest the camera, as the lawn takes them, and returns how many.</summary>
+    private static int NearestPaving(IReadOnlyList<GroundRectangle> paving, Vector3 eye, Span<PavedPatch> patches)
+    {
+        Vector2 spot = new(eye.X, eye.Z);
+        Span<float> distance = stackalloc float[patches.Length];
+        int count = 0;
+        foreach (GroundRectangle rectangle in paving)
+        {
+            float beyond = rectangle.Beyond(spot);
+            int at = count;
+            if (count == patches.Length)
+            {
+                if (beyond >= distance[count - 1])
+                {
+                    continue;   // further than every one kept
+                }
+
+                at = count - 1;
+            }
+            else
+            {
+                count++;
+            }
+
+            // Keep them in order of distance: move the further ones along and put this one in its place.
+            while (at > 0 && distance[at - 1] > beyond)
+            {
+                distance[at] = distance[at - 1];
+                patches[at] = patches[at - 1];
+                at--;
+            }
+
+            distance[at] = beyond;
+            patches[at] = new PavedPatch(rectangle.Centre, rectangle.Along, rectangle.HalfLength, rectangle.HalfWidth);
+        }
+
+        return count;
+    }
+
     /// <summary>What the lawn is told about the sky: its picture and the light it lets through.</summary>
     private SkyOverLawn SkyOverLawn()
     {
@@ -155,6 +238,13 @@ internal sealed class Renderer : IDisposable
     {
         GroundLight light = _sky.GroundLight;
         return new SkyOverRoad(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size);
+    }
+
+    /// <summary>What the buildings are told about the sky: the same three pictures.</summary>
+    private SkyOverBuildings SkyOverBuildings()
+    {
+        GroundLight light = _sky.GroundLight;
+        return new SkyOverBuildings(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size);
     }
 
     /// <summary>The largest supported sample count that is no more than what was asked for, and at least 2.</summary>
@@ -195,6 +285,7 @@ internal sealed class Renderer : IDisposable
         _scene.Resize(_swapchain.Extent);
         _lawn.SetSky(SkyOverLawn());
         _road?.SetSky(SkyOverRoad());
+        _buildings?.SetSky(SkyOverBuildings());
         _presentPass.SetSource(_scene.Color);
 
         _swapchainDirty = false;
@@ -206,9 +297,11 @@ internal sealed class Renderer : IDisposable
         _ctx.WaitIdle();
 
         _presentPass.Dispose();
+        _buildings?.Dispose();
         _road?.Dispose();
         _lawn.Dispose();
         _sky.Dispose();
+        _shade.Dispose();
         _scene.Dispose();
         _frameLoop.Dispose();
         _swapchain.Dispose();

@@ -87,11 +87,38 @@ internal struct FrameUniforms
     /// middle is along that vector (m), w = half its width (m). All zero where there is no strip.
     /// </summary>
     public PavedLines Paved;
+
+    /// <summary>x = how many patches of ground the lawn leaves bare besides.</summary>
+    public Vector4 Patching;
+
+    /// <summary>
+    /// Those patches, two entries each: first xy = its middle (m), zw = unit vector along it; then
+    /// xy = half its size along that vector and across it (m).
+    /// </summary>
+    public PavedPatches Patches;
+
+    // ---- The shade of solid things ----
+
+    /// <summary>World to the clip space of the map of the shade of solid things.</summary>
+    public Matrix4x4 ShadeToMap;
+
+    /// <summary>x = 1 / that map's size in texels, y = metres a texel covers, z = how far it reaches (m), w = 0 if nothing casts shade.</summary>
+    public Vector4 Shade;
+
+    /// <summary>xy = middle of the ground that map covers (m).</summary>
+    public Vector4 ShadeMiddle;
 }
 
 /// <summary>One <see cref="Vector4"/> for each strip the lawn can leave bare: a fixed-size array for the uniform block.</summary>
 [InlineArray(PavedStrip.Most)]
 internal struct PavedLines
+{
+    private Vector4 _first;
+}
+
+/// <summary>Two <see cref="Vector4"/>s for each patch the lawn can leave bare: a fixed-size array for the uniform block.</summary>
+[InlineArray(2 * PavedPatch.Most)]
+internal struct PavedPatches
 {
     private Vector4 _first;
 }

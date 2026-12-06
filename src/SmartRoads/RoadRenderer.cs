@@ -49,11 +49,12 @@ public sealed unsafe class RoadRenderer : IDisposable
     private readonly Pipeline _pipeline;
 
     /// <param name="samples">Samples per pixel of the scene the road will be drawn into.</param>
-    public RoadRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverRoad sky)
+    /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>): what keeps the sun off the road.</param>
+    public RoadRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverRoad sky, GpuImage shadeMap)
     {
         _ctx = ctx;
         _uniforms = new UniformBlock<RoadUniforms>(ctx);
-        _resources = new RoadResources(ctx, in sky);
+        _resources = new RoadResources(ctx, in sky, shadeMap);
         _layout = PipelineFactory.CreateLayout(ctx, _uniforms.Layout, _resources.Layout);
         _pipeline = PipelineFactory.CreateGraphics(
             ctx, _layout, RoadShaders.Load("road.vert.spv"), RoadShaders.Load("road.frag.spv"),
@@ -76,8 +77,11 @@ public sealed unsafe class RoadRenderer : IDisposable
     /// <param name="layout">Where the road runs.</param>
     /// <param name="surface">The state of its surface.</param>
     /// <param name="sky">This frame's sky. Its images must be the ones last given to the constructor or <see cref="SetSky"/>.</param>
+    /// <param name="shade">This frame's shade of solid things.</param>
+    /// <param name="othersFollow">True if something else is drawn into the scene after the road, and needs its depth.</param>
     public void Record(
-        in Frame frame, SceneTargets targets, Camera camera, Sun sun, RoadLayout layout, RoadSettings surface, in SkyOverRoad sky)
+        in Frame frame, SceneTargets targets, Camera camera, Sun sun, RoadLayout layout, RoadSettings surface, in SkyOverRoad sky,
+        in SolidShade shade, bool othersFollow = false)
     {
         Extent2D extent = targets.Extent;
         float aspect = (float)extent.Width / extent.Height;
@@ -103,13 +107,16 @@ public sealed unsafe class RoadRenderer : IDisposable
             Path = new Vector4(layout.PathStart, layout.PathWidth, RoadLayout.PathHeight, RoadLayout.SlabLength),
             Edging = new Vector4(layout.EdgingStart, RoadLayout.EdgingWidth, RoadLayout.BrickHeight, 0f),
             Brick = new Vector4(RoadLayout.BrickLength, RoadLayout.BrickWidth, RoadLayout.BrickPlay, 0f),
+            ShadeToMap = shade.WorldToMap,
+            Shade = shade.Settings,
+            ShadeMiddle = shade.Middle,
         };
 
         Vk vk = _ctx.Vk;
         CommandBuffer cmd = frame.CommandBuffer;
         DescriptorSet* sets = stackalloc DescriptorSet[] { _uniforms.Write(frame.Slot, in uniforms), _resources.Set };
 
-        SceneTarget.Begin(vk, cmd, extent, targets.Color, targets.Depth, clear: false, keepDepth: false);
+        SceneTarget.Begin(vk, cmd, extent, targets.Color, targets.Depth, clear: false, keepDepth: othersFollow);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
 

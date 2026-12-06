@@ -10,6 +10,7 @@ using SmartClouds.Rendering;
 using SmartCore.Rendering;
 using SmartEngine;
 using SmartEngine.Scene;
+using SmartEngine.Scene.Collision;
 using SmartEngine.Scene.FirstPerson;
 using SmartGrass.Lawn;
 using SmartRoads.Road;
@@ -62,6 +63,7 @@ internal sealed class Application : IDisposable
 
     private RenderQuality _quality;
     private bool _drawLawn;
+    private bool _drawBuildings = true;
     private float _windStrength = 1f;
     private float _lawnTime;
     private int _viewIndex;
@@ -103,9 +105,13 @@ internal sealed class Application : IDisposable
         // that is what stills and measurements want.
         bool flying = options.Fly || options.EyeHeight is not null;
         _view = new FirstPersonCamera(_camera, _ground, flying ? CameraMode.Fly : CameraMode.Walk);
+        _view.Walk.Obstacles = Obstacles;
+        _view.Adopt();
         _controls = new CameraInputReader(_keyboard, mouse);
 
-        _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road);
+        _renderer = new Renderer(
+            _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
+            withBuildings: options.Buildings is not null);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -124,6 +130,10 @@ internal sealed class Application : IDisposable
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
         Log.Info("Time:    T/G = later/earlier in the day, P = pause, -/= = slower/faster");
         Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
+        if (options.Buildings is { } built)
+        {
+            Log.Info($"Buildings: {built.Name} - {built.Estate.Buildings.Count} buildings in {built.Estate.FaceCount} faces; B = on/off");
+        }
         Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
     }
 
@@ -162,7 +172,8 @@ internal sealed class Application : IDisposable
 
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
-                _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings, _drawLawn, screenshot);
+                _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
+                _drawBuildings ? _options.Buildings?.Estate : null, _drawLawn, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -288,6 +299,11 @@ internal sealed class Application : IDisposable
             case Key.R:
                 ToggleQuality();
                 break;
+            case Key.B:
+                _drawBuildings = !_drawBuildings;
+                _view.Walk.Obstacles = Obstacles;
+                Log.Info(_drawBuildings ? "Buildings -> on" : "Buildings -> off");
+                break;
             case Key.L:
                 _drawLawn = !_drawLawn;
                 Log.Info(_drawLawn ? "Lawn -> on" : "Lawn -> off (sky alone)");
@@ -316,6 +332,9 @@ internal sealed class Application : IDisposable
                 break;
         }
     }
+
+    /// <summary>What the walker runs into: the buildings, while they are there.</summary>
+    private ObstacleField Obstacles => _drawBuildings && _options.Buildings is { } built ? built.Obstacles : ObstacleField.Empty;
 
     private string QualityName => _quality == RenderQuality.PathTraced ? "path traced" : "fast";
 

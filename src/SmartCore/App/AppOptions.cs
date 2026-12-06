@@ -41,6 +41,9 @@ internal sealed record AppOptions
     /// <summary>False to leave the street out: lawn everywhere.</summary>
     public bool Road { get; init; } = true;
 
+    /// <summary>What is built around the street, or null for nothing.</summary>
+    public Neighbourhood? Buildings { get; init; } = Neighbourhood.Street;
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -119,6 +122,10 @@ internal sealed record AppOptions
         Road
           --road <name>          {string.Join(", ", RoadPreset.All.Select(p => p.Name))} (default Worn)
           --no-road              Leave the street out
+
+        Buildings
+          --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
+          --no-buildings         Leave the buildings out
 
         Time
           --paused               Start with everything paused
@@ -204,6 +211,12 @@ internal sealed record AppOptions
                         break;
                     case "--no-road":
                         options = options with { Road = false };
+                        break;
+                    case "--buildings":
+                        options = options with { Buildings = ParseBuildings(args, ref i) };
+                        break;
+                    case "--no-buildings":
+                        options = options with { Buildings = null };
                         break;
                     case "--no-lawn":
                         options = options with { Lawn = false };
@@ -305,6 +318,14 @@ internal sealed record AppOptions
         return WeatherPreset.Find(value)
             ?? throw new ArgumentException(
                 $"Unknown weather '{value}'. Choose one of: {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}.");
+    }
+
+    private static Neighbourhood ParseBuildings(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return Neighbourhood.Find(value)
+            ?? throw new ArgumentException(
+                $"Unknown buildings '{value}'. Choose one of: {string.Join(", ", Neighbourhood.All.Select(n => n.Name))}.");
     }
 
     private static RoadPreset ParseRoad(string[] args, ref int index)

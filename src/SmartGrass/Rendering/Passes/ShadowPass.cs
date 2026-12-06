@@ -32,7 +32,8 @@ internal sealed unsafe class ShadowPass : IDisposable
     /// <summary>The set that goes with <see cref="SampleLayout"/>.</summary>
     public DescriptorSet SampleSet => _sampleSet;
 
-    public ShadowPass(VulkanContext ctx, DescriptorSetLayout frameLayout, LawnResources lawn)
+    /// <param name="solidShadeMap">The map of the shade of solid things, which is sampled together with the lawn's own.</param>
+    public ShadowPass(VulkanContext ctx, DescriptorSetLayout frameLayout, LawnResources lawn, GpuImage solidShadeMap)
     {
         _ctx = ctx;
         Map = new GpuImage(
@@ -50,10 +51,11 @@ internal sealed unsafe class ShadowPass : IDisposable
                 DepthBiasSlope = DepthBiasSlope,
             });
 
-        SampleLayout = Descriptors.CreateLayout(
-            ctx, new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit));
+        var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
+        SampleLayout = Descriptors.CreateLayout(ctx, sampled, sampled);
         _sampleSet = Descriptors.Allocate(ctx, SampleLayout);
         Descriptors.WriteSampledImage(ctx, _sampleSet, 0, Map, ctx.Samplers.ShadowCompare);
+        Descriptors.WriteSampledImage(ctx, _sampleSet, 1, solidShadeMap, ctx.Samplers.ShadowCompare);
     }
 
     /// <param name="texelSize">Metres one texel of the map covers this frame.</param>

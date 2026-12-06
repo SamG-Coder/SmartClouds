@@ -48,7 +48,8 @@ public sealed class LawnRenderer : IDisposable
     private readonly ScenePass _scenePass;
 
     /// <param name="samples">Samples per pixel of the scene the lawn will be drawn into.</param>
-    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky)
+    /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>): what keeps the sun off the lawn besides the lawn itself.</param>
+    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky, GpuImage shadeMap)
     {
         _uniforms = new UniformBlock<FrameUniforms>(ctx);
         DescriptorSetLayout frameLayout = _uniforms.Layout;
@@ -59,7 +60,7 @@ public sealed class LawnRenderer : IDisposable
         _field = new GrassField(ctx);
         _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field);
         _sky = new SkyInputs(ctx, in sky);
-        _shadowPass = new ShadowPass(ctx, frameLayout, _lawn);
+        _shadowPass = new ShadowPass(ctx, frameLayout, _lawn, shadeMap);
         _scenePass = new ScenePass(ctx, frameLayout, _lawn, _shadowPass.SampleLayout, _sky.Layout, samples);
     }
 
@@ -73,12 +74,21 @@ public sealed class LawnRenderer : IDisposable
     /// <param name="targets">The scene to start.</param>
     /// <param name="time">Time in seconds; drives the trembling of the blades in the wind.</param>
     /// <param name="sky">This frame's sky. Its images must be the ones last given to the constructor or <see cref="SetSky"/>.</param>
+    /// <param name="shade">This frame's shade of solid things: what keeps the sun off the lawn besides the lawn itself.</param>
     /// <param name="paved">The strips of ground that are not lawn, if any: at most <see cref="PavedStrip.Most"/>.</param>
+    /// <param name="patches">The rectangles of ground that are not lawn, if any: at most <see cref="PavedPatch.Most"/>.</param>
     /// <param name="drawLawn">False to show the sky's picture alone, with no ground in front of it.</param>
+    /// <param name="othersFollow">True if something else is drawn into the scene after the lawn, and needs its depth. (With paved strips something always is.)</param>
     public void Record(
         in Frame frame, SceneTargets targets, Camera camera, Sun sun, LawnSettings lawn, Wind wind, float time,
-        in SkyOverLawn sky, ReadOnlySpan<PavedStrip> paved, bool drawLawn = true)
+        in SkyOverLawn sky, in SolidShade shade, ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches = default,
+        bool drawLawn = true, bool othersFollow = false)
     {
+        if (patches.Length > PavedPatch.Most)
+        {
+            throw new ArgumentException($"The lawn can leave at most {PavedPatch.Most} patches bare.", nameof(patches));
+        }
+
         if (paved.Length > PavedStrip.Most)
         {
             throw new ArgumentException($"The lawn can leave at most {PavedStrip.Most} strips bare.", nameof(paved));
@@ -93,7 +103,7 @@ public sealed class LawnRenderer : IDisposable
         Vector3 toSun = sun.Direction;
         if (drawLawn)
         {
-            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, paved);
+            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, paved, patches);
         }
         else
         {
@@ -132,13 +142,23 @@ public sealed class LawnRenderer : IDisposable
             uniforms.Paved[i] = paved[i].AsLine();
         }
 
+        uniforms.ShadeToMap = shade.WorldToMap;
+        uniforms.Shade = shade.Settings;
+        uniforms.ShadeMiddle = shade.Middle;
+        uniforms.Patching = new Vector4(patches.Length, 0f, 0f, 0f);
+        for (int i = 0; i < patches.Length; i++)
+        {
+            uniforms.Patches[2 * i] = patches[i].Place;
+            uniforms.Patches[2 * i + 1] = patches[i].Size;
+        }
+
         CommandBuffer cmd = frame.CommandBuffer;
         DescriptorSet frameSet = _uniforms.Write(frame.Slot, in uniforms);
         DescriptorSet lawnSet = _lawn.Set(frame.Slot);
 
         _lawnMapPass.Record(cmd, frameSet);
         _shadowPass.Record(cmd, frameSet, lawnSet, _field, shadowTexel);
-        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: paved.Length > 0);
+        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: othersFollow || paved.Length > 0 || patches.Length > 0);
     }
 
     public void Dispose()

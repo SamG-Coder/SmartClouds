@@ -14,13 +14,14 @@ by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from three modules that know nothing of each other:
+One application, `SmartCore`, built from four modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
 | **Smart Clouds** | The sky: atmosphere, volumetric clouds, weather. It also works out how much sunlight and skylight reaches the ground through the clouds | [src/SmartClouds](src/SmartClouds/README.md) |
 | **Smart Grass** | The lawn: tufts, thatch and weeds, grown on the GPU from a recipe, lit by whatever light it is told reaches the ground | [src/SmartGrass](src/SmartGrass/README.md) |
 | **Smart Roads** | The street: every chip of the asphalt, its wear, tar, seams, patches, cracks and painted lines; kerbs, footpaths and brick edging | [src/SmartRoads](src/SmartRoads/README.md) |
+| **Smart Buildings** | Walls, piers, slabs and the houses made of them, set out in whole bricks; every brick and joint worked out where it lies. What it builds is solid: it stops the camera and casts shadows | [src/SmartBuildings](src/SmartBuildings/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -53,10 +54,12 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![Looking down](docs/grass/images/parched-down.jpg) **Looking straight down** | ![Looking up](docs/images/zenith.jpg) **Looking straight up** |
 
 | ![The street](docs/road/images/street.jpg) **A worn street** | ![Footpath](docs/road/images/footpath.jpg) **Footpath and brick edging** |
+| ![A brick wall](docs/buildings/images/corner.jpg) **Brick walls, bonded round the corner** | ![One brick](docs/buildings/images/one-brick.jpg) **One brick and its joints** |
 
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
 [Smart Grass README](src/SmartGrass/README.md), more of the street in the
-[Smart Roads README](src/SmartRoads/README.md).
+[Smart Roads README](src/SmartRoads/README.md), more of the walls in the
+[Smart Buildings README](src/SmartBuildings/README.md).
 
 ## Getting started
 
@@ -86,6 +89,7 @@ SmartCore --weather broken --lawn patchy                           # cloud shado
 SmartCore --lawn meadow --weather towering --eye-height 0.3 --pitch 6 --wind 6   # lying in long grass
 SmartCore --no-lawn --pitch 42 --quality path                      # the sky alone, clouds path traced
 SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing on a tired street
+SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
 ```
 
@@ -100,6 +104,7 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
 | `F6` - `F8` | Road: Worn, Fresh, Tired (blends over six seconds) |
+| `B` | Buildings on / off |
 | `L` | Lawn on / off (the sky alone) |
 | `[` / `]` | Wind over the lawn weaker / stronger |
 | `T` / `G` | Later / earlier in the day |
@@ -112,21 +117,26 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 1. **`CloudSky`** (Smart Clouds) draws a picture of the sky for the camera, as light rather than
    as screen colours, and two top-down maps of the ground around it: the sunlight arriving at each
    spot through the air and the clouds, and the light arriving from the rest of the sky.
-2. **`LawnRenderer`** (Smart Grass) starts the scene: the ground and every blade in view in front
+2. **`SolidShadows`** (the engine) takes the sun's view of everything solid, in depth only: the
+   buildings draw themselves into it. Whatever is drawn after asks it whether the sun gets there.
+3. **`LawnRenderer`** (Smart Grass) starts the scene: the ground and every blade in view in front
    of that picture. It takes all of its light from the two maps, so a spot under a cloud is in
    shade. Where it is told the ground is paved it grows nothing.
-3. **`RoadRenderer`** (Smart Roads) adds the street to the same scene, on those strips - the road,
+4. **`RoadRenderer`** (Smart Roads) adds the street to the same scene, on those strips - the road,
    its footpaths, the rows of bricks - lit from the same two maps.
-4. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
+5. **`BuildingRenderer`** (Smart Buildings) adds the buildings: every face of every wall and slab
+   in view, lit from the same two maps.
+6. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
    exposure, white balance, a tone curve and a trace of lens glare, and puts the result on screen.
 
 The modules never call each other. `Renderer` in the application owns the window's Vulkan objects
-and the scene they draw into, hands the sky's three images to the lawn and the road, and tells the
-lawn where the road is; that hand-over is the whole interface between them:
+and the scene they draw into, hands the sky's three images and the shade of solid things to the
+lawn, the road and the buildings, tells the lawn what ground the road and the slabs cover, and
+gives the walking camera the buildings to run into; that hand-over is the whole interface between them:
 
 ```
 CloudSky ──► sky picture ─────────────┐
-         ──► sunlight on the ground ──┼──► LawnRenderer ──► RoadRenderer ──► scene ──► PresentPass ──► screen
+         ──► sunlight on the ground ──┼──► LawnRenderer ──► RoadRenderer ──► BuildingRenderer ──► scene ──► PresentPass ──► screen
          ──► skylight on the ground ──┘
 ```
 
@@ -156,37 +166,47 @@ SmartCore/
 ├─ Directory.Build.props         Settings shared by all projects (target framework, artifacts output)
 ├─ Directory.Packages.props      NuGet package versions (central package management)
 ├─ build/Shaders.targets         GLSL -> SPIR-V -> embedded resource, for every project with a Shaders folder
-├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn) and compare_road.py (road):
-│                                render against photo
-├─ docs/images/, docs/grass/images/, docs/road/images/   Screenshots used in the READMEs
+├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn), compare_road.py (road) and
+│                                compare_wall.py (brick walls): render against photo
+├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/   Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
    ├─ SmartCore/                 The application
-   │  ├─ App/                    Window, main loop, key bindings, command-line options, view presets
+   │  ├─ App/                    Window, main loop, key bindings, command-line options, view presets, what is
+   │  │                          built around the street
    │  ├─ Rendering/              Renderer (puts the modules together) and PresentPass (the camera)
    │  └─ Shaders/                present.frag and include/tonemap.glsl
    ├─ SmartClouds/               The sky module   - CloudSky.cs is its front door
    ├─ SmartGrass/                The lawn module  - LawnRenderer.cs is its front door
    ├─ SmartRoads/                The road module  - RoadRenderer.cs is its front door
-   └─ SmartEngine/               What all four are built on. Knows nothing about clouds, grass or roads
+   ├─ SmartBuildings/            The buildings module - BuildingRenderer.cs is its front door, Structure/ the
+   │                             core every kind of building shares, Brick/ the first kind
+   └─ SmartEngine/               What all five are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
-      │                          uniform blocks, acceleration structures, the frame loop
+      │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
+      │                          shade of solid things on everything else
+      ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, sampling the shade
       ├─ Scene/                  Camera, the ground underfoot, sun (position from time of day)
+      │  ├─ Collision/           What is solid: obstacles, and a field of them a walker is moved through
       │  └─ FirstPerson/         The first-person camera in parts: mouse look, walking, flying, key bindings
       └─ *.cs                    Log, PNG writer, simulation clock, command-line values
 ```
 
-Dependencies point one way: `SmartCore -> SmartClouds, SmartGrass, SmartRoads -> SmartEngine`. The
-three modules do not reference each other.
+Dependencies point one way: `SmartCore -> SmartClouds, SmartGrass, SmartRoads, SmartBuildings ->
+SmartEngine`. The four modules do not reference each other.
 
 ## Extending it
 
-- **Another module** (water, trees, terrain): a class library next to the three that are there,
+- **Another module** (water, trees, terrain): a class library next to the four that are there,
   with its own `Shaders` folder and one public class that records its passes into a `Frame`. If
   it stands on the ground, light it from `CloudSky.GroundLight` and draw it into the scene after
   the lawn has started it, as the road does. Then call it from `Renderer.DrawFrame`.
 - **A shader**: put `name.vert` / `name.frag` / `name.comp` in a project's `Shaders/` folder; it is
   compiled and embedded automatically.
+- **Something solid**: hand `WalkMotion.Obstacles` an `ObstacleField` of boxes (`Scene/Collision`)
+  and the camera slides along them, steps onto the low ones and bumps its head on the ones
+  overhead. To cast shadows, draw into `SolidShadows` between `Begin` and `End` with a depth-only
+  pipeline; to be shaded, include `shared/solid_shade.glsl`. `BuildingRenderer` does both.
 - **How the camera moves**: `src/SmartEngine/Scene/FirstPerson`. `WalkSettings` and `FlySettings`
   hold every number (speeds, eye height, jump, head bob), `CameraBindings` the keys, and another
   way of moving - a bicycle, a car - is another `ICameraMotion`. What it walks on is an `IGround`;
@@ -194,12 +214,14 @@ three modules do not reference each other.
 - **Camera behaviour**: exposure, white balance, the tone curve and glare are all in
   `src/SmartCore/Shaders/include/tonemap.glsl` and `Rendering/PresentPass.cs`.
 - Weather presets, cloud parameters, lawn presets, kinds of plant, road presets and what happens to
-  a road: see the module READMEs.
+  a road, how to draw up a building and how to add a kind of building: see the module READMEs.
 
 ## Known limitations
 
-- The ground is flat and holds a lawn and one straight street with its footpaths: no terrain,
-  trees, buildings or water, and nothing on the lawn casts a shadow on the road.
+- The ground is flat and holds a lawn, one straight street with its footpaths, and brick walls on
+  concrete slabs: no terrain, trees or water.
+- Solid things shade everything within 60 m of the camera at 3 cm to a texel of the shade map;
+  further off they cast nothing, and close up the edge of a shadow is a few centimetres soft.
 - Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a
   photograph of both says; in full sun that was not checked.
 - Cloud shadows are worked out for a square of ground 12 km across; beyond it the nearest value

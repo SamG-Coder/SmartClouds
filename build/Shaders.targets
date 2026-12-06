@@ -7,7 +7,9 @@
       Shaders/clouds.frag  ->  embedded resource "clouds.frag.spv"
 
     *.glsl files are include-only: they are never compiled on their own, but editing one
-    recompiles every stage. Override the compiler with -p:GlslcPath=... if it is not found.
+    recompiles every stage. Besides a project's own Shaders folder, src/SmartEngine/Shaders is
+    searched for includes: what is in its "shared" folder (#include "shared/name.glsl") is common
+    to every module. Override the compiler with -p:GlslcPath=... if it is not found.
   -->
 
   <PropertyGroup>
@@ -23,6 +25,7 @@
   <ItemGroup>
     <ShaderSource Include="Shaders\**\*.vert;Shaders\**\*.frag;Shaders\**\*.comp" />
     <ShaderInclude Include="Shaders\**\*.glsl" />
+    <ShaderInclude Include="$(MSBuildThisFileDirectory)..\src\SmartEngine\Shaders\shared\**\*.glsl" />
   </ItemGroup>
 
   <Target Name="_ResolveShaderOutputs">
@@ -40,7 +43,7 @@
           Inputs="@(_ShaderToCompile);@(ShaderInclude);$(MSBuildThisFileFullPath)"
           Outputs="%(_ShaderToCompile.SpvFile)">
     <MakeDir Directories="$(IntermediateOutputPath)shaders" />
-    <Exec Command="&quot;$(GlslcPath)&quot; --target-env=vulkan1.3 $(GlslcFlags) -I &quot;$(MSBuildProjectDirectory)\Shaders&quot; -o &quot;%(_ShaderToCompile.SpvFile)&quot; &quot;%(_ShaderToCompile.FullPath)&quot;" />
+    <Exec Command="&quot;$(GlslcPath)&quot; --target-env=vulkan1.3 $(GlslcFlags) -I &quot;$(MSBuildProjectDirectory)\Shaders&quot; -I &quot;$(MSBuildThisFileDirectory)..\src\SmartEngine\Shaders&quot; -o &quot;%(_ShaderToCompile.SpvFile)&quot; &quot;%(_ShaderToCompile.FullPath)&quot;" />
   </Target>
 
   <Target Name="EmbedShaders" DependsOnTargets="CompileShaders" BeforeTargets="BeforeBuild">

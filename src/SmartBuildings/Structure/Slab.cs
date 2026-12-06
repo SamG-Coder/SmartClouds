@@ -1,0 +1,82 @@
+using System.Numerics;
+using SmartEngine.Scene;
+using SmartEngine.Scene.Collision;
+
+namespace SmartBuildings.Structure;
+
+/// <summary>
+/// A flat slab lying on the ground: a floor, a path, a drive. Its top is what is seen; its edges
+/// show only as far as it stands above the ground.
+/// </summary>
+/// <param name="Corner">The front's left corner as seen from the front (x, z), in metres.</param>
+/// <param name="Along">Direction of the front, from that corner to the right; it is made a unit vector. The slab lies behind its front.</param>
+/// <param name="Length">Length of the front (m).</param>
+/// <param name="Width">Front to back (m).</param>
+/// <param name="Height">How far its top stands above the ground (m).</param>
+/// <param name="Material">What it is made of.</param>
+public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Width, float Height, BuildingMaterial Material) : Part
+{
+    public Vector2 Along { get; } = Along.LengthSquared() > 1e-12f
+        ? Vector2.Normalize(Along)
+        : throw new ArgumentException("A slab needs a direction.", nameof(Along));
+
+    /// <summary>Where the corner lies in the pattern the slab is divided by (m): slabs that share a pattern have their grooves in line.</summary>
+    public Vector2 PatternStart { get; init; }
+
+    /// <summary>0 for a slab poured by itself; slabs of one building with the same other number are one pour, however many rectangles it takes.</summary>
+    public int Pour { get; init; }
+
+    internal override int Piece => Pour;
+
+    /// <summary>True if the ground comes up to its edges (a path across a lawn): they are then tooled smooth, and dirty. False for a floor between walls.</summary>
+    public bool MeetsGround { get; init; } = true;
+
+    public override Part Placed(in Matrix3x2 onto) =>
+        new Slab(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Length, Width, Height, Material)
+        {
+            PatternStart = PatternStart,
+            MeetsGround = MeetsGround,
+            Pour = Pour,
+        };
+
+    /// <summary>The middle of the slab on the ground.</summary>
+    private Vector2 Middle => Corner + Along * (0.5f * Length) + new Vector2(Along.Y, -Along.X) * (0.5f * Width);
+
+    internal override void AddPaving(List<GroundRectangle> paving) =>
+        paving.Add(new GroundRectangle(Middle, Along, 0.5f * Length, 0.5f * Width));
+
+    internal override void AddObstacles(List<Obstacle> obstacles) =>
+        obstacles.Add(new Obstacle(Middle, Along, 0.5f * Length, 0.5f * Width, 0f, Height));
+
+    internal override void AddFaces(FaceList faces)
+    {
+        if (Length <= 0f || Width <= 0f || Height < 0f)
+        {
+            throw new InvalidOperationException("A slab needs a length and a width, and cannot lie below the ground.");
+        }
+
+        Vector3 along = new(Along.X, 0f, Along.Y);
+        Vector3 up = Vector3.UnitY;
+        Vector3 outward = new(-along.Z, 0f, along.X);
+        Vector3 back = -outward;
+        Vector3 corner = new(Corner.X, 0f, Corner.Y);
+
+        // The top: for a slab the pattern runs along the front and from front to back.
+        faces.Add(
+            Material, Laying.Beds, corner + up * Height, along, Length, back, Width, PatternStart, extra: MeetsGround ? 1f : 0f);
+
+        // The four edges, as far as they stand out of the ground.
+        ReadOnlySpan<(Vector3 Origin, Vector3 Along, float Length)> sides =
+        [
+            (corner, along, Length),
+            (corner + along * Length, back, Width),
+            (corner + along * Length + back * Width, -along, Length),
+            (corner + back * Width, outward, Width),
+        ];
+
+        foreach ((Vector3 origin, Vector3 direction, float length) in sides)
+        {
+            faces.Add(Material, Laying.Courses, origin, direction, length, up, Height, Vector2.Zero);
+        }
+    }
+}

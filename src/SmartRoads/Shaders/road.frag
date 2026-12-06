@@ -34,7 +34,7 @@ void main()
     vec3 toCamera = frame.camera.xyz - inWorld;
     float viewDistance = length(toCamera);
     vec3 view = toRoad(toCamera / viewDistance);
-    RoadLight light = roadLightAt(inWorld.xz);
+    RoadLight light = roadLightAt(inWorld);
 
     // Which part of the street this is, from how far it lies from the centre line.
     float fromCentre = abs(inRoad.x);

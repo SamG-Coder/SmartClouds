@@ -36,6 +36,15 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     // Paving
     vec4 paved[6];           // the strips of ground the lawn leaves bare (see paving.glsl), each as xy = unit vector across it,
                              // z = where its middle is along that vector (m), w = half its width (m); all zero where there is none
+    vec4 patching;           // x = how many patches of ground the lawn leaves bare besides
+    vec4 patches[64];        // those patches, two entries each: first xy = its middle (m), zw = unit vector along it; then
+                             // xy = half its size along that vector and across it (m)
+
+    // The shade of solid things (shared/solid_shade.glsl)
+    mat4 shadeToMap;         // world -> the clip space of its map
+    vec4 shade;              // x = 1 / the map's size in texels, y = metres a texel covers, z = how far it reaches (m),
+                             // w = 0 if nothing casts shade
+    vec4 shadeMiddle;        // xy = middle of the ground the map covers (m)
 } frame;
 
 #endif

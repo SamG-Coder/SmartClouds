@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Buildings: walls, piers and the houses made of them, in whatever they are built of - brick
+    first. A module of the SmartCore application; it draws into a scene someone else has started,
+    lit by whatever light it is told reaches the ground.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartBuildings</RootNamespace>
+    <AssemblyName>SmartBuildings</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

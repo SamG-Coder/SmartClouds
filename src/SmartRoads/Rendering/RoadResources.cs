@@ -5,7 +5,7 @@ namespace SmartRoads.Rendering;
 
 /// <summary>
 /// Descriptor set 1 of the road's fragment shader: the texture that gives the road its grain
-/// (detail finer than a chip), and the three pictures of the sky the road is handed (see
+/// (detail finer than a chip), the map of the shade of solid things, and the three pictures of the sky the road is handed (see
 /// <see cref="SkyOverRoad"/>, <c>Shaders/include/road_noise.glsl</c> and <c>road_light.glsl</c>).
 /// </summary>
 internal sealed unsafe class RoadResources : IDisposable
@@ -18,16 +18,18 @@ internal sealed unsafe class RoadResources : IDisposable
     public DescriptorSetLayout Layout { get; }
     public DescriptorSet Set { get; }
 
-    public RoadResources(VulkanContext ctx, in SkyOverRoad sky)
+    /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>).</param>
+    public RoadResources(VulkanContext ctx, in SkyOverRoad sky, GpuImage shadeMap)
     {
         _ctx = ctx;
         _grain = GeneratedImage.Create(
             ctx, RoadShaders.Load("road_noise.comp.spv"), new Extent3D(GrainSize, GrainSize, 1), groupSize: 8);
 
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
-        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled, sampled);
+        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled, sampled, sampled);
         Set = Descriptors.Allocate(ctx, Layout);
         Descriptors.WriteSampledImage(ctx, Set, 0, _grain, ctx.Samplers.LinearRepeat);
+        Descriptors.WriteSampledImage(ctx, Set, 4, shadeMap, ctx.Samplers.ShadowCompare);
         SetSky(in sky);
     }
 

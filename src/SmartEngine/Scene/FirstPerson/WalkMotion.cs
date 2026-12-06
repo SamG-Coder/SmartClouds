@@ -1,4 +1,5 @@
 using System.Numerics;
+using SmartEngine.Scene.Collision;
 
 namespace SmartEngine.Scene.FirstPerson;
 
@@ -41,16 +42,26 @@ public sealed record WalkSettings
 
     /// <summary>Length of a step at a walk; steps lengthen with speed.</summary>
     public float Stride { get; init; } = 0.72f;
+
+    /// <summary>Half the width of the body: how near the eyes come to a wall.</summary>
+    public float Radius { get; init; } = 0.22f;
+
+    /// <summary>How far the top of the head is above the eyes.</summary>
+    public float HeadRoom { get; init; } = 0.12f;
 }
 
 /// <summary>
 /// Moves the camera like the eyes of someone on foot: it keeps its height above the ground,
 /// steps up kerbs and down them, gathers speed and loses it, runs, crouches, jumps and falls,
-/// and bobs a little with each step.
+/// and bobs a little with each step. What is solid stops it: it slides along walls, steps up
+/// onto what is low enough, and can jump onto what a jump reaches.
 /// </summary>
 public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : ICameraMotion
 {
     public WalkSettings Settings { get; set; } = settings ?? new WalkSettings();
+
+    /// <summary>What stands in the way and can be stood on, besides the ground. Nothing unless set.</summary>
+    public IObstacles Obstacles { get; set; } = ObstacleField.Empty;
 
     // Where the walker is. The camera is not the walker: it is the walker's eyes, which bob and
     // sway about this spot without the walker going anywhere.
@@ -70,7 +81,7 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
     public void Enter(Camera camera)
     {
         Vector3 eye = camera.Position;
-        float height = ground.HeightAt(new Vector2(eye.X, eye.Z));
+        float height = FloorAt(new Vector2(eye.X, eye.Z), eye.Y - Settings.EyeHeight + Settings.StepHeight);
 
         // The camera is taken to be at eye level. If that puts the feet in the air, they fall;
         // if it is lower than a standing person's eyes, the walker straightens up from there.
@@ -103,8 +114,16 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
         float grip = _onGround ? s.Grip : s.AirGrip;
         _velocity += (wish * speed - _velocity) * (1f - MathF.Exp(-seconds * grip));
 
-        _spot += _velocity * seconds;
-        float height = ground.HeightAt(_spot);
+        // Over the ground, as far as nothing solid is in the way; what is, takes the speed that ran into it.
+        Vector2 wanted = _spot + _velocity * seconds;
+        Vector2 reached = Obstacles.Move(_spot, wanted, s.Radius, _feet + s.StepHeight, _feet + _eyeHeight + s.HeadRoom);
+        if (reached != wanted && seconds > 0f)
+        {
+            _velocity = (reached - _spot) / seconds;
+        }
+
+        _spot = reached;
+        float height = FloorAt(_spot, _feet + s.StepHeight);
 
         // Feet: on the ground they follow it, taking steps in stride; off it they fall.
         bool jump = input.Jump && !_jumpHeld;
@@ -130,6 +149,14 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
         {
             _fallSpeed -= s.Gravity * seconds;
             _feet += _fallSpeed * seconds;
+
+            // A head that meets something overhead goes no higher.
+            float ceiling = Obstacles.CeilingAt(_spot, _feet + s.StepHeight) - _eyeHeight - s.HeadRoom;
+            if (_feet > ceiling && _fallSpeed > 0f)
+            {
+                _feet = MathF.Max(ceiling, height);
+                _fallSpeed = 0f;
+            }
             if (_feet <= height)
             {
                 _feet = height;
@@ -153,4 +180,7 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
 
         camera.Position = new Vector3(_spot.X + sway.X, _feet + _eyeHeight - bob, _spot.Y + sway.Y);
     }
+
+    /// <summary>What is underfoot at a spot: the ground, or whatever stands on it that is no higher than <paramref name="reach"/>.</summary>
+    private float FloorAt(Vector2 spot, float reach) => MathF.Max(ground.HeightAt(spot), Obstacles.FloorAt(spot, reach));
 }
