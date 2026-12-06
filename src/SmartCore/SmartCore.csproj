@@ -1,8 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The application: one window in which the modules run together - the lawn (SmartGrass) under
-    the sky (SmartClouds), lit by it. Owns the window, the input, the camera and the final step
+    The application: one window in which the modules run together - the lawn (SmartGrass) and the
+    trees on it (SmartTrees) under the sky (SmartClouds), lit by it. Owns the window, the input, the camera and the final step
     that turns the scene into a picture.
   -->
   <PropertyGroup>
@@ -22,6 +22,7 @@
     <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
     <ProjectReference Include="..\SmartClouds\SmartClouds.csproj" />
     <ProjectReference Include="..\SmartGrass\SmartGrass.csproj" />
+    <ProjectReference Include="..\SmartTrees\SmartTrees.csproj" />
     <PackageReference Include="Silk.NET.Windowing.Glfw" />
     <PackageReference Include="Silk.NET.Input.Glfw" />
   </ItemGroup>

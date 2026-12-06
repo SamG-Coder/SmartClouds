@@ -136,7 +136,7 @@ vec3 shadeGround(vec3 position, float viewDistance, float steepness)
 {
     vec2 xz = position.xz;
     Lawn lawn = sampleLawn(xz);
-    Daylight light = daylightAt(xz);
+    Daylight light = daylightAt(position);
     vec3 toSun = frame.sunDirection.xyz;
 
     // Relief: the sun picks out lumps, clods and grit, each lit on one side.

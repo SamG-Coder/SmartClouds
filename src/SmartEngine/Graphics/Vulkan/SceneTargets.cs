@@ -1,15 +1,15 @@
 using Silk.NET.Vulkan;
-using SmartEngine.Graphics.Vulkan;
 
-namespace SmartGrass.Rendering.Resources;
+namespace SmartEngine.Graphics.Vulkan;
 
 /// <summary>
-/// The images the lawn is drawn into before it reaches the screen: a multisampled colour image in
-/// floating point (blades are often narrower than a pixel, and sunlit straw is far brighter than
-/// shade) and the depth buffer that goes with it. The present pass turns the colour image into
-/// the picture on screen.
+/// The images a 3D scene is drawn into before it reaches the screen: a multisampled colour image
+/// in floating point (blades and leaves are often narrower than a pixel, and what the sun lights
+/// is far brighter than shade) and the depth buffer that goes with it. Every renderer that puts
+/// something into the scene draws into these, one after the other (see <see cref="SceneTarget"/>);
+/// a last pass turns the colour image into the picture on screen.
 /// </summary>
-internal sealed class SceneTargets : IDisposable
+public sealed class SceneTargets : IDisposable
 {
     public const Format ColorFormat = Format.R16G16B16A16Sfloat;
     public const Format DepthFormat = Format.D32Sfloat;

@@ -63,7 +63,7 @@ internal sealed unsafe class ShadowPass : IDisposable
         DescriptorSet* sets = stackalloc DescriptorSet[] { frameSet, lawnSet };
 
         Map.Transition(cmd, ImageLayout.DepthStencilAttachmentOptimal);
-        SceneTarget.Begin(vk, cmd, new Extent2D(SunShadow.MapSize, SunShadow.MapSize), color: null, Map, keepDepth: true);
+        SceneTarget.Begin(vk, cmd, new Extent2D(SunShadow.MapSize, SunShadow.MapSize), color: null, Map, clear: true, keepDepth: true);
 
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);

@@ -5,7 +5,8 @@ namespace SmartGrass.Rendering.Resources;
 
 /// <summary>
 /// Descriptor set 3 of the shaders that light the lawn: the three pictures of the sky it is
-/// handed (see <see cref="SkyOverLawn"/> and <c>Shaders/include/daylight.glsl</c>).
+/// handed, and the shadow map of whatever else stands on the lawn (see <see cref="SkyOverLawn"/>,
+/// <see cref="ShadeOverLawn"/> and <c>Shaders/include/daylight.glsl</c>).
 /// </summary>
 internal sealed unsafe class SkyInputs : IDisposable
 {
@@ -14,14 +15,15 @@ internal sealed unsafe class SkyInputs : IDisposable
     public DescriptorSetLayout Layout { get; }
     public DescriptorSet Set { get; }
 
-    public SkyInputs(VulkanContext ctx, in SkyOverLawn sky)
+    public SkyInputs(VulkanContext ctx, in SkyOverLawn sky, GpuImage shade)
     {
         _ctx = ctx;
 
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
-        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled);
+        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled, sampled);
         Set = Descriptors.Allocate(ctx, Layout);
         Update(in sky);
+        Descriptors.WriteSampledImage(ctx, Set, 3, shade, ctx.Samplers.ShadowCompare);
     }
 
     /// <summary>Points the set at the sky's images again after any of them was recreated. The device must be idle.</summary>

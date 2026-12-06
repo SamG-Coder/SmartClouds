@@ -7,7 +7,8 @@
 layout(set = 0, binding = 0, std140) uniform FrameUniforms
 {
     mat4 viewProjection;     // world -> the camera's clip space
-    mat4 sunViewProjection;  // world -> the shadow map's clip space
+    mat4 sunViewProjection;  // world -> the lawn's own shadow map's clip space
+    mat4 shadeViewProjection;  // world -> the clip space of the shade map (see daylight.glsl)
 
     // Camera
     vec4 cameraPosition;     // xyz = position (m)
@@ -22,6 +23,7 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 groundLight;        // xy = world position of the middle of the ground-light maps (m), z = 1 / length of their side (1/m),
                              // w = 1 if the lawn is drawn, 0 if only the sky is
     vec4 shadow;             // x = 1 / shadow map size, y = distance at which shadows start to fade (m), z = where they are gone (m)
+    vec4 shade;              // x = 1 / shade map size
 
     // Wind
     vec4 wind;               // xy = unit direction the wind blows towards, z = speed (m/s), w = gustiness, 0 to 1

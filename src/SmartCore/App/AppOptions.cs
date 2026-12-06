@@ -2,6 +2,7 @@ using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartEngine;
 using SmartGrass.Lawn;
+using SmartTrees.Trees;
 
 namespace SmartCore.App;
 
@@ -34,8 +35,17 @@ internal sealed record AppOptions
     /// <summary>False to ignore the GPU's ray-tracing support, which leaves only the fast cloud renderer.</summary>
     public bool RayTracing { get; init; } = true;
 
-    /// <summary>False to show the sky alone, with no lawn under it.</summary>
+    /// <summary>False to show the sky alone, with no lawn or trees under it.</summary>
     public bool Lawn { get; init; } = true;
+
+    /// <summary>Which trees stand on the lawn.</summary>
+    public Grove Trees { get; init; } = Grove.Mixed;
+
+    /// <summary>True to draw the trees without their leaves.</summary>
+    public bool BareTrees { get; init; }
+
+    /// <summary>True to draw the trees in flat marker colours, for measuring a render against a photograph.</summary>
+    public bool MarkedTrees { get; init; }
 
     /// <summary>Weather the sky starts with.</summary>
     public WeatherPreset Weather { get; init; } = WeatherPreset.Scattered;
@@ -105,6 +115,12 @@ internal sealed record AppOptions
           --lawn <name>          {string.Join(", ", LawnPreset.All.Select(p => p.Name))} (default Parched)
           --wind <m/s>           Wind over the lawn (default: a quarter of the wind that moves the clouds)
           --no-lawn              Show the sky alone
+
+        Trees
+          --trees <name>         {string.Join(", ", Grove.All.Select(g => g.Name))} (default Mixed)
+          --bare-trees           Draw the trees without their leaves
+          --mark-trees           Draw the trees in flat marker colours (wood magenta, leaves green,
+                                 dead twigs yellow), for measuring with tools/compare_tree.py
 
         Both
           --paused               Start with everything paused
@@ -186,6 +202,15 @@ internal sealed record AppOptions
                         break;
                     case "--no-lawn":
                         options = options with { Lawn = false };
+                        break;
+                    case "--trees":
+                        options = options with { Trees = ParseGrove(args, ref i) };
+                        break;
+                    case "--bare-trees":
+                        options = options with { BareTrees = true };
+                        break;
+                    case "--mark-trees":
+                        options = options with { MarkedTrees = true };
                         break;
                     case "--paused":
                         options = options with { Paused = true };
@@ -281,6 +306,14 @@ internal sealed record AppOptions
         return WeatherPreset.Find(value)
             ?? throw new ArgumentException(
                 $"Unknown weather '{value}'. Choose one of: {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}.");
+    }
+
+    private static Grove ParseGrove(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return Grove.Find(value)
+            ?? throw new ArgumentException(
+                $"Unknown trees '{value}'. Choose one of: {string.Join(", ", Grove.All.Select(g => g.Name))}.");
     }
 
     private static LawnPreset ParseLawn(string[] args, ref int index)

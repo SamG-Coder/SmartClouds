@@ -52,7 +52,7 @@ void main()
     vec3 albedo = mix(inBaseColour, inTipColour, smoothstep(tipStart, tipStart + TIP_BLEND, along));
     albedo *= 0.86 + 0.14 * smoothstep(0.0, 0.35, abs(across));
 
-    Daylight light = daylightAt(inPosition.xz);
+    Daylight light = daylightAt(inPosition);
     vec3 sun = light.sun * sunVisibility(inPosition, heightInCanopy);
     float facingSun = dot(normal, toSun);
 

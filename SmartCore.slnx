@@ -3,6 +3,7 @@
     <Project Path="src/SmartCore/SmartCore.csproj" />
     <Project Path="src/SmartClouds/SmartClouds.csproj" />
     <Project Path="src/SmartGrass/SmartGrass.csproj" />
+    <Project Path="src/SmartTrees/SmartTrees.csproj" />
     <Project Path="src/SmartEngine/SmartEngine.csproj" />
   </Folder>
   <Folder Name="/build/">

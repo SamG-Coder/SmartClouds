@@ -11,6 +11,7 @@ using SmartCore.Rendering;
 using SmartEngine;
 using SmartEngine.Scene;
 using SmartGrass.Lawn;
+using SmartTrees.Trees;
 
 namespace SmartCore.App;
 
@@ -58,6 +59,7 @@ internal sealed class Application : IDisposable
     private readonly CameraController _cameraController;
 
     private RenderQuality _quality;
+    private Grove _grove;
     private bool _drawLawn;
     private float _windStrength = 1f;
     private float _lawnTime;
@@ -69,6 +71,7 @@ internal sealed class Application : IDisposable
         _options = options;
         _weather = new WeatherSystem(options.Weather);
         _lawn = new LawnSystem(options.LawnState);
+        _grove = options.Trees;
         _drawLawn = options.Lawn;
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
@@ -97,6 +100,8 @@ internal sealed class Application : IDisposable
         _cameraController = new CameraController(_camera, _keyboard, mouse, CameraSpeed);
 
         _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing);
+        _renderer.BareTrees = options.BareTrees;
+        _renderer.MarkedTrees = options.MarkedTrees;
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -109,8 +114,9 @@ internal sealed class Application : IDisposable
         Log.Info($"GPU: {_renderer.DeviceName}, {_renderer.Samples} samples per pixel");
         Log.Info("Camera:  hold right mouse = look, WASD = move, Q/E = down/up, Shift = fast, Tab = next view");
         Log.Info($"Weather: {string.Join(", ", WeatherPreset.All.Select((p, i) => $"{i + 1} = {p.Name}"))}");
-        Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
-        Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
+        Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn and trees on/off");
+        Log.Info($"Trees:   {string.Join(", ", Grove.All.Select((g, i) => $"F{i + 6} = {g.Name}"))}");
+        Log.Info("Wind:    [ / ] = weaker/stronger");
         Log.Info("Time:    T/G = later/earlier in the day, Space = pause, -/= = slower/faster");
         Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit");
     }
@@ -150,7 +156,7 @@ internal sealed class Application : IDisposable
 
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
-                _lawn.Settings, _wind, _lawnTime, _drawLawn, screenshot);
+                _lawn.Settings, _grove, _wind, _lawnTime, _drawLawn, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -265,7 +271,7 @@ internal sealed class Application : IDisposable
                 break;
             case Key.L:
                 _drawLawn = !_drawLawn;
-                Log.Info(_drawLawn ? "Lawn -> on" : "Lawn -> off (sky alone)");
+                Log.Info(_drawLawn ? "Lawn and trees -> on" : "Lawn and trees -> off (sky alone)");
                 break;
             case Key.Minus:
                 _clock.TimeScale *= 0.5f;
@@ -276,8 +282,11 @@ internal sealed class Application : IDisposable
             case >= Key.Number1 and <= Key.Number9:
                 SelectWeather(key - Key.Number1);
                 break;
-            case >= Key.F1 and <= Key.F9:
+            case >= Key.F1 and <= Key.F5:
                 SelectLawn(key - Key.F1);
+                break;
+            case >= Key.F6 and <= Key.F9:
+                SelectGrove(key - Key.F6);
                 break;
         }
     }
@@ -311,6 +320,15 @@ internal sealed class Application : IDisposable
         {
             _lawn.TransitionTo(LawnPreset.All[index]);
             Log.Info($"Lawn -> {_lawn.Target.Name}");
+        }
+    }
+
+    private void SelectGrove(int index)
+    {
+        if (index < Grove.All.Count)
+        {
+            _grove = Grove.All[index];
+            Log.Info($"Trees -> {_grove.Name}");
         }
     }
 

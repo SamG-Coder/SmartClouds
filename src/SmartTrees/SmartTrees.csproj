@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Trees. A module of the SmartCore application with two sub-modules under it:
+      Trees/   (the main module) what a tree is: species, growth, where trees stand, wind, shade
+      Bark/    the trunk and branches: their surface and how it is lit
+      Leaves/  the foliage: every leaf, its shape and how it is lit
+    It draws into a scene another module has started, and hands out a shadow map of the trees.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartTrees</RootNamespace>
+    <AssemblyName>SmartTrees</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

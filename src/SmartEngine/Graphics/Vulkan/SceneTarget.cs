@@ -3,9 +3,10 @@ using Silk.NET.Vulkan;
 namespace SmartEngine.Graphics.Vulkan;
 
 /// <summary>
-/// Begins and ends dynamic rendering of 3D geometry: a depth attachment, cleared to "far", and
-/// optionally a colour attachment, cleared to black. (Full-screen passes that overwrite a single
-/// colour image use <see cref="ColorTarget"/> instead.)
+/// Begins and ends dynamic rendering of 3D geometry into a depth attachment and, optionally, a
+/// colour attachment. The first renderer to draw clears them (depth to "far", colour to black);
+/// the ones after it keep what is there and are depth tested against it. (Full-screen passes
+/// that overwrite a single colour image use <see cref="ColorTarget"/> instead.)
 /// </summary>
 public static unsafe class SceneTarget
 {
@@ -14,15 +15,21 @@ public static unsafe class SceneTarget
     /// be in DepthStencilAttachmentOptimal and the colour image, if any, in ColorAttachmentOptimal.
     /// </summary>
     /// <param name="color">The colour attachment, or null for a depth-only pass (shadow maps).</param>
-    /// <param name="keepDepth">True if the depth image is read afterwards (shadow maps); false lets the driver discard it.</param>
-    public static void Begin(Vk vk, CommandBuffer cmd, Extent2D extent, GpuImage? color, GpuImage depth, bool keepDepth)
+    /// <param name="clear">True to start from empty images; false to draw on top of what an earlier pass left.</param>
+    /// <param name="keepDepth">
+    /// True if the depth image is used afterwards (a shadow map that is sampled, or a scene another
+    /// renderer still draws into); false lets the driver discard it.
+    /// </param>
+    public static void Begin(
+        Vk vk, CommandBuffer cmd, Extent2D extent, GpuImage? color, GpuImage depth, bool clear, bool keepDepth)
     {
+        AttachmentLoadOp load = clear ? AttachmentLoadOp.Clear : AttachmentLoadOp.Load;
         RenderingAttachmentInfo colorAttachment = new()
         {
             SType = StructureType.RenderingAttachmentInfo,
             ImageView = color?.View ?? default,
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
-            LoadOp = AttachmentLoadOp.Clear,
+            LoadOp = load,
             StoreOp = AttachmentStoreOp.Store,
         };
         RenderingAttachmentInfo depthAttachment = new()
@@ -30,7 +37,7 @@ public static unsafe class SceneTarget
             SType = StructureType.RenderingAttachmentInfo,
             ImageView = depth.View,
             ImageLayout = ImageLayout.DepthStencilAttachmentOptimal,
-            LoadOp = AttachmentLoadOp.Clear,
+            LoadOp = load,
             StoreOp = keepDepth ? AttachmentStoreOp.Store : AttachmentStoreOp.DontCare,
             ClearValue = new ClearValue { DepthStencil = new ClearDepthStencilValue(1f, 0) },
         };

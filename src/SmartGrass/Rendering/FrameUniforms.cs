@@ -19,8 +19,11 @@ internal struct FrameUniforms
     /// <summary>World to the camera's clip space.</summary>
     public Matrix4x4 ViewProjection;
 
-    /// <summary>World to the shadow map's clip space.</summary>
+    /// <summary>World to the clip space of the lawn's own shadow map.</summary>
     public Matrix4x4 SunViewProjection;
+
+    /// <summary>World to the clip space of the shade map (see <see cref="ShadeOverLawn"/>).</summary>
+    public Matrix4x4 ShadeViewProjection;
 
     // ---- Camera ----
 
@@ -55,6 +58,9 @@ internal struct FrameUniforms
 
     /// <summary>x = 1 / shadow map size, y = distance at which shadows start to fade (m), z = where they are gone (m).</summary>
     public Vector4 Shadow;
+
+    /// <summary>x = 1 / shade map size.</summary>
+    public Vector4 Shade;
 
     // ---- Wind ----
 

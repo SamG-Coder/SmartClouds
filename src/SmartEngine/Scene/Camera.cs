@@ -34,4 +34,23 @@ public sealed class Camera
     public Vector3 Right => new(MathF.Cos(Yaw), 0f, MathF.Sin(Yaw));
 
     public Vector3 Up => Vector3.Cross(Right, Forward);
+
+    /// <summary>Nearest and furthest distance (m) the camera can see.</summary>
+    public const float NearPlane = 0.02f;
+
+    /// <inheritdoc cref="NearPlane"/>
+    public const float FarPlane = 2000f;
+
+    /// <summary>
+    /// World space to Vulkan clip space (+Y down, depth 0 to 1). Every renderer that draws into the
+    /// same depth buffer has to use this one matrix, or their depths would not agree.
+    /// </summary>
+    /// <param name="aspect">Width of the picture divided by its height.</param>
+    public Matrix4x4 ViewProjection(float aspect)
+    {
+        Matrix4x4 view = Matrix4x4.CreateLookAt(Position, Position + Forward, Up);
+        Matrix4x4 projection = Matrix4x4.CreatePerspectiveFieldOfView(FovY, aspect, NearPlane, FarPlane);
+        projection.M22 = -projection.M22; // Vulkan's clip space has +Y pointing down
+        return view * projection;
+    }
 }
