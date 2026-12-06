@@ -32,6 +32,18 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 growth;             // x = blade length (m), y = thatch, z = weeds, w = size of a tuft cell (m)
     vec4 detail;             // distances from the camera (m): x = where plants start to thin out, y = where the last are gone,
                              //                                z = where thatch starts to thin out, w = where the last is gone
+
+    // Paving
+    vec4 paved;              // the strip of ground the lawn leaves bare: xy = a point on its centre line (m), zw = unit vector along it
+    vec4 pavedSize;          // x = half the strip's width (m); 0 if there is no strip
 } frame;
+
+// How far a spot on the ground (x, z) is from the paved strip, in metres: negative on the strip,
+// where there is no lawn, positive on the lawn.
+float beyondPaving(vec2 ground)
+{
+    vec2 from = ground - frame.paved.xy;
+    return abs(from.x * frame.paved.w - from.y * frame.paved.z) - frame.pavedSize.x;
+}
 
 #endif

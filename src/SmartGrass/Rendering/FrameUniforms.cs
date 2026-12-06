@@ -77,4 +77,12 @@ internal struct FrameUniforms
     /// z = where thatch starts to thin out, w = where the last is gone.
     /// </summary>
     public Vector4 Detail;
+
+    // ---- Paving ----
+
+    /// <summary>The strip of ground the lawn leaves bare: xy = a point on its centre line (m), zw = unit vector along it.</summary>
+    public Vector4 Paved;
+
+    /// <summary>x = half the strip's width (m); 0 if there is no strip.</summary>
+    public Vector4 PavedSize;
 }

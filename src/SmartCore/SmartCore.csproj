@@ -22,6 +22,7 @@
     <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
     <ProjectReference Include="..\SmartClouds\SmartClouds.csproj" />
     <ProjectReference Include="..\SmartGrass\SmartGrass.csproj" />
+    <ProjectReference Include="..\SmartRoads\SmartRoads.csproj" />
     <PackageReference Include="Silk.NET.Windowing.Glfw" />
     <PackageReference Include="Silk.NET.Input.Glfw" />
   </ItemGroup>

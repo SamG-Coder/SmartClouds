@@ -9,6 +9,8 @@ using SmartEngine.Graphics.Vulkan;
 using SmartEngine.Scene;
 using SmartGrass;
 using SmartGrass.Lawn;
+using SmartRoads;
+using SmartRoads.Road;
 
 namespace SmartCore.Rendering;
 
@@ -28,8 +30,10 @@ internal sealed class Renderer : IDisposable
     private readonly VulkanContext _ctx;
     private readonly Swapchain _swapchain;
     private readonly FrameLoop _frameLoop;
+    private readonly SceneTargets _scene;
     private readonly CloudSky _sky;
     private readonly LawnRenderer _lawn;
+    private readonly RoadRenderer _road;
     private readonly PresentPass _presentPass;
 
     private bool _swapchainDirty;
@@ -40,7 +44,7 @@ internal sealed class Renderer : IDisposable
     public bool SupportsPathTracing => _sky.SupportsPathTracing;
 
     /// <summary>Samples per pixel actually in use (the GPU may support fewer than were asked for).</summary>
-    public int Samples => (int)_lawn.Samples;
+    public int Samples => (int)_scene.Samples;
 
     /// <param name="samples">Samples per pixel wanted for anti-aliasing: 2, 4 or 8.</param>
     /// <param name="allowRayTracing">False to run without hardware ray tracing even if the GPU has it.</param>
@@ -59,9 +63,12 @@ internal sealed class Renderer : IDisposable
         _swapchain = new Swapchain(_ctx, (uint)size.X, (uint)size.Y, vsync);
         _frameLoop = new FrameLoop(_ctx, _swapchain);
 
+        _scene = new SceneTargets(_ctx, _swapchain.Extent, ChooseSampleCount(samples));
+
         _sky = new CloudSky(_ctx, _swapchain.Extent);
-        _lawn = new LawnRenderer(_ctx, _swapchain.Extent, ChooseSampleCount(samples), SkyOverLawn());
-        _presentPass = new PresentPass(_ctx, _lawn.Scene, _sky.GroundLight, _swapchain.Format);
+        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn());
+        _road = new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad());
+        _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
     }
 
     /// <summary>Call when the window's framebuffer size changed; the swapchain is rebuilt on the next frame.</summary>
@@ -71,12 +78,15 @@ internal sealed class Renderer : IDisposable
     /// <param name="skyTime">Simulation time of the sky in seconds.</param>
     /// <param name="lawnTime">Time in seconds that drives the trembling of the grass.</param>
     /// <param name="quality">Which cloud integrator to use. Falls back to fast if path tracing is not supported.</param>
-    /// <param name="drawLawn">False to show the sky alone.</param>
+    /// <param name="road">Where the road runs, or null for none.</param>
+    /// <param name="roadSurface">The state of the road's surface.</param>
+    /// <param name="drawLawn">False to show the sky alone: no lawn and no road.</param>
     /// <param name="screenshotPath">If set, the frame is also saved to this PNG file.</param>
     /// <returns>False if nothing was drawn (swapchain had to be rebuilt, or the window has no area).</returns>
     public bool DrawFrame(
         Camera camera, Sun sun, WeatherSystem weather, float skyTime, RenderQuality quality,
-        LawnSettings lawn, Wind wind, float lawnTime, bool drawLawn, string? screenshotPath = null)
+        LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, bool drawLawn,
+        string? screenshotPath = null)
     {
         if (_swapchainDirty && !RecreateSwapchain())
         {
@@ -90,11 +100,24 @@ internal sealed class Renderer : IDisposable
         }
 
         _sky.Record(in frame, camera, sun, weather, skyTime, quality);
-        _lawn.Record(in frame, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), drawLawn);
+
+        // The scene: the lawn starts it and leaves the road's strip of ground bare; the road fills that in.
+        if (!drawLawn)
+        {
+            road = null;
+        }
+
+        PavedStrip paved = road is null ? PavedStrip.None : new PavedStrip(road.Point, road.Along, road.HalfWidth);
+        _lawn.Record(in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in paved, drawLawn);
+        if (road is not null)
+        {
+            _road.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad());
+        }
 
         // Final image, into the swapchain.
         Vk vk = _ctx.Vk;
         CommandBuffer cmd = frame.CommandBuffer;
+        _scene.Color.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
         ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal);
         ColorTarget.Begin(vk, cmd, frame.SwapchainView, _swapchain.Extent);
         _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn);
@@ -113,6 +136,13 @@ internal sealed class Renderer : IDisposable
     {
         GroundLight light = _sky.GroundLight;
         return new SkyOverLawn(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size);
+    }
+
+    /// <summary>What the road is told about the sky: the same three pictures.</summary>
+    private SkyOverRoad SkyOverRoad()
+    {
+        GroundLight light = _sky.GroundLight;
+        return new SkyOverRoad(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size);
     }
 
     /// <summary>The largest supported sample count that is no more than what was asked for, and at least 2.</summary>
@@ -150,8 +180,10 @@ internal sealed class Renderer : IDisposable
         }
 
         _sky.Resize(_swapchain.Extent);
-        _lawn.Resize(_swapchain.Extent, SkyOverLawn());
-        _presentPass.SetSource(_lawn.Scene);
+        _scene.Resize(_swapchain.Extent);
+        _lawn.SetSky(SkyOverLawn());
+        _road.SetSky(SkyOverRoad());
+        _presentPass.SetSource(_scene.Color);
 
         _swapchainDirty = false;
         return true;
@@ -162,8 +194,10 @@ internal sealed class Renderer : IDisposable
         _ctx.WaitIdle();
 
         _presentPass.Dispose();
+        _road.Dispose();
         _lawn.Dispose();
         _sky.Dispose();
+        _scene.Dispose();
         _frameLoop.Dispose();
         _swapchain.Dispose();
         _ctx.Dispose();

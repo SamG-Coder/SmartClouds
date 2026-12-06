@@ -1,8 +1,8 @@
 # Smart Core
 
 A procedural outdoors in C# / .NET 11, compiled ahead of time (Native AOT) and drawn with Vulkan 1.3:
-a lawn grown blade by blade, under a sky of volumetric clouds, lit by that sky. Nothing in it is a
-stored mesh or a painted texture.
+a lawn grown blade by blade and a street laid stone by stone, under a sky of volumetric clouds, lit
+by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ![.NET 11](https://img.shields.io/badge/.NET-11-512BD4)
 ![Vulkan 1.3](https://img.shields.io/badge/Vulkan-1.3-AC162C)
@@ -14,12 +14,13 @@ stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from two modules that know nothing of each other:
+One application, `SmartCore`, built from three modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
 | **Smart Clouds** | The sky: atmosphere, volumetric clouds, weather. It also works out how much sunlight and skylight reaches the ground through the clouds | [src/SmartClouds](src/SmartClouds/README.md) |
 | **Smart Grass** | The lawn: tufts, thatch and weeds, grown on the GPU from a recipe, lit by whatever light it is told reaches the ground | [src/SmartGrass](src/SmartGrass/README.md) |
+| **Smart Roads** | The street: every chip of the asphalt, its wear, tar, seams, patches, cracks and painted lines, and the kerbs | [src/SmartRoads](src/SmartRoads/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -32,11 +33,14 @@ They share `SmartEngine`, a thin layer over Vulkan.
   preset to the next, and the sun follows the time of day.
 - **A lawn, blade by blade.** About 60,000 strands to the square metre up close, each a curved
   ribbon with its own colour, sheen, translucency and shadow, on a lawn that runs to the horizon.
+- **A street, stone by stone.** Chips of crushed rock set in bitumen, each with its own outline,
+  from a new seal to a road worn flat and pale, with everything that happens to a street on top.
 - **One wind.** What moves the clouds also sways the grass, more gently and the same way.
-- **Tuned against photographs.** Both the sky and the lawn were set by measuring renders against
-  photos of the real thing. Tuned separately, they turned out to need the same camera exposure.
-- **Small and fast.** A 3.5 MB executable that needs no .NET runtime; about 107 fps standing on the
-  lawn under moving cloud (1600x900, eight samples per pixel, RTX 5080).
+- **Tuned against photographs.** Sky, lawn and road were each set by measuring renders against
+  photos of the real thing. Tuned separately, sky and lawn turned out to need the same camera
+  exposure.
+- **Small and fast.** A 4 MB executable that needs no .NET runtime; about 120 fps standing on the
+  lawn with the street ahead, under moving cloud (1600x900, eight samples per pixel, RTX 5080).
 
 ## Gallery
 
@@ -48,8 +52,11 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![Meadow](docs/images/core-meadow.jpg) **Meadow in a breeze under towering cloud** | ![Evening](docs/images/core-evening.jpg) **Towards the evening sun** |
 | ![Looking down](docs/grass/images/parched-down.jpg) **Looking straight down** | ![Looking up](docs/images/zenith.jpg) **Looking straight up** |
 
+| ![The street](docs/road/images/street.jpg) **A worn street** | ![Kerb](docs/road/images/kerb.jpg) **Lawn, kerb, channel and road** |
+
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
-[Smart Grass README](src/SmartGrass/README.md).
+[Smart Grass README](src/SmartGrass/README.md), more of the street in the
+[Smart Roads README](src/SmartRoads/README.md).
 
 ## Getting started
 
@@ -78,6 +85,7 @@ dotnet publish src/SmartCore -c Release              # Native AOT -> artifacts/p
 SmartCore --weather broken --lawn patchy                           # cloud shadows crossing a half-dry lawn
 SmartCore --lawn meadow --weather towering --eye-height 0.3 --pitch 6 --wind 6   # lying in long grass
 SmartCore --no-lawn --pitch 42 --quality path                      # the sky alone, clouds path traced
+SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing on a tired street
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
 ```
 
@@ -90,6 +98,7 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `Tab` | Next view: standing, looking up, looking down, blade level |
 | `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
+| `F6` - `F8` | Road: Worn, Fresh, Tired (blends over six seconds) |
 | `L` | Lawn on / off (the sky alone) |
 | `[` / `]` | Wind over the lawn weaker / stronger |
 | `T` / `G` | Later / earlier in the day |
@@ -102,17 +111,21 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 1. **`CloudSky`** (Smart Clouds) draws a picture of the sky for the camera, as light rather than
    as screen colours, and two top-down maps of the ground around it: the sunlight arriving at each
    spot through the air and the clouds, and the light arriving from the rest of the sky.
-2. **`LawnRenderer`** (Smart Grass) draws the ground and every blade in view in front of that
-   picture. It takes all of its light from the two maps, so a spot under a cloud is in shade.
-3. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
+2. **`LawnRenderer`** (Smart Grass) starts the scene: the ground and every blade in view in front
+   of that picture. It takes all of its light from the two maps, so a spot under a cloud is in
+   shade. Where it is told the ground is paved it grows nothing and draws nothing.
+3. **`RoadRenderer`** (Smart Roads) adds the street to the same scene, on that strip, lit from the
+   same two maps.
+4. **`PresentPass`** (the application) is the camera: it meters the light on the lawn, then applies
    exposure, white balance, a tone curve and a trace of lens glare, and puts the result on screen.
 
 The modules never call each other. `Renderer` in the application owns the window's Vulkan objects
-and hands the sky's three images to the lawn; that hand-over is the whole interface between them:
+and the scene they draw into, hands the sky's three images to the lawn and the road, and tells the
+lawn where the road is; that hand-over is the whole interface between them:
 
 ```
 CloudSky ──► sky picture ─────────────┐
-         ──► sunlight on the ground ──┼──► LawnRenderer ──► scene ──► PresentPass ──► screen
+         ──► sunlight on the ground ──┼──► LawnRenderer ──► RoadRenderer ──► scene ──► PresentPass ──► screen
          ──► skylight on the ground ──┘
 ```
 
@@ -124,7 +137,9 @@ Native AOT on an RTX 5080, 1600x900, eight samples per pixel, clouds moving, vsy
 
 | View | Clouds fast | Clouds path traced |
 | --- | --- | --- |
-| Standing on the lawn, a third of the picture sky | 107 fps | 77 fps |
+| Standing on the lawn, the street ahead, a third of the picture sky | 119 fps | |
+| The same without the street | 103 fps | 77 fps |
+| Standing on the street, looking along it | 165 fps | |
 | Standing in a meadow (long grass) | 78 fps | |
 | Looking up at the sky | 296 fps | 134 fps |
 | Looking straight down at the lawn | 610 fps | |
@@ -140,8 +155,9 @@ SmartCore/
 ├─ Directory.Build.props         Settings shared by all projects (target framework, artifacts output)
 ├─ Directory.Packages.props      NuGet package versions (central package management)
 ├─ build/Shaders.targets         GLSL -> SPIR-V -> embedded resource, for every project with a Shaders folder
-├─ tools/                        compare_reference.py (sky) and compare_grass.py (lawn): render against photo
-├─ docs/images/, docs/grass/images/   Screenshots used in the READMEs
+├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn) and compare_road.py (road):
+│                                render against photo
+├─ docs/images/, docs/grass/images/, docs/road/images/   Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
    ├─ SmartCore/                 The application
@@ -150,31 +166,36 @@ SmartCore/
    │  └─ Shaders/                present.frag and include/tonemap.glsl
    ├─ SmartClouds/               The sky module   - CloudSky.cs is its front door
    ├─ SmartGrass/                The lawn module  - LawnRenderer.cs is its front door
-   └─ SmartEngine/               What all three are built on. Knows nothing about clouds or grass
+   ├─ SmartRoads/                The road module  - RoadRenderer.cs is its front door
+   └─ SmartEngine/               What all four are built on. Knows nothing about clouds, grass or roads
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop
       ├─ Scene/                  Camera, camera controls, sun (position from time of day)
       └─ *.cs                    Log, PNG writer, simulation clock, command-line values
 ```
 
-Dependencies point one way: `SmartCore -> SmartClouds, SmartGrass -> SmartEngine`. The two modules
-do not reference each other.
+Dependencies point one way: `SmartCore -> SmartClouds, SmartGrass, SmartRoads -> SmartEngine`. The
+three modules do not reference each other.
 
 ## Extending it
 
-- **Another module** (water, trees, terrain): a class library next to the two that are there, with
-  its own `Shaders` folder and one public class that records its passes into a `Frame`. If it
-  stands on the ground, light it from `CloudSky.GroundLight`; if it should hide the sky, draw it
-  after the sky's picture. Then call it from `Renderer.DrawFrame`.
+- **Another module** (water, trees, terrain): a class library next to the three that are there,
+  with its own `Shaders` folder and one public class that records its passes into a `Frame`. If
+  it stands on the ground, light it from `CloudSky.GroundLight` and draw it into the scene after
+  the lawn has started it, as the road does. Then call it from `Renderer.DrawFrame`.
 - **A shader**: put `name.vert` / `name.frag` / `name.comp` in a project's `Shaders/` folder; it is
   compiled and embedded automatically.
 - **Camera behaviour**: exposure, white balance, the tone curve and glare are all in
   `src/SmartCore/Shaders/include/tonemap.glsl` and `Rendering/PresentPass.cs`.
-- Weather presets, cloud parameters, lawn presets and kinds of plant: see the module READMEs.
+- Weather presets, cloud parameters, lawn presets, kinds of plant, road presets and what happens to
+  a road: see the module READMEs.
 
 ## Known limitations
 
-- The ground is flat and holds nothing but lawn: no terrain, trees, buildings or water.
+- The ground is flat and holds a lawn and one straight street: no terrain, trees, buildings or
+  water, and nothing on the lawn casts a shadow on the road.
+- Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a
+  photograph of both says; in full sun that was not checked.
 - Cloud shadows are worked out for a square of ground 12 km across; beyond it the nearest value
   is used. The thin high cloud sheet casts no shadow.
 - Skylight under a cloud is an estimate (part of the blue sky plus a share of the sunlight the
@@ -193,8 +214,9 @@ Each module's README lists its own.
   `Application` (AOT has no reflection-based plugin discovery). `glfw3.dll` ships next to the
   executable. Publishing prints trim warnings (`IL2104`, `IL3000`, `IL3002`) that originate inside
   Silk.NET's native-library lookup; they are expected, and the published executable is verified to run.
-- **The reference photographs are not in the repository.** `docs/reference/` and
-  `docs/grass/reference/` are git-ignored; every image here comes from the application.
+- **The reference photographs are not in the repository.** `docs/reference/`,
+  `docs/grass/reference/` and `docs/road/reference/` are git-ignored; every image here comes from
+  the application.
 
 ## Licence
 

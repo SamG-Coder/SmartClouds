@@ -71,7 +71,10 @@ lawn. The colours it takes over with were measured from the blades themselves, s
 | `ShadowPass` | Draws every blade that can cast a shadow into view, as seen from the sun, depth only. The map is fitted to those blades each frame: the closer the camera is to the ground, the finer the shadows |
 | `ScenePass` | Draws the backdrop (one triangle: each pixel follows its own ray to the ground, or shows the sky's picture where there is none), then the blades in view, into a multisampled floating-point image. Blades thinner than a pixel are faded by alpha to coverage |
 
-The result is light, not screen colour; the application's camera turns it into the picture.
+The lawn starts the scene and leaves it open: other modules add to it afterwards. Where the
+application says the ground is paved (a `PavedStrip`: a road), nothing grows and the backdrop draws
+nothing, and whoever paved it fills it in. The result is light, not screen colour; the
+application's camera turns it into the picture.
 
 The shaders, one topic per file under `Shaders/include/`:
 
@@ -97,7 +100,7 @@ src/SmartGrass/
 ├─ Lawn/                      The lawn's state: settings, presets and the blend between them, wind
 ├─ Rendering/                 Per-frame uniforms, tile list, plant layers, shadow fit
 │  ├─ Passes/                 One class per pass (see "The passes")
-│  └─ Resources/              What the passes share: scene targets, the lawn's and the sky's descriptor sets
+│  └─ Resources/              What the passes share: the lawn's and the sky's descriptor sets
 └─ Shaders/                   GLSL sources
    └─ include/                Shared code, one topic per file (never compiled on its own)
 ```

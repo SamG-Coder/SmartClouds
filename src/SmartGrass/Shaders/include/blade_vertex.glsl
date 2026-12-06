@@ -35,6 +35,12 @@ Blade growBlade(BladeSlot slot)
         stiffness = STIFFNESS_WEED;
     }
 
+    // Nothing grows out of paving.
+    if (blade.present > 0.0 && beyondPaving(blade.root.xz) < 0.0)
+    {
+        blade.present = 0.0;
+    }
+
     if (blade.present > 0.0)
     {
         uint state = cellSeed(slot.cell, slot.index + 101u);

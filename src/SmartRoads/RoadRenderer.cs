@@ -1,0 +1,112 @@
+using System.Numerics;
+using Silk.NET.Vulkan;
+using SmartEngine.Graphics.Vulkan;
+using SmartEngine.Scene;
+using SmartRoads.Rendering;
+using SmartRoads.Road;
+
+namespace SmartRoads;
+
+/// <summary>
+/// The sky as the road needs it: three images that whoever draws the sky hands over each frame
+/// (described in <c>Shaders/include/road_light.glsl</c>). The road knows nothing else about the sky.
+/// </summary>
+/// <param name="Image">The sky as the camera sees it: radiance for every pixel of the screen.</param>
+/// <param name="SunOnGround">Top-down map of the sunlight arriving on the ground, cloud shadows included.</param>
+/// <param name="SkyOnGround">Top-down map of the light arriving on the ground from the rest of the sky.</param>
+/// <param name="LightCentre">World position (x, z) of the middle of the two maps, in metres.</param>
+/// <param name="LightSize">Length of the maps' side in metres.</param>
+public readonly record struct SkyOverRoad(
+    GpuImage Image, GpuImage SunOnGround, GpuImage SkyOnGround, Vector2 LightCentre, float LightSize);
+
+/// <summary>
+/// The road as a module: adds a street to a scene someone else has started. It draws the shape
+/// of the street - road, channels, kerbs - as a few flat strips, and everything that makes it a road in
+/// the fragment shader: every stone, the bitumen between them, tar, paint, concrete.
+/// <para>
+/// There is nothing to prepare each frame and nothing stored: a stone depends only on where it
+/// lies, so the same road is there whenever the camera comes back.
+/// </para>
+/// </summary>
+public sealed unsafe class RoadRenderer : IDisposable
+{
+    /// <summary>Points of the road's cross-section (ROAD_ACROSS in road.vert); a strip of the mesh has two vertices at each.</summary>
+    private const uint PointsAcross = 9;
+
+    /// <summary>Pieces the road is cut into along its length (ROAD_PIECES in road.vert): short ones near the camera, long ones far away.</summary>
+    private const uint PiecesAlong = 64;
+
+    private readonly VulkanContext _ctx;
+    private readonly UniformBlock<RoadUniforms> _uniforms;
+    private readonly RoadResources _resources;
+    private readonly PipelineLayout _layout;
+    private readonly Pipeline _pipeline;
+
+    /// <param name="samples">Samples per pixel of the scene the road will be drawn into.</param>
+    public RoadRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverRoad sky)
+    {
+        _ctx = ctx;
+        _uniforms = new UniformBlock<RoadUniforms>(ctx);
+        _resources = new RoadResources(ctx, in sky);
+        _layout = PipelineFactory.CreateLayout(ctx, _uniforms.Layout, _resources.Layout);
+        _pipeline = PipelineFactory.CreateGraphics(
+            ctx, _layout, RoadShaders.Load("road.vert.spv"), RoadShaders.Load("road.frag.spv"),
+            new GraphicsPipelineOptions
+            {
+                Topology = PrimitiveTopology.TriangleStrip,
+                ColorFormat = SceneTargets.ColorFormat,
+                DepthFormat = SceneTargets.DepthFormat,
+                Samples = samples,
+            });
+    }
+
+    /// <summary>Points the road at the sky's images again after they were recreated (a resize). The device must be idle.</summary>
+    public void SetSky(in SkyOverRoad sky) => _resources.SetSky(in sky);
+
+    /// <summary>
+    /// Adds the road to a scene that has been started (cleared, and with the ground around the
+    /// road in it) in the same frame.
+    /// </summary>
+    /// <param name="layout">Where the road runs.</param>
+    /// <param name="surface">The state of its surface.</param>
+    /// <param name="sky">This frame's sky. Its images must be the ones last given to the constructor or <see cref="SetSky"/>.</param>
+    public void Record(
+        in Frame frame, SceneTargets targets, Camera camera, Sun sun, RoadLayout layout, RoadSettings surface, in SkyOverRoad sky)
+    {
+        Extent2D extent = targets.Extent;
+        float aspect = (float)extent.Width / extent.Height;
+        Vector2 fromRoad = new Vector2(camera.Position.X, camera.Position.Z) - layout.Point;
+
+        RoadUniforms uniforms = new()
+        {
+            ViewProjection = camera.ViewProjection(aspect),
+            Camera = new Vector4(camera.Position, 2f * MathF.Tan(camera.FovY * 0.5f) / extent.Height),
+            Sun = new Vector4(sun.Direction, 0f),
+            GroundLight = new Vector4(sky.LightCentre, 1f / sky.LightSize, 0f),
+            CentreLine = new Vector4(layout.Point, layout.Along.X, layout.Along.Y),
+            Section = new Vector4(layout.Width * 0.5f, layout.KerbWidth, layout.KerbHeight, layout.Crossfall),
+            Lines = new Vector4(layout.LineOffset, layout.LineWidth, Vector2.Dot(fromRoad, layout.Along), layout.ChannelWidth),
+            Surface = new Vector4(surface.Wear, surface.Bleeding, surface.Cracking, surface.Patching),
+            Marking = new Vector4(surface.LineWear, 0f, 0f, 0f),
+        };
+
+        Vk vk = _ctx.Vk;
+        CommandBuffer cmd = frame.CommandBuffer;
+        DescriptorSet* sets = stackalloc DescriptorSet[] { _uniforms.Write(frame.Slot, in uniforms), _resources.Set };
+
+        SceneTarget.Begin(vk, cmd, extent, targets.Color, targets.Depth, clear: false, keepDepth: false);
+        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
+        vk.CmdDraw(cmd, PointsAcross * 2, PiecesAlong, 0, 0);
+        SceneTarget.End(vk, cmd);
+    }
+
+    public void Dispose()
+    {
+        Vk vk = _ctx.Vk;
+        vk.DestroyPipeline(_ctx.Device, _pipeline, null);
+        vk.DestroyPipelineLayout(_ctx.Device, _layout, null);
+        _resources.Dispose();
+        _uniforms.Dispose();
+    }
+}

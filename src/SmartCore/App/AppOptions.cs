@@ -2,6 +2,7 @@ using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartEngine;
 using SmartGrass.Lawn;
+using SmartRoads.Road;
 
 namespace SmartCore.App;
 
@@ -36,6 +37,12 @@ internal sealed record AppOptions
 
     /// <summary>False to show the sky alone, with no lawn under it.</summary>
     public bool Lawn { get; init; } = true;
+
+    /// <summary>False to leave the street out: lawn everywhere.</summary>
+    public bool Road { get; init; } = true;
+
+    /// <summary>State the road starts in.</summary>
+    public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
     /// <summary>Weather the sky starts with.</summary>
     public WeatherPreset Weather { get; init; } = WeatherPreset.Scattered;
@@ -105,6 +112,10 @@ internal sealed record AppOptions
           --lawn <name>          {string.Join(", ", LawnPreset.All.Select(p => p.Name))} (default Parched)
           --wind <m/s>           Wind over the lawn (default: a quarter of the wind that moves the clouds)
           --no-lawn              Show the sky alone
+
+        Road
+          --road <name>          {string.Join(", ", RoadPreset.All.Select(p => p.Name))} (default Worn)
+          --no-road              Leave the street out
 
         Both
           --paused               Start with everything paused
@@ -183,6 +194,12 @@ internal sealed record AppOptions
                         break;
                     case "--wind":
                         options = options with { WindSpeed = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--road":
+                        options = options with { RoadState = ParseRoad(args, ref i) };
+                        break;
+                    case "--no-road":
+                        options = options with { Road = false };
                         break;
                     case "--no-lawn":
                         options = options with { Lawn = false };
@@ -281,6 +298,14 @@ internal sealed record AppOptions
         return WeatherPreset.Find(value)
             ?? throw new ArgumentException(
                 $"Unknown weather '{value}'. Choose one of: {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}.");
+    }
+
+    private static RoadPreset ParseRoad(string[] args, ref int index)
+    {
+        string value = CommandLine.Value(args, ref index);
+        return RoadPreset.Find(value)
+            ?? throw new ArgumentException(
+                $"Unknown road '{value}'. Choose one of: {string.Join(", ", RoadPreset.All.Select(p => p.Name))}.");
     }
 
     private static LawnPreset ParseLawn(string[] args, ref int index)

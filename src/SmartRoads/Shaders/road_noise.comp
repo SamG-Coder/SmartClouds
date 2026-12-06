@@ -1,0 +1,29 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+
+// Generates the 1024^2 noise texture (run once at start-up): four unrelated tiling patterns that
+// everything about the road that is bigger than a stone is built from, each at several sizes.
+//   R = Perlin fBm, 4 cells per repeat    - broad, soft variation
+//   G = Perlin fBm, 16 cells per repeat   - medium variation
+//   B = Worley, 32 cells per repeat       - packed round lumps
+//   A = Perlin fBm, 64 cells per repeat   - fine grain
+// The Perlin channels have a mean of 0.5.
+
+#include "include/noise_generation.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, rgba8) uniform writeonly image2D outNoise;
+
+void main()
+{
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 uv = (vec2(texel) + 0.5) / vec2(imageSize(outNoise));
+
+    float lumps = 0.7 * worleyNoise(uv * 32.0, 32.0) + 0.3 * worleyNoise(uv * 64.0 + 0.37, 64.0);
+
+    imageStore(outNoise, texel, vec4(
+        perlinFbm(uv, 4.0, 6),
+        perlinFbm(uv + 0.31, 16.0, 5),
+        lumps,
+        perlinFbm(uv + 0.67, 64.0, 3)));
+}

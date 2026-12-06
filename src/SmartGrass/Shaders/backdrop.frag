@@ -40,6 +40,12 @@ void main()
     vec3 position = eye + direction * viewDistance;
     position.y = 0.0;
 
+    // Where the ground is paved it is not the lawn's to draw: whoever paved it draws there.
+    if (beyondPaving(position.xz) < 0.0)
+    {
+        discard;
+    }
+
     vec3 colour = shadeGround(position, viewDistance, -direction.y);
     outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), 1.0);
 

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The road: a street of stone chips pressed into bitumen, with its wear, its tar, its painted
+    lines and its kerbs. A module of the SmartCore application; it draws into a scene someone
+    else has started, on the strip of ground the lawn leaves bare, lit by whatever light it is
+    told reaches the ground.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartRoads</RootNamespace>
+    <AssemblyName>SmartRoads</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

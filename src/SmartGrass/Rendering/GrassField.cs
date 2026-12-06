@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
 using SmartEngine.Graphics.Vulkan;
+using SmartEngine.Scene;
 
 namespace SmartGrass.Rendering;
 
@@ -70,7 +71,6 @@ internal sealed class GrassField : IDisposable
     private readonly List<Tile>[] _shadow = new List<Tile>[Levels];
     private readonly TileRun[] _viewRuns = new TileRun[Levels];
     private readonly TileRun[] _shadowRuns = new TileRun[Levels];
-    private readonly Plane[] _frustum = new Plane[6];
 
     /// <summary>Tiles in view, one run per level of detail.</summary>
     public ReadOnlySpan<TileRun> View => _viewRuns;
@@ -112,11 +112,12 @@ internal sealed class GrassField : IDisposable
 
     /// <summary>Rebuilds the tile lists for a camera and writes them to the frame slot's buffer.</summary>
     /// <param name="toSun">Unit vector towards the sun; shadows are skipped when it is below the horizon.</param>
-    public void Update(int frameSlot, Vector3 eye, in Matrix4x4 viewProjection, Vector3 toSun)
+    /// <param name="paved">The strip of ground that is not lawn; tiles wholly on it are left out.</param>
+    public void Update(int frameSlot, Vector3 eye, in Matrix4x4 viewProjection, Vector3 toSun, in PavedStrip paved)
     {
         foreach (List<Tile> list in _view) list.Clear();
         foreach (List<Tile> list in _shadow) list.Clear();
-        ExtractFrustum(in viewProjection);
+        var frustum = new Frustum(in viewProjection);
 
         // A plant's shadow lands up to this far from it, on the side away from the sun.
         bool sunUp = toSun.Y > 0.02f;
@@ -138,7 +139,7 @@ internal sealed class GrassField : IDisposable
                 Vector3 min = new(x * TileSize - Overhang, 0f, z * TileSize - Overhang);
                 Vector3 max = new((x + 1) * TileSize + Overhang, MaxPlantHeight, (z + 1) * TileSize + Overhang);
                 float distance = Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, 0f, (z + 0.5f) * TileSize));
-                if (distance >= DrawDistance)
+                if (distance >= DrawDistance || paved.Covers(new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
                 {
                     continue;
                 }
@@ -146,7 +147,7 @@ internal sealed class GrassField : IDisposable
                 int level = LevelAt(distance);
                 Tile tile = new() { X = x, Z = z, Keep = KeepAt(distance, level) };
 
-                if (InFrustum(min, max))
+                if (frustum.Sees(min, max))
                 {
                     _view[level].Add(tile);
                 }
@@ -156,7 +157,7 @@ internal sealed class GrassField : IDisposable
                 {
                     Vector3 sweptMin = min + new Vector3(Math.Min(shadowReach.X, 0f), 0f, Math.Min(shadowReach.Y, 0f));
                     Vector3 sweptMax = max + new Vector3(Math.Max(shadowReach.X, 0f), 0f, Math.Max(shadowReach.Y, 0f));
-                    if (InFrustum(sweptMin, sweptMax))
+                    if (frustum.Sees(sweptMin, sweptMax))
                     {
                         _shadow[level].Add(tile);
                         boundsMin = Vector3.Min(boundsMin, min);
@@ -217,44 +218,6 @@ internal sealed class GrassField : IDisposable
         }
 
         return count;
-    }
-
-    /// <summary>
-    /// The six planes of the view volume, facing inwards. With row vectors, clip = v * M, so each
-    /// clip coordinate is a dot product with a column of M, and "inside" is -w &lt;= x, y &lt;= w and 0 &lt;= z &lt;= w.
-    /// </summary>
-    private void ExtractFrustum(in Matrix4x4 m)
-    {
-        Vector4 x = new(m.M11, m.M21, m.M31, m.M41);
-        Vector4 y = new(m.M12, m.M22, m.M32, m.M42);
-        Vector4 z = new(m.M13, m.M23, m.M33, m.M43);
-        Vector4 w = new(m.M14, m.M24, m.M34, m.M44);
-
-        _frustum[0] = new Plane(w + x);
-        _frustum[1] = new Plane(w - x);
-        _frustum[2] = new Plane(w + y);
-        _frustum[3] = new Plane(w - y);
-        _frustum[4] = new Plane(z);
-        _frustum[5] = new Plane(w - z);
-    }
-
-    /// <summary>False only if the box is entirely outside one of the planes (a few boxes just outside a corner pass).</summary>
-    private bool InFrustum(Vector3 min, Vector3 max)
-    {
-        foreach (Plane plane in _frustum)
-        {
-            // The corner of the box furthest along the plane's normal.
-            Vector3 corner = new(
-                plane.Normal.X >= 0f ? max.X : min.X,
-                plane.Normal.Y >= 0f ? max.Y : min.Y,
-                plane.Normal.Z >= 0f ? max.Z : min.Z);
-            if (Vector3.Dot(plane.Normal, corner) + plane.D < 0f)
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     public void Dispose()

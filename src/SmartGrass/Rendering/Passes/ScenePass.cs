@@ -5,8 +5,9 @@ using SmartGrass.Rendering.Resources;
 namespace SmartGrass.Rendering.Passes;
 
 /// <summary>
-/// Draws the scene as the camera sees it into the <see cref="SceneTargets"/>: first the backdrop
-/// (the ground and, wherever it is not, the picture of the sky), then every blade on the tiles in view.
+/// Starts the scene as the camera sees it in the <see cref="SceneTargets"/>: first the backdrop
+/// (the ground and, wherever it is not, the picture of the sky), then every blade on the tiles in
+/// view. Whatever else stands on the lawn is drawn into the same targets afterwards.
 /// </summary>
 internal sealed unsafe class ScenePass : IDisposable
 {
@@ -51,7 +52,7 @@ internal sealed unsafe class ScenePass : IDisposable
 
         targets.Color.Transition(cmd, ImageLayout.ColorAttachmentOptimal);
         targets.Depth.Transition(cmd, ImageLayout.DepthStencilAttachmentOptimal);
-        SceneTarget.Begin(vk, cmd, targets.Extent, targets.Color, targets.Depth, keepDepth: false);
+        SceneTarget.Begin(vk, cmd, targets.Extent, targets.Color, targets.Depth, clear: true, keepDepth: true);
 
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 4, sets, 0, (uint*)null);
 
@@ -62,7 +63,6 @@ internal sealed unsafe class ScenePass : IDisposable
         GrassLayer.DrawAll(vk, cmd, _layout, field.View, minWidth: 0f);
 
         SceneTarget.End(vk, cmd);
-        targets.Color.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
     }
 
     public void Dispose()

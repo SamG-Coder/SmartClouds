@@ -11,6 +11,7 @@ using SmartCore.Rendering;
 using SmartEngine;
 using SmartEngine.Scene;
 using SmartGrass.Lawn;
+using SmartRoads.Road;
 
 namespace SmartCore.App;
 
@@ -54,6 +55,7 @@ internal sealed class Application : IDisposable
 
     private readonly WeatherSystem _weather;
     private readonly LawnSystem _lawn;
+    private readonly RoadSystem _road;
     private readonly Wind _wind = new();
     private readonly CameraController _cameraController;
 
@@ -69,6 +71,7 @@ internal sealed class Application : IDisposable
         _options = options;
         _weather = new WeatherSystem(options.Weather);
         _lawn = new LawnSystem(options.LawnState);
+        _road = new RoadSystem(options.RoadState);
         _drawLawn = options.Lawn;
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
@@ -112,6 +115,7 @@ internal sealed class Application : IDisposable
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
         Log.Info("Time:    T/G = later/earlier in the day, Space = pause, -/= = slower/faster");
+        Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{i + 6} = {p.Name}"))}");
         Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit");
     }
 
@@ -150,7 +154,7 @@ internal sealed class Application : IDisposable
 
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
-                _lawn.Settings, _wind, _lawnTime, _drawLawn, screenshot);
+                _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings, _drawLawn, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -198,6 +202,7 @@ internal sealed class Application : IDisposable
         float lawnSeconds = _clock.Paused ? 0f : realSeconds;
         _lawnTime += lawnSeconds;
         _lawn.Update(realSeconds);
+        _road.Update(realSeconds);
         BlowOverLawn(lawnSeconds);
     }
 
@@ -276,8 +281,11 @@ internal sealed class Application : IDisposable
             case >= Key.Number1 and <= Key.Number9:
                 SelectWeather(key - Key.Number1);
                 break;
-            case >= Key.F1 and <= Key.F9:
+            case >= Key.F1 and <= Key.F5:
                 SelectLawn(key - Key.F1);
+                break;
+            case >= Key.F6 and <= Key.F9:
+                SelectRoad(key - Key.F6);
                 break;
         }
     }
@@ -294,6 +302,15 @@ internal sealed class Application : IDisposable
 
         _quality = _quality == RenderQuality.PathTraced ? RenderQuality.Fast : RenderQuality.PathTraced;
         Log.Info($"Clouds -> {QualityName}");
+    }
+
+    private void SelectRoad(int index)
+    {
+        if (index < RoadPreset.All.Count)
+        {
+            _road.TransitionTo(RoadPreset.All[index]);
+            Log.Info($"Road -> {_road.Target.Name}");
+        }
     }
 
     private void SelectWeather(int index)
