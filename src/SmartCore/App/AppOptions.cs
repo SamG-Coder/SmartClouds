@@ -65,7 +65,10 @@ internal sealed record AppOptions
     /// <summary>Simulation seconds to skip before the first frame.</summary>
     public float AdvanceSeconds { get; init; }
 
-    /// <summary>Height of the camera above the ground in metres, or null for the default.</summary>
+    /// <summary>True to start in flight instead of on foot.</summary>
+    public bool Fly { get; init; }
+
+    /// <summary>Height of the camera above the ground in metres, or null for the default. Giving one starts the camera in flight, so that it stays there.</summary>
     public float? EyeHeight { get; init; }
 
     /// <summary>Where on the lawn the camera stands: metres east, or null for the default.</summary>
@@ -122,7 +125,8 @@ internal sealed record AppOptions
           --advance <seconds>    Skip this much of the sky's time before the first frame
 
         Camera
-          --eye-height <m>       Height above the ground (default 1.6)
+          --fly                  Start in flight instead of on foot (F switches)
+          --eye-height <m>       Height above the ground (default 1.6); giving one starts in flight, at that height
           --east <m>             Where the camera stands, metres east of the origin
           --south <m>            Where the camera stands, metres south of the origin
           --yaw <degrees>        Heading: 0 = north, 90 = east
@@ -209,6 +213,9 @@ internal sealed record AppOptions
                         break;
                     case "--advance":
                         options = options with { AdvanceSeconds = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--fly":
+                        options = options with { Fly = true };
                         break;
                     case "--eye-height":
                         options = options with { EyeHeight = CommandLine.Float(args, ref i) };

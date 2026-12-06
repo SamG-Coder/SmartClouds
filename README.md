@@ -93,8 +93,9 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 
 | Input | Action |
 | --- | --- |
-| Hold right mouse | Look around |
-| `W` `A` `S` `D`, `Q` / `E` | Walk, down / up (`Shift` = fast) |
+| Click in the window | Give the mouse to the camera and look around (`Esc` gives it back); or just hold the right button |
+| `W` `A` `S` `D` | Walk; `Shift` runs, `Ctrl` crouches, `Space` jumps |
+| `F` | Fly / walk. Flying: `Space` or `E` up, `Q` down, `Shift` fast, `Ctrl` slow, mouse wheel = speed |
 | `Tab` | Next view: standing, looking up, looking down, blade level |
 | `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
@@ -102,9 +103,9 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `L` | Lawn on / off (the sky alone) |
 | `[` / `]` | Wind over the lawn weaker / stronger |
 | `T` / `G` | Later / earlier in the day |
-| `Space`, `-` / `=` | Pause, sky slower / faster |
+| `P`, `-` / `=` | Pause, sky slower / faster |
 | `R` | Clouds: fast / path traced |
-| `F12`, `Esc` | Screenshot, quit |
+| `F12`, `Esc` | Screenshot; give the mouse back, or quit |
 
 ## How a frame is made
 
@@ -170,7 +171,8 @@ SmartCore/
    └─ SmartEngine/               What all four are built on. Knows nothing about clouds, grass or roads
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop
-      ├─ Scene/                  Camera, camera controls, sun (position from time of day)
+      ├─ Scene/                  Camera, the ground underfoot, sun (position from time of day)
+      │  └─ FirstPerson/         The first-person camera in parts: mouse look, walking, flying, key bindings
       └─ *.cs                    Log, PNG writer, simulation clock, command-line values
 ```
 
@@ -185,6 +187,10 @@ three modules do not reference each other.
   the lawn has started it, as the road does. Then call it from `Renderer.DrawFrame`.
 - **A shader**: put `name.vert` / `name.frag` / `name.comp` in a project's `Shaders/` folder; it is
   compiled and embedded automatically.
+- **How the camera moves**: `src/SmartEngine/Scene/FirstPerson`. `WalkSettings` and `FlySettings`
+  hold every number (speeds, eye height, jump, head bob), `CameraBindings` the keys, and another
+  way of moving - a bicycle, a car - is another `ICameraMotion`. What it walks on is an `IGround`;
+  the street's layout is one, which is why the camera steps down a kerb.
 - **Camera behaviour**: exposure, white balance, the tone curve and glare are all in
   `src/SmartCore/Shaders/include/tonemap.glsl` and `Rendering/PresentPass.cs`.
 - Weather presets, cloud parameters, lawn presets, kinds of plant, road presets and what happens to

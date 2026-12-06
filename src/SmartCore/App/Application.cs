@@ -10,6 +10,7 @@ using SmartClouds.Rendering;
 using SmartCore.Rendering;
 using SmartEngine;
 using SmartEngine.Scene;
+using SmartEngine.Scene.FirstPerson;
 using SmartGrass.Lawn;
 using SmartRoads.Road;
 
@@ -22,8 +23,6 @@ internal sealed class Application : IDisposable
     private const float DegreesToRadians = MathF.PI / 180f;
     private const float RadiansToDegrees = 180f / MathF.PI;
 
-    /// <summary>Metres per second the camera moves at: a walking pace (Shift is ten times faster).</summary>
-    private const float CameraSpeed = 1.4f;
 
     /// <summary>Hours the sun moves per real second while a time-of-day key is held.</summary>
     private const float TimeOfDayKeySpeed = 1.5f;
@@ -57,7 +56,9 @@ internal sealed class Application : IDisposable
     private readonly LawnSystem _lawn;
     private readonly RoadSystem _road;
     private readonly Wind _wind = new();
-    private readonly CameraController _cameraController;
+    private readonly FirstPersonCamera _view;
+    private readonly CameraInputReader _controls;
+    private readonly IGround _ground;
 
     private RenderQuality _quality;
     private bool _drawLawn;
@@ -73,6 +74,7 @@ internal sealed class Application : IDisposable
         _lawn = new LawnSystem(options.LawnState);
         _road = new RoadSystem(options.RoadState);
         _drawLawn = options.Lawn;
+        _ground = options.Road ? RoadLayout.Street : new FlatGround();
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
 
@@ -97,7 +99,11 @@ internal sealed class Application : IDisposable
             _keyboard.KeyDown += OnKeyDown;
         }
 
-        _cameraController = new CameraController(_camera, _keyboard, mouse, CameraSpeed);
+        // On foot unless told otherwise. A camera put at a height of its own is left there, flying:
+        // that is what stills and measurements want.
+        bool flying = options.Fly || options.EyeHeight is not null;
+        _view = new FirstPersonCamera(_camera, _ground, flying ? CameraMode.Fly : CameraMode.Walk);
+        _controls = new CameraInputReader(_keyboard, mouse);
 
         _renderer = new Renderer(_window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
@@ -110,13 +116,15 @@ internal sealed class Application : IDisposable
         }
 
         Log.Info($"GPU: {_renderer.DeviceName}, {_renderer.Samples} samples per pixel");
-        Log.Info("Camera:  hold right mouse = look, WASD = move, Q/E = down/up, Shift = fast, Tab = next view");
+        Log.Info("Camera:  click = take the mouse (Esc gives it back), or hold right mouse = look; WASD = move, Shift = run");
+        Log.Info("         on foot: Space = jump, Ctrl = crouch;  F = fly / walk;  flying: Space or E = up, Q = down, wheel = speed");
+        Log.Info("         Tab = next view");
         Log.Info($"Weather: {string.Join(", ", WeatherPreset.All.Select((p, i) => $"{i + 1} = {p.Name}"))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
-        Log.Info("Time:    T/G = later/earlier in the day, Space = pause, -/= = slower/faster");
+        Log.Info("Time:    T/G = later/earlier in the day, P = pause, -/= = slower/faster");
         Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
-        Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit");
+        Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
     }
 
     public void Run()
@@ -178,12 +186,8 @@ internal sealed class Application : IDisposable
 
     private void Update(float realSeconds)
     {
-        _cameraController.Update(realSeconds);
-        _camera.Yaw += _options.TurnDegreesPerSecond * DegreesToRadians * realSeconds;
-
-        // Walking, not flying: the camera stays above the ground.
-        Vector3 position = _camera.Position;
-        _camera.Position = position with { Y = Math.Max(position.Y, 0.03f) };
+        _view.Look.Turn(_options.TurnDegreesPerSecond * DegreesToRadians * realSeconds);
+        _view.Update(_controls.Read(), realSeconds);
 
         if (_keyboard is not null)
         {
@@ -217,7 +221,8 @@ internal sealed class Application : IDisposable
 
     private void ApplyView(ViewPreset view)
     {
-        _camera.Position = _camera.Position with { Y = view.EyeHeight };
+        Vector3 at = _camera.Position;
+        _camera.Position = at with { Y = _ground.HeightAt(new Vector2(at.X, at.Z)) + view.EyeHeight };
         _camera.Pitch = view.PitchDegrees * DegreesToRadians;
         _camera.FovY = view.FovDegrees * DegreesToRadians;
     }
@@ -252,17 +257,32 @@ internal sealed class Application : IDisposable
         switch (key)
         {
             case Key.Escape:
-                _window.Close();
+                // The first Escape gives the mouse back; with the mouse free, Escape quits.
+                if (_controls.Captured)
+                {
+                    _controls.Release();
+                }
+                else
+                {
+                    _window.Close();
+                }
+
+                break;
+            case Key.F:
+                _view.ToggleFly();
+                Log.Info($"Camera -> {(_view.Mode == CameraMode.Fly ? "flying" : "on foot")}");
                 break;
             case Key.F12:
                 _pendingScreenshot = $"screenshot-{DateTime.Now:yyyyMMdd-HHmmss}.png";
                 break;
-            case Key.Space:
+            case Key.P:
                 _clock.Paused = !_clock.Paused;
                 break;
             case Key.Tab:
                 _viewIndex = (_viewIndex + 1) % ViewPreset.All.Count;
                 ApplyView(ViewPreset.All[_viewIndex]);
+                _view.Mode = _viewIndex == 0 ? CameraMode.Walk : CameraMode.Fly;   // only the first view is one for walking in
+                _view.Adopt();
                 Log.Info($"View -> {ViewPreset.All[_viewIndex].Name}");
                 break;
             case Key.R:

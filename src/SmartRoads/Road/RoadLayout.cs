@@ -1,4 +1,5 @@
 using System.Numerics;
+using SmartEngine.Scene;
 
 namespace SmartRoads.Road;
 
@@ -33,7 +34,7 @@ public sealed record RoadLayout(
     float LineWidth,
     float VergeWidth,
     float PathWidth,
-    float EdgingGap)
+    float EdgingGap) : IGround
 {
     /// <summary>How far the top of a kerb's face leans back from its foot (m).</summary>
     public const float KerbLean = 0.035f;
@@ -118,6 +119,27 @@ public sealed record RoadLayout(
             yield return (middle, EdgingWidth * 0.5f);
             yield return (-middle, EdgingWidth * 0.5f);
         }
+    }
+
+    /// <summary>
+    /// Height of the street's surface at a spot (x, z), in metres above the lawn's level: below it
+    /// on the road, a little above it on a footpath or a brick, and 0 off the street altogether.
+    /// The same cross-section as the mesh in <c>Shaders/road.vert</c>.
+    /// </summary>
+    public float HeightAt(Vector2 spot)
+    {
+        Vector2 from = spot - Point;
+        float across = MathF.Abs(from.Y * Along.X - from.X * Along.Y);   // distance from the centre line
+        float foot = Width * 0.5f;                                        // where the kerbs' feet are
+        float edge = foot - ChannelWidth;                                 // where the asphalt ends
+        float edgeHeight = ChannelLip - KerbHeight;
+
+        if (across < edge) return edgeHeight + Crossfall * (edge - across);
+        if (across < foot) return float.Lerp(edgeHeight, -KerbHeight, (across - edge) / ChannelWidth);
+        if (across < foot + KerbLean) return float.Lerp(-KerbHeight, 0f, (across - foot) / KerbLean);
+        if (HasPaths && across >= PathStart && across <= PathStart + PathWidth) return PathHeight;
+        if (HasEdging && across >= EdgingStart + BrickPlay && across <= EdgingStart + BrickPlay + BrickWidth) return BrickHeight;
+        return 0f;
     }
 
     /// <summary>The middle of a strip that lies <paramref name="offset"/> metres to one side of the centre line (x, z).</summary>
