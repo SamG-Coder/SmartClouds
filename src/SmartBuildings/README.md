@@ -79,6 +79,23 @@ casts shadows on everything else and stops whoever walks into it.
   goes where the flight ends, and four of them arrive at the storey above, level with its slab.
   One height of step from bottom to top, a waist of concrete sloping under them, and they are
   walked up like any steps. The slab above stays open over a flight: the stairs come up through it.
+- **Tiled roofs, a tile at a time.** A cell of roof goes on the tops of the walls like a slab,
+  and the cells that touch are one roof, hipped all round whatever outline they make, with eaves
+  half a cell out past the walls, a fascia and gutter along them and a lining under them. Every
+  tile is a shape of its own, not a picture of one: a broad roll and a narrow pan, a lower edge
+  with its thickness, lying tilted on the course below; tiles cut along the hips and valleys;
+  angular capping tiles along every hip and ridge. Set from a photograph of such a roof, one
+  tile first.
+
+  ![Roof tiles](../../docs/buildings/images/roof-tiles.jpg)
+  ![A tiled house](../../docs/buildings/images/tiled-house.jpg)
+  ![The street's houses under their roofs](../../docs/buildings/images/street-roofs.jpg)
+- **Windows with frames and glass.** A window opening is tall - a low sill, a head two courses
+  under the top of the wall, where the eaves come down to - and has a timber frame in it, a
+  transom, fixed glass above and a sash below. Glass is seen through, mirrors the sky the more
+  the flatter it is looked along, lets the sun in and keeps people out.
+
+  ![A window](../../docs/buildings/images/window.jpg)
 - **Under a roof it is indoors.** A room with a slab over it is not lit by the open sky: it
   gets a dim, even daylight with the blue gone out of it, sun through its openings, and its
   ceiling is not lit by the lawn. Out of doors nothing changes.
@@ -166,7 +183,19 @@ on and off.
    much as it faces that.
 4. **`wall_shadow.vert`** draws the same faces as the sun sees them, depth only, into the engine's
    shade map (`SolidShadows`), which the lawn, the road and the buildings then all look up.
-5. **`wall_overhead.vert`** draws what roofs - faces that are level and wide: slabs, the
+5. **Shaped pieces.** What is not flat - a roof tile, a capping tile - is in the same list,
+   written down as a face is (a corner, two edges, how far each way), after a building's flat
+   faces. `tile.vert` makes a small mesh of each (24 strips across, 4 rows along: the shape is a
+   function in `include/tile_shape.glsl`, there is still no vertex buffer) and `tile.frag` gives
+   it its concrete - sand, bloom, the dirt in the pans - and lights it: by the sun as the tile's
+   own curve faces it and as the rolls and butts round it stand in its way, by the sky as far
+   as the point lies open. A tile cut along a hip keeps only its own side of the cut. Tiles
+   cast no shade of their own: the deck under them does, which is flat. Beyond 140 m they are
+   not drawn, and the deck - their colour - stands for them.
+6. **Glass** is flat faces again, kept after the others and drawn last with `glass.frag`, the
+   furthest building first, laid over what is behind: what the pane mirrors and the dust on it
+   cover that much of it, and the rest shows through.
+7. **`wall_overhead.vert`** draws what roofs - faces that are level and wide: slabs, the
    undersides of stairs - once more from straight above, depth only, into a map of what is
    overhead, round the camera (64 m each way, 6 cm to a texel). `building_light.glsl` asks it of
    every point: with roof straight over it the point is indoors, and the sky's light and the
@@ -264,6 +293,17 @@ Three things, each knowing nothing of the others' insides:
   one riser below the line of the steps' inner corners, so the first piece is solid under its
   first step and the waist leaves the floor at the foot of its second. The top piece of a
   flight is the one that can be taken up.
+- **Roofs** are cells too (`RoofBuild`; a `FloorPiece` that is a roof): they rest on wall tops
+  and join each other as slabs do, and nothing stands on them. Cells within a cell of each other
+  are one roof (`GridPlan.RoofFrom`), built whole with its first cell as a `Roofing/HipRoof`: on a
+  grid of half cells every corner is so many half cells in from the roof's edge, measured square
+  to the nearer side, and that is its height - a roof of one pitch over an outline of right
+  angles. A square the height rises one way across is one plane; one with three corners alike
+  and the fourth a step higher has a hip across it, a step lower a valley. It rises 5 in 12, so
+  half a cell on plan is two courses of tiles up the slope and two tiles along the eaves. Roofs
+  over 2,000 random sets of cells all come out; rebuilt chunk by chunk they match the whole.
+- **Windows** come with the opening (`Finishes/Joinery.Window`, `Structure/Pane.cs`): a frame, a
+  light to each piece of wall the opening takes up with mullions between, and their panes.
 - **`BuildPiece`** is one kind of thing to put down: where it would go for a spot that is aimed at
   (a wall on the nearest line of the cell aimed at), the room it takes up, the part it would
   be there by itself (`Preview`), and how it enters and leaves the plan. `FloorBuild`, `WallBuild`,
@@ -373,8 +413,16 @@ piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096
 
 ## Known limitations
 
-- A roof is a flat slab; there are no pitched roofs, no cornices and no glass: a window is a
-  hole. The light indoors is one even level for the whole room, set by eye and not measured: it
+- A tiled roof is hipped all round at one pitch: no gables, no dormers, no chimneys, and the
+  slab roof is the only flat one. Its tiles are one kind and one colour, set from one photograph
+  taken from the street: nothing was measured on a tile in the hand. Valleys have no tray,
+  the eaves' gutters no downpipes, and where the tiles stop being drawn in the distance the roof
+  goes flat. A roof can be walked on as steps a quarter of a metre high, not as a slope.
+- Windows are one size to a piece of wall (1.09 m wide, where the photograph's are 0.87) and
+  one design; the sash does not open, the sill is a flat course of brick where the photograph's
+  slopes, and the frame's brown cannot be repainted yet. Glass mirrors the sky and the ground
+  as plain colours, not what is actually there; there are no blinds or curtains.
+- No cornices. The light indoors is one even level for the whole room, set by eye and not measured: it
   does not brighten towards a window or darken in a far corner, and the only light that comes in
   at an opening is the sun's. A wall beside the well of a stair is lit by the sky, as out of doors.
 - What holds a slab up is a wall under any part of the slabs it is joined to, however far away:

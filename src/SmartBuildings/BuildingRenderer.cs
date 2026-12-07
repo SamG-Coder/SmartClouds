@@ -38,6 +38,12 @@ public sealed unsafe class BuildingRenderer : IDisposable
     /// <summary>Vertices of a face: its four corners, as a strip.</summary>
     private const uint CornersOfAFace = 4;
 
+    /// <summary>
+    /// Vertices of a shaped piece - a roof tile: so many strips across it and rows along it, two
+    /// three-cornered pieces to each (PIECE_ACROSS and PIECE_ROWS in <c>Shaders/include/tile_shape.glsl</c>).
+    /// </summary>
+    private const uint CornersOfAPiece = 24 * 4 * 6;
+
     /// <summary>A building further from the shade map than this many times its height casts no shadow into it worth drawing.</summary>
     private const float ShadowLength = 6f;
 
@@ -46,6 +52,13 @@ public sealed unsafe class BuildingRenderer : IDisposable
 
     /// <summary>How much nearer than it is such a piece is drawn, in the smallest steps of depth there are: about a millimetre a few metres away.</summary>
     private const float PreviewNearer = -60f;
+
+    /// <summary>
+    /// How far from the camera a building's shaped pieces are still drawn (m). Beyond it a roof is
+    /// the deck under its tiles, which is their colour: a tile is a few centimetres of relief, and
+    /// at this distance less than a pixel of it.
+    /// </summary>
+    private const float PieceReach = 140f;
 
     /// <summary>How far from the camera the map of what is overhead reaches (m). A texel is twice this over the map's size: 6 cm.</summary>
     private const float OverheadReach = 64f;
@@ -60,6 +73,9 @@ public sealed unsafe class BuildingRenderer : IDisposable
     private readonly PipelineLayout _layout;
     private readonly Pipeline _pipeline;
     private readonly Pipeline _previewPipeline;
+    private readonly Pipeline _piecePipeline;
+    private readonly Pipeline _piecePreviewPipeline;
+    private readonly Pipeline _glassPipeline;
     private readonly PipelineLayout _shadeLayout;
     private readonly Pipeline _shadePipeline;
     private readonly Pipeline _overheadPipeline;
@@ -116,6 +132,17 @@ public sealed unsafe class BuildingRenderer : IDisposable
         _previewPipeline = PipelineFactory.CreateGraphics(
             ctx, _layout, vertex, fragment,
             inScene with { AlphaBlend = true, DepthBiasConstant = PreviewNearer, DepthBiasSlope = -1f });
+
+        // What is not flat - roof tiles - is drawn from the same list by shaders that make a small mesh of each piece.
+        byte[] pieceVertex = BuildingShaders.Load("tile.vert.spv");
+        byte[] pieceFragment = BuildingShaders.Load("tile.frag.spv");
+        GraphicsPipelineOptions pieces = inScene with { Topology = PrimitiveTopology.TriangleList };
+        _piecePipeline = PipelineFactory.CreateGraphics(ctx, _layout, pieceVertex, pieceFragment, pieces);
+        _piecePreviewPipeline = PipelineFactory.CreateGraphics(
+            ctx, _layout, pieceVertex, pieceFragment, pieces with { AlphaBlend = true, DepthBiasConstant = PreviewNearer, DepthBiasSlope = -1f });
+
+        // Glass: flat faces again, laid over what is behind them - last of all, when everything they could be in front of is there.
+        _glassPipeline = PipelineFactory.CreateGraphics(ctx, _layout, vertex, BuildingShaders.Load("glass.frag.spv"), inScene with { AlphaBlend = true });
 
         // The same faces as the sun sees them, in depth only: for the shade map.
         _shadeLayout = PipelineFactory.CreateLayout(
@@ -303,9 +330,10 @@ public sealed unsafe class BuildingRenderer : IDisposable
         {
             Lot lot = lots[i];
             Vector2 nearest = Vector2.Clamp(shade.Centre, new Vector2(lot.Min.X, lot.Min.Z), new Vector2(lot.Max.X, lot.Max.Z));
-            if (Vector2.Distance(nearest, shade.Centre) < shade.Reach + ShadowLength * lot.Max.Y)
+            if (Vector2.Distance(nearest, shade.Centre) < shade.Reach + ShadowLength * lot.Max.Y && lot.FlatCount > 0)
             {
-                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)_firstOnGpu[i]);
+                // (Its flat faces only: a roof's tiles lie on a deck that is flat, and that casts the roof's shade.)
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FlatCount, 0, (uint)_firstOnGpu[i]);
                 any = true;
             }
         }
@@ -366,9 +394,44 @@ public sealed unsafe class BuildingRenderer : IDisposable
 
         // One instance for each face: the vertex shader finds the face by the instance's number.
         ReadOnlySpan<Lot> lots = _estate.Lots;
+        bool anyPieces = false, anyGlass = false;
         for (int i = 0; i < inView; i++)
         {
-            vk.CmdDraw(cmd, CornersOfAFace, (uint)lots[_order[i]].FaceCount, 0, (uint)_firstOnGpu[_order[i]]);
+            Lot lot = lots[_order[i]];
+            anyPieces |= lot.Pieces > 0;
+            anyGlass |= lot.Glass > 0;
+            if (lot.FlatCount > 0)
+            {
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FlatCount, 0, (uint)_firstOnGpu[_order[i]]);
+            }
+        }
+
+        if (anyPieces)
+        {
+            // The shaped pieces, which come after a building's flat faces in the list.
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _piecePipeline);
+            for (int i = 0; i < inView; i++)
+            {
+                Lot lot = lots[_order[i]];
+                if (lot.Pieces > 0 && _distance[i] < PieceReach * PieceReach)
+                {
+                    vk.CmdDraw(cmd, CornersOfAPiece, (uint)lot.Pieces, 0, (uint)(_firstOnGpu[_order[i]] + lot.FlatCount + lot.Glass));
+                }
+            }
+        }
+
+        if (anyGlass)
+        {
+            // The glass, the furthest first: each pane over whatever is behind it, other panes included.
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _glassPipeline);
+            for (int i = inView - 1; i >= 0; i--)
+            {
+                Lot lot = lots[_order[i]];
+                if (lot.Glass > 0)
+                {
+                    vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.Glass, 0, (uint)(_firstOnGpu[_order[i]] + lot.FlatCount));
+                }
+            }
         }
 
         if (preview is not null)
@@ -385,8 +448,24 @@ public sealed unsafe class BuildingRenderer : IDisposable
             sets[0] = _previewUniforms.Write(frame.Slot, in uniforms);
             sets[1] = _resources.SetPreview(frame.Slot, preview.Lots[0].Faces);
             vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
-            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _previewPipeline);
-            vk.CmdDraw(cmd, CornersOfAFace, (uint)preview.Lots[0].FaceCount, 0, 0);
+            Lot shown = preview.Lots[0];
+            if (shown.FlatCount > 0)
+            {
+                vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _previewPipeline);
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)shown.FlatCount, 0, 0);
+            }
+
+            if (shown.Pieces > 0)
+            {
+                vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _piecePreviewPipeline);
+                vk.CmdDraw(cmd, CornersOfAPiece, (uint)shown.Pieces, 0, (uint)(shown.FlatCount + shown.Glass));
+            }
+
+            if (shown.Glass > 0)
+            {
+                vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _glassPipeline);
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)shown.Glass, 0, (uint)shown.FlatCount);
+            }
         }
 
         SceneTarget.End(vk, cmd);
@@ -422,9 +501,9 @@ public sealed unsafe class BuildingRenderer : IDisposable
         {
             Lot lot = lots[i];
             if (lot.Max.X > centre.X - OverheadReach && lot.Min.X < centre.X + OverheadReach
-                && lot.Max.Z > centre.Y - OverheadReach && lot.Min.Z < centre.Y + OverheadReach)
+                && lot.Max.Z > centre.Y - OverheadReach && lot.Min.Z < centre.Y + OverheadReach && lot.FlatCount > 0)
             {
-                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)_firstOnGpu[i]);
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FlatCount, 0, (uint)_firstOnGpu[i]);
             }
         }
 
@@ -463,6 +542,9 @@ public sealed unsafe class BuildingRenderer : IDisposable
         vk.DestroyPipeline(_ctx.Device, _overheadPipeline, null);
         vk.DestroyPipeline(_ctx.Device, _shadePipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _shadeLayout, null);
+        vk.DestroyPipeline(_ctx.Device, _glassPipeline, null);
+        vk.DestroyPipeline(_ctx.Device, _piecePreviewPipeline, null);
+        vk.DestroyPipeline(_ctx.Device, _piecePipeline, null);
         vk.DestroyPipeline(_ctx.Device, _previewPipeline, null);
         vk.DestroyPipeline(_ctx.Device, _pipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _layout, null);

@@ -9,14 +9,26 @@ internal sealed class FaceList(MaterialTable materials)
     /// <summary>Faces narrower or lower than this are left out (m): nothing of them could be seen.</summary>
     private const float Smallest = 1e-4f;
 
+    /// <summary>What is added to <see cref="Face.Origin"/>'s fourth number for a face out in the open air (OPEN_AIR in faces.glsl).</summary>
+    private const int OpenAir = 8;
+
     private readonly List<Face> _faces = [];
+    private readonly List<Face> _glass = [];
+    private readonly List<Face> _pieces = [];
     private uint _building;
     private uint _parts;
     private uint _seed;
 
-    public int Count => _faces.Count;
+    public int Count => _faces.Count + _glass.Count + _pieces.Count;
 
-    public ReadOnlySpan<Face> Faces => CollectionsMarshal.AsSpan(_faces);
+    /// <summary>How many of them are glass (<see cref="AddGlass"/>).</summary>
+    public int GlassCount => _glass.Count;
+
+    /// <summary>How many of them are shaped pieces (<see cref="AddPiece"/>).</summary>
+    public int PieceCount => _pieces.Count;
+
+    /// <summary>Everything added: the flat faces that hide what is behind them, then the glass, then the shaped pieces.</summary>
+    public Face[] ToArray() => [.. _faces, .. _glass, .. _pieces];
 
     /// <summary>Call before the parts of a building add their faces.</summary>
     /// <param name="seed">Where the building's random numbers begin (<see cref="Building.Seed"/>, or its place among the buildings).</param>
@@ -41,7 +53,64 @@ internal sealed class FaceList(MaterialTable materials)
     }
 
     /// <summary>Empties the list, for another building's faces.</summary>
-    public void Clear() => _faces.Clear();
+    public void Clear()
+    {
+        _faces.Clear();
+        _glass.Clear();
+        _pieces.Clear();
+    }
+
+    /// <summary>Adds one face of glass: flat like any face, but seen through, and drawn after everything else.</summary>
+    /// <param name="dust">Where its lower left corner lies in the dust on the glass (m): two faces of one pane have different dust.</param>
+    public void AddGlass(Finishes.Glass glass, Vector3 origin, Vector3 along, float width, Vector3 up, float height, Vector2 dust)
+    {
+        if (width < Smallest || height < Smallest)
+        {
+            return;
+        }
+
+        (MaterialKind kind, uint index) = materials.Find(glass);
+        _glass.Add(new Face
+        {
+            Origin = new Vector4(origin, 0f),
+            Along = new Vector4(along, width),
+            Up = new Vector4(up, height),
+            Pattern = new Vector4(dust, 1f, 0f),
+            Unit = new Vector4(glass.Dust, 0f, 0f, 0f),
+            Kind = (uint)kind,
+            Material = index,
+            Seed = _seed,
+            Bond = 0u,
+        });
+    }
+
+    /// <summary>
+    /// Adds one shaped piece: something that is not flat, drawn as a small mesh of its own where
+    /// a face would be - a roof tile, a capping tile (<c>Shaders/tile.vert</c>). It is written
+    /// down as a face is: where its corner lies, the two ways it runs, and how far each way.
+    /// </summary>
+    /// <param name="shape">Which shape: 0 a roof tile, 1 a capping tile.</param>
+    /// <param name="origin">Its lower left corner as seen from outside (world, m).</param>
+    /// <param name="along">Unit vector across it; <paramref name="width"/> is how far it reaches that way.</param>
+    /// <param name="up">Unit vector along it - up the slope, for a tile; <paramref name="length"/> is how far.</param>
+    /// <param name="place">Where its corner lies in the surface it is one of many on (m), and two numbers more that the shape wants.</param>
+    /// <param name="kept">What of it is kept, for a piece that is cut: the part where x * a + y * b + c is not less than nothing, x and y measured in metres from its corner across and along it. (0, 0, 1) for all of it.</param>
+    public void AddPiece(BuildingMaterial material, uint shape, Vector3 origin, Vector3 along, float width, Vector3 up, float length, Vector4 place, Vector3 kept)
+    {
+        (MaterialKind kind, uint index) = materials.Find(material);
+        _pieces.Add(new Face
+        {
+            Origin = new Vector4(origin, OpenAir),
+            Along = new Vector4(along, width),
+            Up = new Vector4(up, length),
+            Pattern = place,
+            Unit = new Vector4(kept, 0f),
+            Kind = (uint)kind,
+            Material = index,
+            Seed = _seed,
+            Bond = shape,
+        });
+    }
 
     /// <summary>Adds one face.</summary>
     /// <param name="laying">Which side of its units the face shows.</param>
@@ -52,9 +121,10 @@ internal sealed class FaceList(MaterialTable materials)
     /// <param name="direction">+1 if the pattern runs to the right, -1 if to the left.</param>
     /// <param name="extra">What the laying needs besides (see <see cref="Face.Pattern"/>): the course's height for beds, the sides' beginnings for the top of a block.</param>
     /// <param name="cut">The corner that is cut off, for a three-cornered face (0 lower left, 1 lower right, 2 upper left, 3 upper right); -1 for none.</param>
+    /// <param name="openAir">True for a face that roofs nothing though it is level and wide (see <see cref="Face.Origin"/>).</param>
     public void Add(
         BuildingMaterial material, Laying laying, Vector3 origin, Vector3 along, float width, Vector3 up, float height,
-        Vector2 pattern, float direction = 1f, float extra = 0f, int cut = -1)
+        Vector2 pattern, float direction = 1f, float extra = 0f, int cut = -1, bool openAir = false)
     {
         if (width < Smallest || height < Smallest)
         {
@@ -66,7 +136,7 @@ internal sealed class FaceList(MaterialTable materials)
 
         _faces.Add(new Face
         {
-            Origin = new Vector4(origin, cut + 1),
+            Origin = new Vector4(origin, cut + 1 + (openAir ? OpenAir : 0)),
             Along = new Vector4(along, width),
             Up = new Vector4(up, height),
             Pattern = new Vector4(pattern, direction, extra),
@@ -84,9 +154,11 @@ internal sealed class FaceList(MaterialTable materials)
     /// </summary>
     /// <param name="flags">What the shape needs besides (<see cref="Finishes.StripEnds"/> for a strip).</param>
     /// <param name="pattern">Where the lower left corner lies in the marks of the brush or the roller (m), for faces that are one surface cut into several.</param>
+    /// <param name="openAir">True for a face that roofs nothing though it is level and wide (see <see cref="Face.Origin"/>).</param>
+    /// <param name="cut">The corner that is cut off, for a three-cornered face; -1 for none.</param>
     public void AddFinished(
         BuildingMaterial material, Finishes.Moulding shape, uint flags, Vector3 origin, Vector3 along, float width, Vector3 up, float height,
-        Vector2 pattern = default)
+        Vector2 pattern = default, bool openAir = false, int cut = -1)
     {
         if (width < Smallest || height < Smallest)
         {
@@ -103,7 +175,7 @@ internal sealed class FaceList(MaterialTable materials)
 
         _faces.Add(new Face
         {
-            Origin = new Vector4(origin, 0f),
+            Origin = new Vector4(origin, cut + 1 + (openAir ? OpenAir : 0)),
             Along = new Vector4(along, width),
             Up = new Vector4(up, height),
             Pattern = new Vector4(pattern, 1f, flags),

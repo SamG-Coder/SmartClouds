@@ -202,6 +202,18 @@ internal sealed record Neighbourhood(string Name, IReadOnlyList<Building> Standi
                 }
             }
         }
+
+        // A tiled roof over all of it: the cells over the walls first, which it rests on, then the rest, each beside roof that is there.
+        var roof = new FloorPiece(SlabHeight, Path: false, Roof: true);
+        for (bool laid = true; laid;)
+        {
+            laid = false;
+            foreach (Cell cell in cells)
+            {
+                Cell over = cell with { Level = 1 };
+                laid |= !plan.Floors.ContainsKey(over) && plan.Set(over, roof);
+            }
+        }
     }
 
     /// <summary>A path one cell wide in a column of cells, from one row to just short of another.</summary>

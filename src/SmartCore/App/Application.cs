@@ -109,6 +109,10 @@ internal sealed class Application : IDisposable
         {
             Title = Title,
             Size = new Vector2D<int>(options.Width, options.Height),
+
+            // A run that only takes a still and ends never shows its window: nobody is there to look
+            // at it, and it would be in the way of whoever is at the screen.
+            IsVisible = options.ScreenshotPath is null,
         };
 
         _window = Window.Create(windowOptions);

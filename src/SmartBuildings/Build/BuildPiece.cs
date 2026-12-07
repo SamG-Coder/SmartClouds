@@ -145,7 +145,7 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
         return new BuildSpot(CellAt(spot, level));
     }
 
-    public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.Floors.ContainsKey(spot.Cell);
+    public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.Floors.TryGetValue(spot.Cell, out FloorPiece there) && !there.Roof;
 
     public override string? CannotPlace(GridPlan plan, BuildSpot spot) =>
         plan.CanRest(spot.Cell) ? null
@@ -168,6 +168,79 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
         float foot = GridPlan.LevelBase(spot.Cell.Level);
         return (new Vector3(corner.X, foot, corner.Y),
                 new Vector3(corner.X + GridPlan.CellSize, foot + MathF.Max(height, 0.03f), corner.Y + GridPlan.CellSize));
+    }
+}
+
+/// <summary>
+/// A cell of tiled roof, with the ceiling under it. It goes over what is looked at - the floor of
+/// a room, the ground between walls - on the tops of the walls there, or beside roof that is
+/// there; looked up at from inside, on the level overhead. The cells of roof that touch are one
+/// roof, hipped all round, its eaves half a cell out past the walls.
+/// </summary>
+public sealed class RoofBuild(string name) : BuildPiece(name)
+{
+    public override bool OfBrick => false;
+
+    public override BuildSpot? Aim(GridPlan plan, in BuildAim aim)
+    {
+        // A roof that is looked at - its ceiling from below, its tiles from above - is the one meant.
+        if (plan.FloorLookedAt(aim.Eye, aim.Look, aim.Reach) is { } met && plan.Floors[met.Cell].Roof)
+        {
+            return new BuildSpot(met.Cell);
+        }
+
+        // Looking up, the level overhead where the look meets it.
+        if (aim.Look.Y > 0.05f)
+        {
+            int overhead = Math.Max((int)MathF.Floor(aim.Eye.Y / GridPlan.LevelHeight), 0) + 1;
+            float far = (GridPlan.LevelBase(overhead) - aim.Eye.Y) / aim.Look.Y;
+            if (far <= aim.Reach)
+            {
+                Vector3 at = aim.Eye + aim.Look * far;
+                return new BuildSpot(CellAt(new Vector2(at.X, at.Z), overhead));
+            }
+        }
+
+        // Otherwise over whatever the look comes down on: a floor, or the ground.
+        (Vector2 spot, int level) = plan.GroundLookedAt(aim.Eye, aim.Look, aim.Reach, aim.Ground, plan.Floors.ContainsKey);
+        return new BuildSpot(CellAt(spot, level + 1));
+    }
+
+    public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.Floors.TryGetValue(spot.Cell, out FloorPiece there) && there.Roof;
+
+    public override string? CannotPlace(GridPlan plan, BuildSpot spot) =>
+        plan.Floors.ContainsKey(spot.Cell) ? "a slab is here already"
+        : plan.CanRest(spot.Cell) ? null
+        : plan.StairsComeUp(spot.Cell) ? "the stairs come up through here"
+        : plan.WallBelowStopsShort(spot.Cell) ? "the wall below does not reach up here: it is low, or stands on the ground and not on a slab"
+        : "a roof rests on the top of a wall, or joins roof that is there";
+
+    public override string? CannotRemove(GridPlan plan, BuildSpot spot) =>
+        plan.CanRemoveFloor(spot.Cell) ? null : "the rest of the roof hangs on this piece of it";
+
+    public override void Place(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim)
+    {
+        if (!plan.Floors.ContainsKey(spot.Cell))
+        {
+            plan.Set(spot.Cell, new FloorPiece(GridPlan.FloorThickness, Path: false, Roof: true));
+        }
+    }
+
+    public override void Remove(GridPlan plan, BuildSpot spot)
+    {
+        if (IsThere(plan, spot))
+        {
+            plan.RemoveFloor(spot.Cell);
+        }
+    }
+
+    public override IReadOnlyList<Part> Preview(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) => plan.PreviewRoof(spot.Cell);
+
+    public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
+    {
+        Vector2 corner = new Vector2(spot.Cell.X, spot.Cell.Z) * GridPlan.CellSize;
+        float foot = GridPlan.LevelBase(spot.Cell.Level);
+        return (new Vector3(corner.X, foot, corner.Y), new Vector3(corner.X + GridPlan.CellSize, foot + 0.45f, corner.Y + GridPlan.CellSize));
     }
 }
 
@@ -251,8 +324,13 @@ public class WallBuild(string name, float height, WallOpening opening) : BuildPi
 
     public override void Remove(GridPlan plan, BuildSpot spot) => plan.RemoveWall(spot.Cell, spot.Side);
 
-    public override IReadOnlyList<Part> Preview(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) =>
-        [GridWalls.Preview(plan, spot.Cell, spot.Side, new WallPiece(brick, Height, opening))];
+    public override IReadOnlyList<Part> Preview(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim)
+    {
+        // With whatever is fitted to it by its nature: a window's frame and glass.
+        var parts = new List<Part>();
+        parts.Insert(0, GridWalls.Preview(plan, spot.Cell, spot.Side, new WallPiece(brick, Height, opening), new GridWalls.Fitted(), parts));
+        return parts;
+    }
 
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot) => RoomOfWall(plan, spot, Height);
 }

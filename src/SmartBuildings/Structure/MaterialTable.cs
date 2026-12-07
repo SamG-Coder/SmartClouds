@@ -47,6 +47,12 @@ internal sealed class MaterialTable
             case Finishes.Metal:
                 return (MaterialKind.Metal, 0u);
 
+            case Finishes.Glass:
+                return (MaterialKind.Glass, 0u);
+
+            case Roofing.RoofTiles:
+                return (MaterialKind.Tile, 0u);       // one kind of tile so far; its sizes go with the face
+
             default:
                 throw new NotSupportedException($"There is nothing to draw {material.GetType().Name} with yet.");
         }

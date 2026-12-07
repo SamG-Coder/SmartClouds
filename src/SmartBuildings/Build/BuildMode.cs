@@ -96,6 +96,7 @@ public sealed class BuildMode
                 Take(new FloorBuild("Floor", 0.15f, path: false)),
                 Take(new FloorBuild("Path", 0.02f, path: true)),
                 Take(new StairBuild("Stairs")),
+                Take(new RoofBuild("Roof")),
                 Take(new WallBuild("Wall", 2.57f, WallOpening.None)),
                 new Entry("Openings", More: new Menu("OPENINGS",
                 [

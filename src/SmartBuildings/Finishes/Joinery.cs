@@ -3,6 +3,12 @@ using SmartBuildings.Structure;
 
 namespace SmartBuildings.Finishes;
 
+/// <summary>How a window opening is fitted out.</summary>
+/// <param name="Lights">How many windows side by side fill the opening, a mullion between each and the next.</param>
+/// <param name="Frame">What the timber is painted with.</param>
+/// <param name="Identity">A number of the window's own, by which the brush marks on its timber are told from another's.</param>
+public readonly record struct WindowFit(int Lights, Paint Frame, int Identity = 0);
+
 /// <summary>How a doorway is fitted out.</summary>
 /// <param name="Leaves">How many doors hang in it: one, or a pair that meet in the middle.</param>
 /// <param name="Leaf">What the doors are painted with.</param>
@@ -47,6 +53,78 @@ public static class Joinery
 
     /// <summary>How far an architrave reaches past the opening it frames (m): what a skirting has to stop short of.</summary>
     public static float ArchitraveReach => ArchitraveWidth - JambThickness + Quirk;
+
+    /// <summary>Width of a window frame's timbers as they show (m): the frame itself, the mullions and the transom.</summary>
+    public const float WindowFrame = 0.052f;
+
+    /// <summary>... and of the frame of the sash that opens.</summary>
+    public const float SashFrame = 0.040f;
+
+    /// <summary>How deep a window frame is, front to back (m): set in the middle of the wall's thickness.</summary>
+    public const float WindowDepth = 0.085f;
+
+    /// <summary>How high above the sill the transom is (m): under it the sash that opens, over it the fixed pane.</summary>
+    public const float TransomHeight = 0.84f;
+
+    /// <summary>
+    /// A window in a wall's opening, as in the reference photo: a timber frame, a transom across
+    /// it a little under half way up, fixed glass over the transom and under it a sash in a frame
+    /// of its own. An opening that takes up several pieces of wall has as many such windows side
+    /// by side, a mullion between each and the next.
+    /// </summary>
+    /// <param name="foot">The opening's lower left corner on the front of the wall, on its sill, as seen from the front (m).</param>
+    /// <param name="along">The way the front runs, from that corner to the right (x, z).</param>
+    /// <param name="width">Width of the opening (m).</param>
+    /// <param name="height">Its height, sill to head.</param>
+    /// <param name="depth">The wall's thickness: how far behind the front its back is.</param>
+    public static IEnumerable<Part> Window(Vector3 foot, Vector2 along, float width, float height, float depth, WindowFit fit)
+    {
+        along = Vector2.Normalize(along);
+        Vector3 a = new(along.X, 0f, along.Y);
+        Vector3 up = Vector3.UnitY;
+        Vector3 back = new(a.Z, 0f, -a.X);
+        int identity = fit.Identity == 0 ? 0 : fit.Identity * 37;
+        Paint paint = fit.Frame.In(MathF.Max(fit.Frame.Sheen, 0.35f));
+        float f = WindowFrame, sash = SashFrame;
+
+        // The frame stands in the middle of the wall's thickness; the glass in the middle of the frame.
+        Vector3 corner = foot + back * (0.5f * (depth - WindowDepth));
+        Vector3 glazed = foot + back * (0.5f * depth);
+        Board Timber(Vector3 at, float length, float tall, int number, float deep = WindowDepth, float setBack = 0f) =>
+            new(corner + back * setBack + at, along, length, tall, deep, paint) { Identity = identity + number };
+
+        // Sill and head across the whole opening, a jamb at each side, a mullion between one light and the next.
+        yield return Timber(Vector3.Zero, width, f, 1);
+        yield return Timber(up * (height - f), width, f, 2);
+        yield return Timber(up * f, f, height - 2f * f, 3);
+        yield return Timber(a * (width - f) + up * f, f, height - 2f * f, 4);
+        int lights = Math.Max(fit.Lights, 1);
+        float light = (width - f * (lights + 1)) / lights;
+        for (int n = 1; n < lights; n++)
+        {
+            yield return Timber(a * (n * (light + f)) + up * f, f, height - 2f * f, 4 + n);
+        }
+
+        float transom = MathF.Min(TransomHeight, 0.5f * height);
+        for (int n = 0; n < lights; n++)
+        {
+            // The light's own opening, between the timbers either side of it.
+            Vector3 left = a * (f + n * (light + f));
+            int number = 20 + n * 10;
+            yield return Timber(left + up * transom, light, f, number);
+
+            // Over the transom: glass straight into the frame.
+            yield return new Pane(glazed + left + up * (transom + f), along, light, height - transom - 2f * f);
+
+            // Under it: the sash, a frame of its own set a little back in the frame, and its glass.
+            float deep = 0.6f * WindowDepth, setBack = 0.2f * WindowDepth, tall = transom - f;
+            yield return Timber(left + up * f, light, sash, number + 1, deep, setBack);
+            yield return Timber(left + up * (f + tall - sash), light, sash, number + 2, deep, setBack);
+            yield return Timber(left + up * (f + sash), sash, tall - 2f * sash, number + 3, deep, setBack);
+            yield return Timber(left + a * (light - sash) + up * (f + sash), sash, tall - 2f * sash, number + 4, deep, setBack);
+            yield return new Pane(glazed + left + a * sash + up * (f + sash), along, light - 2f * sash, tall - 2f * sash);
+        }
+    }
 
     /// <summary>
     /// A door in an opening: the frame lining the opening, the door - or pair of doors - hung in it,

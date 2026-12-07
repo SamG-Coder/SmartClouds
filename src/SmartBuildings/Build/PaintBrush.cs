@@ -186,7 +186,7 @@ public sealed class PaintBrush(BuildMode build) : IItem
         if (plan.Doors.ContainsKey((cell, side)) && plan.TryGetWall(cell, side, out WallPiece wall))
         {
             Coursing coursing = Brickwork.Kinds[wall.Brick].Brickwork.Coursing;
-            float head = coursing.Bed(coursing.CoursesIn(2.06f));
+            float head = GridPlan.OpeningHeights(WallOpening.Door, coursing, wall.Height).Head;
             float beside = 0.5f * coursing.UnitWidth + Joinery.ArchitraveReach;
             if ((hit.Up <= head + Joinery.ArchitraveReach && (hit.Along < beside || hit.Along > GridPlan.CellSize - beside))
                 || (hit.Up > head && hit.Up <= head + Joinery.ArchitraveReach))

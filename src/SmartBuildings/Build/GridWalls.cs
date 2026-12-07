@@ -582,13 +582,23 @@ internal static class GridWalls
                 pieces++;
             }
 
-            float sill = opening == WallOpening.Window ? coursing.Top(coursing.CoursesIn(0.95f)) : 0f;
-            float head = MathF.Min(coursing.Bed(coursing.CoursesIn(2.06f)), height);
+            (float sill, float head) = GridPlan.OpeningHeights(opening, coursing, run.Kind.Height);
+            head = MathF.Min(head, height);
             if (opening != WallOpening.None && head - sill > 0.2f)
             {
                 float from = along * CellSize + half - startOffset;
                 float width = pieces * CellSize - 2f * half;
                 openings.Add(new Opening(from, width, sill, head - sill));
+
+                // A window: its frame and its glass, a light to every piece of wall it takes up.
+                if (opening == WallOpening.Window && fitted is not null)
+                {
+                    (Cell cell, CellSide side) = EdgeOfPiece(along);
+                    Vector2 foot = start + heading * from;
+                    fitted.AddRange(Joinery.Window(
+                        new Vector3(foot.X, run.Kind.Base + sill, foot.Y), heading, width, head - sill, thickness,
+                        new WindowFit(pieces, Paint.TrimBrown, ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (cell.Level * 83492791) ^ ((int)side + 5)) | 1)));
+                }
 
                 // A door, if one hangs in every piece of the doorway: one to a piece, the first one's
                 // paint and way of opening for all. It shows its bolection side to the side it does not open to.

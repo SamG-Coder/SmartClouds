@@ -16,6 +16,12 @@ public sealed record Paint(string Name, Vector3 Colour, float Sheen) : BuildingM
     /// <summary>The white that doors, architraves and skirtings are painted, in the semi-gloss they are done in.</summary>
     public static Paint TrimWhite { get; } = new("White", new Vector3(0.83f, 0.82f, 0.79f), 0.6f);
 
+    /// <summary>A ceiling's white: flat, with no sheen to speak of.</summary>
+    public static Paint CeilingWhite { get; } = new("Ceiling white", new Vector3(0.80f, 0.80f, 0.78f), 0.05f);
+
+    /// <summary>The dark red-brown of the fascia, the gutter and the window frames of the house in the reference photo.</summary>
+    public static Paint TrimBrown { get; } = new("Brown", new Vector3(0.205f, 0.100f, 0.066f), 0.35f);
+
     /// <summary>
     /// The warm beige of the walls in the reference photos: measured against the white door beside
     /// it, which is taken to send back 83% of the light.

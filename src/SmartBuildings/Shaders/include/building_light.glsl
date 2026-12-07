@@ -30,6 +30,7 @@ struct WallLight
     vec3 sun;       // straight from the sun's disc, on a surface facing it: what casts shadows
     vec3 sky;       // from everywhere else, on level ground
     vec3 indoors;   // what there is of it in a room: see INDOORS_...
+    vec3 ground;    // what level ground out in the open gets of both: what the ground round about has to send back up
     float open;     // how open to the sky the spot is: 1 out of doors, 0 well under a roof
 };
 
@@ -128,7 +129,8 @@ WallLight wallLightAt(vec3 position, vec3 normal)
     float reaches = sunPastSolids(solidShadeMap, frame.shadeToMap, frame.shade, frame.shadeMiddle.xy, position, normal, dot(normal, frame.sun.xyz));
     vec3 skyAndCloud = sky + sun * (1.0 - beam) * max(frame.sun.y, 0.0);
     vec3 indoors = mix(skyAndCloud, vec3(luminance(skyAndCloud)), INDOORS_PALE) * INDOORS_SKY + sun * (beam * max(frame.sun.y, 0.0) * INDOORS_SUN);
-    return WallLight(sun * beam * reaches, skyAndCloud, indoors, openToSky(position, normal));
+    vec3 onOpenGround = skyAndCloud + sun * (beam * max(frame.sun.y, 0.0));
+    return WallLight(sun * beam * reaches, skyAndCloud, indoors, onOpenGround, openToSky(position, normal));
 }
 
 // ---- Light from all round on a surface that is not level ----
@@ -143,6 +145,9 @@ const vec3 GROUND_RETURNS = vec3(0.150, 0.140, 0.095);
 // building is multiplied by this last of all.
 const vec3 LIGHT_CORRECTION = vec3(0.975, 0.990, 1.020);
 
+// How much of the ground a surface looks out on lies beyond whatever shades the surface itself.
+const float GROUND_BEYOND = 0.7;
+
 // Share of light a rough, matt surface mirrors instead of scattering: of the sky, in all directions at once.
 const float MIRRORED = 0.03;
 
@@ -154,7 +159,11 @@ vec3 lightFromAllRound(vec3 normal, WallLight light)
 {
     vec3 skyFrom = normalize(vec3(frame.sun.x, 0.0, frame.sun.z) * SKY_LEAN + vec3(0.0, 1.0, 0.0));
     float skyFaced = (0.5 + 0.5 * dot(normal, skyFrom)) / (0.5 + 0.5 * skyFrom.y);
-    vec3 ground = (light.sun * max(frame.sun.y, 0.0) + light.sky) * GROUND_RETURNS;
+    // The ground a surface looks out on is mostly not where the surface stands: a wall in the
+    // shade of its own eaves still faces a lawn in the sun. So what the ground sends back is
+    // reckoned mostly from the light on open ground, and only partly from the light at the spot.
+    vec3 atTheSpot = light.sun * max(frame.sun.y, 0.0) + light.sky;
+    vec3 ground = mix(atTheSpot, light.ground, GROUND_BEYOND) * GROUND_RETURNS;
     vec3 outdoors = light.sky * skyFaced + ground * (0.5 - 0.5 * normal.y);
     if (light.open >= 1.0)
     {

@@ -3,6 +3,7 @@ using System.Numerics;
 using SmartBuildings.Brick;
 using SmartBuildings.Finishes;
 using SmartBuildings.Slabs;
+using SmartBuildings.Roofing;
 using SmartBuildings.Structure;
 
 namespace SmartBuildings.Build;
@@ -43,10 +44,14 @@ public enum WallOpening
 /// <param name="Path">True for a path - grooved slabs level with the ground - false for the slab of a house.</param>
 /// <param name="TopPaint">What its top is painted with (its number in <see cref="Finishes.Paint.Colours"/>), or -1 for bare concrete.</param>
 /// <param name="UnderPaint">What its underside is painted with - the ceiling of the room below - or -1.</param>
-public readonly record struct FloorPiece(float Height, bool Path, int TopPaint = -1, int UnderPaint = -1)
+/// <param name="Roof">
+/// True for a cell of tiled roof, with its ceiling: it lies across the tops of walls as a slab
+/// does, but nothing stands on it. The cells of roof that touch are one roof, hipped all round.
+/// </param>
+public readonly record struct FloorPiece(float Height, bool Path, int TopPaint = -1, int UnderPaint = -1, bool Roof = false)
 {
     /// <summary>True if another floor is the same slab, whatever either is painted with.</summary>
-    public bool SameSlab(FloorPiece other) => Height == other.Height && Path == other.Path;
+    public bool SameSlab(FloorPiece other) => Height == other.Height && Path == other.Path && Roof == other.Roof;
 }
 
 /// <summary>
@@ -343,8 +348,8 @@ public sealed class GridPlan
 
     private bool HasFloor(Cell cell) => FloorAt(cell, out _);
 
-    /// <summary>True if a cell has the slab of a house: a floor that is not a path.</summary>
-    private bool HasSlab(Cell cell) => FloorAt(cell, out FloorPiece floor) && !floor.Path;
+    /// <summary>True if a cell has the slab of a house: a floor that is neither a path nor a roof - what a wall can stand on, and a flight start on.</summary>
+    private bool HasSlab(Cell cell) => FloorAt(cell, out FloorPiece floor) && !floor.Path && !floor.Roof;
 
     /// <summary>True if a piece of wall holds up the level above it: a wall whose top is where that level begins - one of a house's full height, on its slab.</summary>
     public bool HoldsUp(Cell cell, CellSide side)
@@ -466,9 +471,9 @@ public sealed class GridPlan
     private bool SoundAt(Cell cell)
     {
         bool has = FloorAt(cell, out FloorPiece floor);
-        if (has && (cell.Level < 0 || (cell.Level > 0 && (floor.Path || StairsComeUp(cell) || !HeldUp(cell)))))
+        if (has && (cell.Level < 0 || (cell.Level > 0 && (floor.Path || StairsComeUp(cell) || !HeldUp(cell))) || (floor.Roof && (cell.Level == 0 || floor.Path))))
         {
-            return false;
+            return false;   // (a roof lies on the tops of walls: there is none on the ground)
         }
 
         if (_stairs.TryGetValue(cell, out StairPiece stair) && stair.Quarter == 0 && !HasSlab(cell))
@@ -974,6 +979,26 @@ public sealed class GridPlan
         return (line * CellSize - from) / going;
     }
 
+    /// <summary>Courses of brick under a window's sill.</summary>
+    public const int WindowSillCourses = 6;
+
+    /// <summary>Courses of brick over a window's head: where the lining under a roof's eaves comes down to (<see cref="EavesDrop"/>).</summary>
+    public const int WindowHeadCourses = 2;
+
+    /// <summary>
+    /// Where an opening in a wall begins and ends, above the wall's foot (m): a doorway from the
+    /// floor to a door's height; a window from a low sill up to two courses short of the top of
+    /// the wall - tall, as the windows of the house in the reference photo are.
+    /// </summary>
+    public static (float Sill, float Head) OpeningHeights(WallOpening opening, Coursing coursing, float wallHeight)
+    {
+        int courses = coursing.CoursesIn(wallHeight);
+        float top = coursing.Top(courses);
+        return opening == WallOpening.Window
+            ? (coursing.Top(WindowSillCourses), MathF.Min(coursing.Bed(courses - WindowHeadCourses), top))
+            : (0f, MathF.Min(coursing.Bed(coursing.CoursesIn(2.06f)), top));
+    }
+
     /// <summary>True if a point of a piece of wall lies in the opening the piece has.</summary>
     private bool InOpening((Cell Cell, CellSide Side) edge, WallPiece wall, Coursing coursing, float along, float up)
     {
@@ -982,8 +1007,7 @@ public sealed class GridPlan
             return false;
         }
 
-        float sill = wall.Opening == WallOpening.Window ? coursing.Top(coursing.CoursesIn(0.95f)) : 0f;
-        float head = MathF.Min(coursing.Bed(coursing.CoursesIn(2.06f)), coursing.Top(coursing.CoursesIn(wall.Height)));
+        (float sill, float head) = OpeningHeights(wall.Opening, coursing, wall.Height);
         if (up < sill || up > head)
         {
             return false;
@@ -1201,7 +1225,95 @@ public sealed class GridPlan
                 GridWalls.MarkWallsAt(this, i, j + cell.Level * LevelRows, _changed);
             }
         }
+
+        // Every roof it is part of, or near enough to be made part of: a roof is one thing, begun where its first cell is.
+        HashSet<Cell>? seen = null;
+        for (int z = cell.Z - RoofReach; z <= cell.Z + RoofReach; z++)
+        {
+            for (int x = cell.X - RoofReach; x <= cell.X + RoofReach; x++)
+            {
+                Cell near = cell with { X = x, Z = z };
+                if (IsRoof(near) && (seen ??= []).Add(near))
+                {
+                    _changed.Add(ChunkOf(RoofFrom(near, seen)[0]));
+                }
+            }
+        }
     }
+
+    // ---- Roofs ----
+
+    /// <summary>
+    /// Cells of roof this near each other, in cells either way, are one roof: side by side, corner
+    /// to corner, or with one cell between them - whose eaves would otherwise run into each other.
+    /// </summary>
+    private const int RoofReach = 2;
+
+    private bool IsRoof(Cell cell) => _floors.TryGetValue(cell, out FloorPiece floor) && floor.Roof;
+
+    /// <summary>
+    /// The cells of the roof a cell of roof belongs to, the first of them first: the one furthest
+    /// north, and of those the furthest west. That is the cell the roof is built with, whole.
+    /// </summary>
+    /// <param name="seen">If given, every cell found is added to it.</param>
+    /// <param name="also">A cell to take as roof though it is not: for showing a roof as it would be with one more cell.</param>
+    private List<Cell> RoofFrom(Cell cell, HashSet<Cell>? seen = null, Cell? also = null)
+    {
+        var cells = new List<Cell> { cell };
+        var found = new HashSet<Cell> { cell };
+        seen?.Add(cell);
+        for (int next = 0; next < cells.Count; next++)
+        {
+            Cell at = cells[next];
+            for (int z = at.Z - RoofReach; z <= at.Z + RoofReach; z++)
+            {
+                for (int x = at.X - RoofReach; x <= at.X + RoofReach; x++)
+                {
+                    Cell near = at with { X = x, Z = z };
+                    if ((IsRoof(near) || near == also) && found.Add(near))
+                    {
+                        cells.Add(near);
+                        seen?.Add(near);
+                    }
+                }
+            }
+        }
+
+        int first = 0;
+        for (int i = 1; i < cells.Count; i++)
+        {
+            if ((cells[i].Z, cells[i].X).CompareTo((cells[first].Z, cells[first].X)) < 0)
+            {
+                first = i;
+            }
+        }
+
+        (cells[0], cells[first]) = (cells[first], cells[0]);
+        return cells;
+    }
+
+    /// <summary>A roof, from its cells, as the part it is.</summary>
+    private HipRoof RoofPart(List<Cell> cells)
+    {
+        Cell first = cells[0];
+        return new HipRoof(
+            Vector2.Zero, Vector2.UnitX, CellSize, LevelBase(first.Level),
+            [.. cells.Select(cell => new RoofCell(cell.X, cell.Z, _floors.TryGetValue(cell, out FloorPiece floor) && floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null))],
+            RoofTiles.Terracotta)
+        {
+            Drop = EavesDrop,
+            Identity = ((first.X * 73856093) ^ (first.Z * 19349663) ^ (first.Level * 83492791)) | 1,
+        };
+    }
+
+    /// <summary>
+    /// How far below the tops of the walls the lining under a roof's eaves is (m): two courses of
+    /// brick, which is where the heads of the windows are - the eaves come down to them.
+    /// </summary>
+    public static readonly float EavesDrop = 2f * Brickwork.StandardBrick.CourseHeight;
+
+    /// <summary>What a roof would be with one more cell: for showing a cell of roof before it is put down.</summary>
+    public IReadOnlyList<Part> PreviewRoof(Cell cell) => [RoofPart(RoofFrom(cell, also: cell))];
 
     /// <summary>The cell a row of floor begins at: the furthest west that is one slab with a given cell.</summary>
     private Cell RowStart(Cell cell, FloorPiece floor)
@@ -1246,7 +1358,7 @@ public sealed class GridPlan
 
     /// <summary>Height a wall on a cell stands at (m): on the cell's slab if it has one, otherwise where its level begins - the ground, for level 0.</summary>
     public float StandingHeight(Cell cell) =>
-        LevelBase(cell.Level) + (FloorAt(cell, out FloorPiece floor) && !floor.Path ? floor.Height : 0f);
+        LevelBase(cell.Level) + (FloorAt(cell, out FloorPiece floor) && !floor.Path && !floor.Roof ? floor.Height : 0f);
 
     /// <summary>
     /// The one name a piece of wall is kept by. A line between two cells is the south side of one
@@ -1359,9 +1471,29 @@ public sealed class GridPlan
 
         // Every row of floors that touch is one slab; all slabs of a height are one pour. (A row
         // goes on only as far as the same lies beyond both its sides: see RowGoesOn.)
+        HashSet<Cell>? roofed = null;
         foreach (Cell cell in floors)
         {
             FloorPiece floor = _floors[cell];
+            if (floor.Roof)
+            {
+                // A roof is one part however many cells it has, made with its first cell.
+                if ((roofed ??= []).Add(cell))
+                {
+                    List<Cell> roof = RoofFrom(cell, roofed);
+                    if (roof[0] == cell)
+                    {
+                        parts.Add(RoofPart(roof));
+                    }
+                    else
+                    {
+                        roofed.Remove(roof[0]);   // (its first cell may be among these floors still to come: let it be met)
+                    }
+                }
+
+                continue;
+            }
+
             if (RowGoesOn(cell with { X = cell.X - 1 }, floor))
             {
                 continue;   // not the first of its row
@@ -1562,7 +1694,7 @@ public sealed class GridPlan
         foreach ((Cell cell, FloorPiece floor) in _floors.OrderBy(f => (f.Key.Z, f.Key.X)))
         {
             bool more = cell.Level != 0 || floor.TopPaint >= 0 || floor.UnderPaint >= 0;
-            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Path ? "path" : "slab")}{(more ? $" {cell.Level} {floor.TopPaint} {floor.UnderPaint}" : "")}"));
+            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Roof ? "roof" : floor.Path ? "path" : "slab")}{(more ? $" {cell.Level} {floor.TopPaint} {floor.UnderPaint}" : "")}"));
         }
 
         foreach (((Cell cell, CellSide side), WallPiece wall) in _walls.OrderBy(w => (w.Key.Cell.Z, w.Key.Cell.X, w.Key.Side)))
@@ -1623,7 +1755,8 @@ public sealed class GridPlan
                 {
                     case "floor":
                         plan._floors[cell] = new FloorPiece(
-                            float.Parse(words[3], plain), words[4] == "path", words.Length > 6 ? int.Parse(words[6], plain) : -1, words.Length > 7 ? int.Parse(words[7], plain) : -1);
+                            float.Parse(words[3], plain), words[4] == "path", words.Length > 6 ? int.Parse(words[6], plain) : -1, words.Length > 7 ? int.Parse(words[7], plain) : -1,
+                            Roof: words[4] == "roof");
                         break;
                     case "stair":
                         plan._stairs[cell] = new StairPiece(Enum.Parse<CellSide>(words[4]), Math.Clamp(int.Parse(words[5], plain), 0, 3));

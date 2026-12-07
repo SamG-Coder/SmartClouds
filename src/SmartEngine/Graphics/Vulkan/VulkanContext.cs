@@ -535,6 +535,7 @@ public sealed unsafe class VulkanContext : IDisposable
             PNext = SupportsRayQuery ? &features12 : null,
             DynamicRendering = true,
             Synchronization2 = true,
+            ShaderDemoteToHelperInvocation = true,   // 'discard' in a fragment shader; every Vulkan 1.3 device has it
         };
         PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &features13 };
 

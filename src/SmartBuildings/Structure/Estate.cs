@@ -7,9 +7,16 @@ namespace SmartBuildings.Structure;
 /// <summary>What one building came to: its faces and the box they fit in, the ground it paves, the boxes it is as a solid thing.</summary>
 /// <param name="Of">The building.</param>
 /// <param name="Seed">Where its random numbers began: with the building and the estate's materials, what its faces follow from.</param>
-internal sealed record Lot(Building Of, int Seed, Face[] Faces, GroundRectangle[] Paving, Obstacle[] Obstacles, Vector3 Min, Vector3 Max)
+/// <param name="Faces">Its flat faces that hide what is behind them, after them its glass, and after that its shaped pieces.</param>
+/// <param name="Glass">How many of those are glass: drawn last of all, over what is behind them.</param>
+/// <param name="Pieces">How many, at the end, are shaped pieces (roof tiles): they are drawn by themselves.</param>
+internal sealed record Lot(Building Of, int Seed, Face[] Faces, int Glass, int Pieces, GroundRectangle[] Paving, Obstacle[] Obstacles, Vector3 Min, Vector3 Max)
 {
+    /// <summary>Faces, glass and pieces together: what it takes up in the list.</summary>
     public int FaceCount => Faces.Length;
+
+    /// <summary>The flat faces that are not glass: what casts shade, and hides what is behind it.</summary>
+    public int FlatCount => Faces.Length - Glass - Pieces;
 }
 
 /// <summary>
@@ -88,7 +95,7 @@ public sealed class Estate
                     part.AddObstacles(obstacles);
                 }
 
-                lot = Enclose(building, seed, faces.Faces.ToArray(), [.. paving], [.. obstacles]);
+                lot = Enclose(building, seed, faces.ToArray(), faces.GlassCount, faces.PieceCount, [.. paving], [.. obstacles]);
             }
 
             _all[index] = lot;
@@ -140,7 +147,7 @@ public sealed class Estate
         }
     }
 
-    private static Lot Enclose(Building building, int seed, Face[] faces, GroundRectangle[] paving, Obstacle[] obstacles)
+    private static Lot Enclose(Building building, int seed, Face[] faces, int glass, int pieces, GroundRectangle[] paving, Obstacle[] obstacles)
     {
         Vector3 min = new(float.MaxValue);
         Vector3 max = new(float.MinValue);
@@ -156,6 +163,6 @@ public sealed class Estate
             }
         }
 
-        return new Lot(building, seed, faces, paving, obstacles, min, max);
+        return new Lot(building, seed, faces, glass, pieces, paving, obstacles, min, max);
     }
 }

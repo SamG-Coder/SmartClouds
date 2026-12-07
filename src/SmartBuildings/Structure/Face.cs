@@ -14,6 +14,12 @@ internal enum MaterialKind : uint
 
     /// <summary>Bright metal (<see cref="Finishes.Metal"/>).</summary>
     Metal = 3,
+
+    /// <summary>Roof tiles (<see cref="Roofing.RoofTiles"/>).</summary>
+    Tile = 4,
+
+    /// <summary>Window glass (<see cref="Finishes.Glass"/>).</summary>
+    Glass = 5,
 }
 
 /// <summary>Which side of its units a face shows.</summary>
@@ -44,6 +50,8 @@ internal struct Face
     /// xyz = the face's lower left corner as seen from outside (world, m). w = 0 for a face with all
     /// four corners, or 1 + the number of the corner that is cut off (0 lower left, 1 lower right,
     /// 2 upper left, 3 upper right): the face is then the three-cornered one the other three make.
+    /// 8 more for a face that is out in the open air however level and wide it is - the tiles of a
+    /// roof, the lining under its eaves: it is not what makes a room of what is under it.
     /// </summary>
     public Vector4 Origin;
 
