@@ -68,6 +68,18 @@ internal sealed record AppOptions
     /// </summary>
     public string? EarthPath { get; init; }
 
+    /// <summary>The map: level ground for ever, or an endless land made from <see cref="Seed"/>.</summary>
+    public MapKind Map { get; init; } = MapKind.Flat;
+
+    /// <summary>The number a land is made from: the same number, the same land.</summary>
+    public int Seed { get; init; } = 1;
+
+    /// <summary>A file to draw the map to, from above, in place of starting the game; or null.</summary>
+    public string? WorldPicturePath { get; init; }
+
+    /// <summary>The side of the square of the map that is drawn (m).</summary>
+    public float WorldSpan { get; init; } = 24000f;
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -161,6 +173,15 @@ internal sealed record AppOptions
                                  (the ground as it has been dug, and what is carried, are kept beside it)
           --earth <file|sample>  Start from ground written to a file, or from a sample garden: a hole, heaps, a raked bed
 
+        World
+          --map <flat|biomes>    The map: level ground for ever (default), or an endless land of seas, rivers,
+                                 mountains and kinds of country made from a seed. The land is made and can be looked
+                                 at (--world-picture); the game does not draw it yet, and is played on the flat map
+          --seed <n>             The number a land is made from: the same number, the same land (default 1)
+          --world-picture <png>  Draw the map from above to a PNG and exit, without opening a window: the square
+                                 round where the camera would stand (--east, --south)
+          --world-span <m>       The side of that square (default 24000)
+
         Time
           --paused               Start with everything paused
           --advance <seconds>    Skip this much of the sky's time before the first frame
@@ -182,6 +203,17 @@ internal sealed record AppOptions
 
           -h, --help             Show this help
         """;
+
+    private static MapKind ParseMap(string[] args, ref int index)
+    {
+        string name = CommandLine.Value(args, ref index);
+        return name.ToLowerInvariant() switch
+        {
+            "flat" or "plane" => MapKind.Flat,
+            "biomes" or "biome" or "seed" => MapKind.Biomes,
+            _ => throw new ArgumentException($"Unknown map '{name}': flat or biomes."),
+        };
+    }
 
     private const int DefaultScreenshotFrames = 6;
     private const int DefaultPathTracedScreenshotFrames = 30;
@@ -309,6 +341,18 @@ internal sealed record AppOptions
                     case "--turn":
                         options = options with { TurnDegreesPerSecond = CommandLine.Float(args, ref i) };
                         break;
+                    case "--map":
+                        options = options with { Map = ParseMap(args, ref i) };
+                        break;
+                    case "--seed":
+                        options = options with { Seed = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--world-picture":
+                        options = options with { WorldPicturePath = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--world-span":
+                        options = options with { WorldSpan = CommandLine.Float(args, ref i) };
+                        break;
                     case "--frames":
                         options = options with { FrameLimit = CommandLine.Int(args, ref i) };
                         break;
@@ -332,6 +376,12 @@ internal sealed record AppOptions
         if (options.Width <= 0 || options.Height <= 0 || options.FrameLimit < 0 || options.AdvanceSeconds < 0)
         {
             error = "--width and --height must be positive; --frames and --advance must not be negative.";
+            return false;
+        }
+
+        if (options.WorldSpan is not (>= 1f and <= 1e6f))
+        {
+            error = "--world-span must be between 1 and 1000000 metres.";
             return false;
         }
 
@@ -398,4 +448,14 @@ internal sealed record AppOptions
             ?? throw new ArgumentException(
                 $"Unknown lawn '{value}'. Choose one of: {string.Join(", ", LawnPreset.All.Select(p => p.Name))}.");
     }
+}
+
+/// <summary>The maps a game can be played on.</summary>
+public enum MapKind
+{
+    /// <summary>Level ground for ever.</summary>
+    Flat,
+
+    /// <summary>An endless land made from a seed: seas, rivers, mountains, kinds of country.</summary>
+    Biomes,
 }

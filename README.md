@@ -14,7 +14,7 @@ by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from five modules that know nothing of each other:
+One application, `SmartCore`, built from six modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ One application, `SmartCore`, built from five modules that know nothing of each 
 | **Smart Buildings** | Walls, piers, slabs and the houses made of them, set out in whole bricks; every brick and joint worked out where it lies. What it builds is solid: it stops the camera and casts shadows | [src/SmartBuildings](src/SmartBuildings/README.md) |
 
 | **Smart Earth** | Ground that can be worked: dug with a spade, heaped up, raked. Topsoil and the gravelly earth under it, every clod and stone a lump of its own; the lawn gives way where it has been | [src/SmartEarth](src/SmartEarth/README.md) |
+| **Smart World** | The maps a game is played on: level ground for ever, or an endless land made from a seed - seas, mountains, rivers that run down to the sea, kinds of country from ice cap to jungle - with the ground every 5 cm. Made and checked; not yet drawn in the game | [src/SmartWorld](src/SmartWorld/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -58,6 +59,7 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![The street](docs/road/images/street.jpg) **A worn street** | ![Footpath](docs/road/images/footpath.jpg) **Footpath and brick edging** |
 | ![A brick wall](docs/buildings/images/corner.jpg) **Brick walls, bonded round the corner** | ![One brick](docs/buildings/images/one-brick.jpg) **One brick and its joints** |
 | ![A garden](docs/earth/images/garden.jpg) **Heaps, a hole and a raked bed** | ![A heap](docs/earth/images/heap.jpg) **A heap of topsoil** |
+| ![A land](docs/world/images/world-far.jpg) **A land made from a seed, 24 km of it** | ![Rivers](docs/world/images/world-near.jpg) **4 km of the same: streams run together and reach the sea** |
 
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
 [Smart Grass README](src/SmartGrass/README.md), more of the street in the
@@ -95,6 +97,7 @@ SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing o
 SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
 SmartCore --build --plan my-house.plan                               # the hammer in hand: build mode; what is built is kept in the file
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
+SmartCore --map biomes --seed 7 --world-picture map.png            # a land made from a seed, drawn from above (no window)
 ```
 
 ### Controls
@@ -182,7 +185,7 @@ SmartCore/
 ├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn), compare_road.py (road) and
 │                                compare_wall.py (brick walls): render against photo; make_ui_font.py bakes the
 │                                user interface's font
-├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/, docs/earth/images/
+├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/, docs/earth/images/, docs/world/images/
 │                                Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
@@ -199,7 +202,9 @@ SmartCore/
    │                             and joinery, Build/ the tools for building by hand
    ├─ SmartEarth/                The earth module - EarthRenderer.cs is its front door, Ground/ the ground as it
    │                             has been worked, Tools/ the spade, the rake and earth that is carried
-   └─ SmartEngine/               What all six are built on. Knows nothing about clouds, grass, roads or walls
+   ├─ SmartWorld/                The world module - Maps/ the two maps (BiomeMap.cs is the land made from a seed),
+   │                             Generation/ its layers: land and sea, water, climate; Biomes/ the kinds of country
+   └─ SmartEngine/               What all seven are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
@@ -256,8 +261,9 @@ SmartEngine`. The four modules do not reference each other.
 
 ## Known limitations
 
-- The ground is flat and holds a lawn, one straight street with its footpaths, and brick walls on
-  concrete slabs: no terrain, trees or water.
+- The game is played on level ground that holds a lawn, one straight street with its footpaths, and
+  brick walls on concrete slabs: no trees or water. The land Smart World makes - hills, rivers, seas,
+  biomes - can be drawn as a map but is not yet drawn or walked on in the game.
 - Solid things shade everything within 60 m of the camera at 3 cm to a texel of the shade map;
   further off they cast nothing, and close up the edge of a shadow is a few centimetres soft.
 - Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a

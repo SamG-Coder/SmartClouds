@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The world: the map a game is played on. A level plane, or an endless land made from a seed -
+    continents, mountains, rivers that run downhill to the sea, climate and the biomes it gives.
+    A module of the SmartCore application; it says what the ground is like at any spot, and draws nothing.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartWorld</RootNamespace>
+    <AssemblyName>SmartWorld</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+</Project>
