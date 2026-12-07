@@ -88,7 +88,11 @@ internal struct FrameUniforms
     /// </summary>
     public PavedLines Paved;
 
-    /// <summary>x = how many patches of ground the lawn leaves bare besides.</summary>
+    /// <summary>
+    /// x = how many patches of ground the lawn leaves bare besides; and of the picture of worked ground
+    /// (<see cref="WorkedGround"/>): y = how far from the camera it is to be believed (m), 0 if nowhere,
+    /// z = 1 / the metres it repeats over, w = half a texel of it.
+    /// </summary>
     public Vector4 Patching;
 
     /// <summary>

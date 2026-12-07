@@ -36,7 +36,9 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     // Paving
     vec4 paved[6];           // the strips of ground the lawn leaves bare (see paving.glsl), each as xy = unit vector across it,
                              // z = where its middle is along that vector (m), w = half its width (m); all zero where there is none
-    vec4 patching;           // x = how many patches of ground the lawn leaves bare besides
+    vec4 patching;           // x = how many patches of ground the lawn leaves bare besides; and of the picture of worked ground
+                             // (worked.glsl): y = how far from the camera it is to be believed (m), 0 if nowhere,
+                             // z = 1 / the metres it repeats over, w = half a texel of it
     vec4 patches[64];        // those patches, two entries each: first xy = its middle (m), zw = unit vector along it; then
                              // xy = half its size along that vector and across it (m)
 

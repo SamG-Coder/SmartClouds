@@ -40,6 +40,7 @@ public sealed class LawnRenderer : IDisposable
 
     private readonly UniformBlock<FrameUniforms> _uniforms;
     private readonly GpuImage _noise;
+    private readonly GpuImage? _noWorkedGround;
     private readonly LawnMapPass _lawnMapPass;
     private readonly GrassField _field;
     private readonly LawnResources _lawn;
@@ -49,8 +50,19 @@ public sealed class LawnRenderer : IDisposable
 
     /// <param name="samples">Samples per pixel of the scene the lawn will be drawn into.</param>
     /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>): what keeps the sun off the lawn besides the lawn itself.</param>
-    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky, GpuImage shadeMap)
+    /// <param name="workedGround">
+    /// The picture of the ground that has been worked - dug, heaped up, raked bare - as <see cref="WorkedGround"/>
+    /// describes it, or null if none ever is. What it holds may change from frame to frame.
+    /// </param>
+    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky, GpuImage shadeMap, GpuImage? workedGround = null)
     {
+        if (workedGround is null)
+        {
+            // Something to look at all the same, that is never looked at: one texel.
+            ReadOnlySpan<byte> untouched = [0, 255, 0, 0];
+            workedGround = _noWorkedGround = UploadedImage.Create(ctx, untouched, 1, 1, Format.R8G8B8A8Unorm);
+        }
+
         _uniforms = new UniformBlock<FrameUniforms>(ctx);
         DescriptorSetLayout frameLayout = _uniforms.Layout;
 
@@ -58,7 +70,7 @@ public sealed class LawnRenderer : IDisposable
             ctx, LawnShaders.Load("noise.comp.spv"), new Extent3D(NoiseSize, NoiseSize, 1), groupSize: 8);
         _lawnMapPass = new LawnMapPass(ctx, frameLayout, _noise);
         _field = new GrassField(ctx);
-        _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field);
+        _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field, workedGround);
         _sky = new SkyInputs(ctx, in sky);
         _shadowPass = new ShadowPass(ctx, frameLayout, _lawn, shadeMap);
         _scenePass = new ScenePass(ctx, frameLayout, _lawn, _shadowPass.SampleLayout, _sky.Layout, samples);
@@ -77,12 +89,13 @@ public sealed class LawnRenderer : IDisposable
     /// <param name="shade">This frame's shade of solid things: what keeps the sun off the lawn besides the lawn itself.</param>
     /// <param name="paved">The strips of ground that are not lawn, if any: at most <see cref="PavedStrip.Most"/>.</param>
     /// <param name="patches">The rectangles of ground that are not lawn, if any: at most <see cref="PavedPatch.Most"/>.</param>
+    /// <param name="worked">Where the ground has been worked this frame, in the picture given to the constructor; the default if nowhere.</param>
     /// <param name="drawLawn">False to show the sky's picture alone, with no ground in front of it.</param>
     /// <param name="othersFollow">True if something else is drawn into the scene after the lawn, and needs its depth. (With paved strips something always is.)</param>
     public void Record(
         in Frame frame, SceneTargets targets, Camera camera, Sun sun, LawnSettings lawn, Wind wind, float time,
         in SkyOverLawn sky, in SolidShade shade, ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches = default,
-        bool drawLawn = true, bool othersFollow = false)
+        bool drawLawn = true, bool othersFollow = false, WorkedGround worked = default)
     {
         if (patches.Length > PavedPatch.Most)
         {
@@ -145,7 +158,8 @@ public sealed class LawnRenderer : IDisposable
         uniforms.ShadeToMap = shade.WorldToMap;
         uniforms.Shade = shade.Settings;
         uniforms.ShadeMiddle = shade.Middle;
-        uniforms.Patching = new Vector4(patches.Length, 0f, 0f, 0f);
+        bool anyWorked = worked.Reach > 0f && _noWorkedGround is null;
+        uniforms.Patching = new Vector4(patches.Length, anyWorked ? worked.Reach : 0f, anyWorked ? 1f / worked.Side : 0f, anyWorked ? 0.5f / worked.Texels : 0f);
         for (int i = 0; i < patches.Length; i++)
         {
             uniforms.Patches[2 * i] = patches[i].Place;
@@ -158,7 +172,7 @@ public sealed class LawnRenderer : IDisposable
 
         _lawnMapPass.Record(cmd, frameSet);
         _shadowPass.Record(cmd, frameSet, lawnSet, _field, shadowTexel);
-        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: othersFollow || paved.Length > 0 || patches.Length > 0);
+        _scenePass.Record(cmd, frameSet, lawnSet, _shadowPass.SampleSet, _sky.Set, targets, _field, othersFollow: othersFollow || paved.Length > 0 || patches.Length > 0 || anyWorked);
     }
 
     public void Dispose()
@@ -170,6 +184,7 @@ public sealed class LawnRenderer : IDisposable
         _field.Dispose();
         _lawnMapPass.Dispose();
         _noise.Dispose();
+        _noWorkedGround?.Dispose();
         _uniforms.Dispose();
     }
 }

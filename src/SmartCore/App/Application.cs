@@ -9,6 +9,8 @@ using SmartBuildings.Build;
 using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartCore.Rendering;
+using SmartEarth.Ground;
+using SmartEarth.Tools;
 using SmartEngine;
 using SmartEngine.Items;
 using SmartEngine.Scene;
@@ -54,6 +56,11 @@ internal sealed class Application : IDisposable
     private readonly BuildMode _build;
     private readonly Hammer _hammer;
     private readonly PaintBrush _brush;
+    private readonly Inventory _pack;
+    private readonly InventoryScreen _packScreen;
+    private readonly Groundwork _groundwork;
+    private readonly Spade _spade;
+    private readonly Rake _rake;
     private readonly Renderer _renderer;
 
     private readonly Camera _camera = new() { Exposure = DefaultExposure };
@@ -69,6 +76,7 @@ internal sealed class Application : IDisposable
     private readonly FirstPersonCamera _view;
     private readonly CameraInputReader _controls;
     private readonly IGround _ground;
+    private readonly Earth _earth;
 
     private RenderQuality _quality;
     private bool _drawLawn;
@@ -79,6 +87,11 @@ internal sealed class Application : IDisposable
     private bool _useArmed;             // the button has been up since the mouse became the camera's: a press now is meant
     private bool _altArmed;
     private bool _itemHasMouse;         // the item in hand had a menu up last frame, steered with the mouse
+    private readonly List<GroundRectangle> _pavedNear = [];   // the paved ground near the camera: earth is not dug from under it
+    private int _earthSaved, _earthSeen;                      // the ground and the pack are written like the plan: once left alone a while
+    private long _earthChangedAt;
+    private int _packSaved, _packSeen;
+    private long _packChangedAt;
     private int _planSaved;
     private int _planSeen;              // the plan as it was when last looked at, and when that was: it is written once it has been left alone a while
     private long _planChangedAt;
@@ -97,7 +110,10 @@ internal sealed class Application : IDisposable
         _lawn = new LawnSystem(options.LawnState);
         _road = new RoadSystem(options.RoadState);
         _drawLawn = options.Lawn;
-        _ground = options.Road ? RoadLayout.Street : new FlatGround();
+        _earth = LoadEarth(options);
+        _earth.Fixed = IsPaved;
+        _earthSaved = _earthSeen = _earth.Version;
+        _ground = new DugGround(options.Road ? RoadLayout.Street : new FlatGround(), _earth);
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
 
@@ -142,6 +158,17 @@ internal sealed class Application : IDisposable
         _brush = new PaintBrush(_build);
         _hand.Put(0, _hammer);
         _hand.Put(1, _brush);
+
+        // Working the ground: a spade and a rake, and a pack for the earth that comes out of it.
+        _pack = new Inventory(_hand);
+        _packScreen = new InventoryScreen(_pack);
+        _groundwork = new Groundwork(_earth, _ground, _pack);
+        _spade = new Spade(_groundwork);
+        _rake = new Rake(_groundwork);
+        _hand.Put(2, _spade);
+        _hand.Put(3, _rake);
+        LoadPack();
+        _packSaved = _packSeen = _pack.Version;
         _planSaved = _build.Plan.Version;
         RefreshObstacles();
         _view.Adopt();
@@ -173,6 +200,9 @@ internal sealed class Application : IDisposable
         Log.Info("         hold Tab = build wheel (push the mouse to a choice, let go); walls go on the nearest line of the grid");
         Log.Info($"         2 = {_brush.Name}: left = paint the door, frame, skirting or lined wall looked at, right = take its colour, Tab = paints");
         Log.Info("         E = open or shut the door looked at");
+        Log.Info($"         3 = {_spade.Name}: left = dig (the earth goes into the pack), right = tip a spadeful back out, R = which earth");
+        Log.Info($"         4 = {_rake.Name}: hold left = rake - on lawn it bares the earth, on a heap it levels it; hold right = rake wide");
+        Log.Info("         I = the pack: click picks a thing up, click puts it down, Shift + click takes half; earth in hand is tipped out with left");
         Log.Info($"Weather: Z / X = previous / next of {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
@@ -218,7 +248,7 @@ internal sealed class Application : IDisposable
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
                 _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
-                _drawBuildings ? _build.Estate : null, _build.Ghost, _drawLawn, _hud ? _ui.Draw : null, screenshot);
+                _drawBuildings ? _build.Estate : null, _build.Ghost, _earth, _drawLawn, _hud ? _ui.Draw : null, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -261,8 +291,8 @@ internal sealed class Application : IDisposable
         }
 
         // While the item in hand has a menu up the mouse steers that, and the camera keeps still.
-        bool menu = _hand.Item is not null && (_keyboard?.IsKeyPressed(Key.Tab) ?? false);
-        if (menu || _itemHasMouse)
+        bool menu = !_packScreen.IsOpen && _hand.Item is not null && (_keyboard?.IsKeyPressed(Key.Tab) ?? false);
+        if (menu || _itemHasMouse || _packScreen.IsOpen)
         {
             asked = asked with { Look = Vector2.Zero };
         }
@@ -338,8 +368,12 @@ internal sealed class Application : IDisposable
         switch (key)
         {
             case Key.Escape:
-                // The first Escape gives the mouse back; with the mouse free, Escape quits.
-                if (_controls.Captured)
+                // The first Escape gives the mouse back (or closes the pack); with the mouse free, Escape quits.
+                if (_packScreen.IsOpen)
+                {
+                    ShowPack(false);
+                }
+                else if (_controls.Captured)
                 {
                     _controls.Release();
                 }
@@ -348,6 +382,9 @@ internal sealed class Application : IDisposable
                     _window.Close();
                 }
 
+                break;
+            case Key.I:
+                ShowPack(!_packScreen.IsOpen);
                 break;
             case Key.F:
                 _view.ToggleFly();
@@ -438,12 +475,44 @@ internal sealed class Application : IDisposable
         }
     }
 
+    /// <summary>
+    /// Brings the pack up on the screen, or takes it down. While it is up the mouse is a pointer
+    /// for moving things about, and the camera and whatever is in hand keep still.
+    /// </summary>
+    private void ShowPack(bool show)
+    {
+        if (show == _packScreen.IsOpen)
+        {
+            return;
+        }
+
+        if (show)
+        {
+            _packScreen.Open();
+            _controls.Release();
+            _controls.CaptureOnClick = false;
+        }
+        else
+        {
+            _packScreen.Close();
+            _controls.CaptureOnClick = true;
+            if (_hand.Item is not null)
+            {
+                _controls.Capture();
+            }
+        }
+    }
+
     /// <summary>Something else is in hand than was.</summary>
     private void HandChanged()
     {
         if (_hand.Item is { } item)
         {
-            _controls.Capture();
+            if (!_packScreen.IsOpen)
+            {
+                _controls.Capture();
+            }
+
             Log.Info($"Hand -> {item.Name}");
         }
         else
@@ -476,13 +545,30 @@ internal sealed class Application : IDisposable
         HandInput input = _options.HandScript?.Next()
             ?? new HandInput(use && _useArmed, alt && _altArmed, menu, captured ? mouseMoved : Vector2.Zero, _turnAsked);
         _turnAsked = false;
+
+        // With the pack up, the mouse is a pointer on it and whatever is in hand is left alone.
+        UiInput pointer = new(default, Down: false, Present: false);
+        if (_packScreen.IsOpen)
+        {
+            input = default;
+            if (_mouse is not null)
+            {
+                Vector2D<int> window = _window.Size;
+                Vector2 scale = new((float)pixels.X / Math.Max(window.X, 1), (float)pixels.Y / Math.Max(window.Y, 1));
+                pointer = new UiInput(_mouse.Position * scale, use);
+            }
+        }
+
+        // The paved ground near by, which a spade does not go into.
+        _build.Estate.PavingNear(new Vector2(_camera.Position.X, _camera.Position.Z), Groundwork.Reach + 3f, _pavedNear);
         if (_options.HandScript?.Door == true)
         {
             _build.Interact(_camera);
         }
 
-        _ui.Begin(new UiInput(default, Down: false, Present: false), new Vector2(pixels.X, pixels.Y));
+        _ui.Begin(in pointer, new Vector2(pixels.X, pixels.Y));
         _itemHasMouse = _hand.Frame(_ui, _camera, in input);
+        _packScreen.Frame(_ui, half: _keyboard?.IsKeyPressed(Key.ShiftLeft) ?? false);
         _ui.End();
 
         // Whatever changed the plan - the hammer, the brush, a door pushed open - is built now.
@@ -490,6 +576,203 @@ internal sealed class Application : IDisposable
 
         RefreshObstacles();
         SavePlan();
+        SaveEarth();
+        SavePack();
+    }
+
+    /// <summary>The file kept beside the plan's for something else of the same world, or null if no plan file was named.</summary>
+    private string? Beside(string extension) => _options.PlanPath is { } plan ? Path.ChangeExtension(plan, extension) : null;
+
+    /// <summary>The ground as it was left last time, or as asked for, or untouched.</summary>
+    private static Earth LoadEarth(AppOptions options)
+    {
+        if (string.Equals(options.EarthPath, "sample", StringComparison.OrdinalIgnoreCase))
+        {
+            return EarthSamples.Garden();
+        }
+
+        string? path = options.EarthPath ?? (options.PlanPath is { } plan ? Path.ChangeExtension(plan, ".earth") : null);
+        if (path is not null && File.Exists(path))
+        {
+            try
+            {
+                using FileStream file = File.OpenRead(path);
+                Earth earth = Earth.Load(file);
+                Log.Info($"Earth:   the ground as it was left, from {path}");
+                return earth;
+            }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException)
+            {
+                Log.Warn($"The ground could not be read from {path}: {ex.Message}");
+            }
+        }
+
+        return new Earth();
+    }
+
+    /// <summary>Writes the ground to its file beside the plan's, once it has been left alone a moment, or at once if that is asked for.</summary>
+    private void SaveEarth(bool now = false)
+    {
+        if (_earth.Version != _earthSeen)
+        {
+            _earthSeen = _earth.Version;
+            _earthChangedAt = Environment.TickCount64;
+        }
+
+        if (Beside(".earth") is { } path && _options.EarthPath is null && _earth.Version != _earthSaved
+            && (now || Environment.TickCount64 - _earthChangedAt >= SaveAfterQuiet))
+        {
+            _earthSaved = _earth.Version;
+            try
+            {
+                if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                using FileStream file = File.Create(path);
+                _earth.Save(file);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"The ground could not be written to {path}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>The things a pack can hold that are not earth: each has a place of its own somewhere in it.</summary>
+    private IItem[] Tools => [_hammer, _brush, _spade, _rake];
+
+    /// <summary>
+    /// Puts what the player carries where it was last time, from the file beside the plan's: a line
+    /// to each place that holds something - its number, what it is, and for earth how many litres.
+    /// </summary>
+    private void LoadPack()
+    {
+        if (Beside(".pack") is not { } path || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            string[] lines = File.ReadAllLines(path);
+            for (int slot = 0; slot < _pack.Slots; slot++)
+            {
+                _pack.Put(slot, null);
+            }
+
+            foreach (string line in lines)
+            {
+                string[] parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts.Length < 2 || !int.TryParse(parts[0], out int slot) || slot < 0 || slot >= _pack.Slots || _pack[slot] is not null)
+                {
+                    continue;
+                }
+
+                if (Tools.FirstOrDefault(tool => tool.Name == parts[1]) is { } tool)
+                {
+                    _pack.Put(slot, tool);
+                }
+                else if (parts.Length >= 3 && Enum.TryParse(parts[1], out Soil soil)
+                    && float.TryParse(parts[2], System.Globalization.CultureInfo.InvariantCulture, out float litres) && litres > 0f)
+                {
+                    _pack.Put(slot, new SoilStack(soil, MathF.Min(litres, SoilStack.MostLitres), _groundwork));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"The pack could not be read from {path}: {ex.Message}");
+        }
+
+        // Whatever tool the file did not place still has to be somewhere.
+        foreach (IItem tool in Tools)
+        {
+            bool placed = false;
+            for (int slot = 0; slot < _pack.Slots; slot++)
+            {
+                placed |= ReferenceEquals(_pack[slot], tool);
+            }
+
+            if (!placed)
+            {
+                int free = Enumerable.Range(0, _pack.Slots).FirstOrDefault(slot => _pack[slot] is null, -1);
+                if (free >= 0)
+                {
+                    _pack.Put(free, tool);
+                }
+            }
+        }
+    }
+
+    /// <summary>Writes what the player carries to its file beside the plan's, once it has been left alone a moment, or at once if that is asked for.</summary>
+    private void SavePack(bool now = false)
+    {
+        if (_pack.Version != _packSeen)
+        {
+            _packSeen = _pack.Version;
+            _packChangedAt = Environment.TickCount64;
+        }
+
+        if (Beside(".pack") is { } path && _pack.Version != _packSaved && !_packScreen.IsOpen
+            && (now || Environment.TickCount64 - _packChangedAt >= SaveAfterQuiet))
+        {
+            _packSaved = _pack.Version;
+            var text = new System.Text.StringBuilder();
+            for (int slot = 0; slot < _pack.Slots; slot++)
+            {
+                if (_pack[slot] is SoilStack earth)
+                {
+                    text.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{slot} {earth.Soil} {earth.Amount:0.###}");
+                }
+                else if (_pack[slot] is { } tool)
+                {
+                    text.AppendLine(System.Globalization.CultureInfo.InvariantCulture, $"{slot} {tool.Name}");
+                }
+            }
+
+            try
+            {
+                if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                File.WriteAllText(path, text.ToString());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"The pack could not be written to {path}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>True if a spot of the ground has something laid on it - the road, a path, a slab: earth is not dug there, nor tipped out.</summary>
+    private bool IsPaved(Vector2 spot)
+    {
+        if (_options.Road)
+        {
+            RoadLayout road = RoadLayout.Street;
+            Vector2 across = new(-road.Along.Y, road.Along.X);
+            foreach ((float offset, float halfWidth) in road.Paved())
+            {
+                if (MathF.Abs(Vector2.Dot(spot - road.PointBeside(offset), across)) < halfWidth + 0.03f)
+                {
+                    return true;
+                }
+            }
+        }
+
+        foreach (GroundRectangle paved in _pavedNear)
+        {
+            if (paved.Beyond(spot) < 0.03f)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>What was built by hand last time, if a file was named for it and is there.</summary>
@@ -569,6 +852,14 @@ internal sealed class Application : IDisposable
 
             _solidOf = now;
             _view.Walk.Obstacles = Obstacles;
+
+            // Whatever has just been laid on the ground lies on level ground: no heap pokes through it.
+            Vector2 here = new(_camera.Position.X, _camera.Position.Z);
+            estate.PavingNear(here, 10f, _pavedNear);
+            if (_pavedNear.Count > 0 && _earth.ChunkCount > 0)
+            {
+                _earth.LevelUnder(spot => _pavedNear.Exists(paved => paved.Beyond(spot) < 0f), here - new Vector2(10f), here + new Vector2(10f));
+            }
         }
     }
 
@@ -635,6 +926,13 @@ internal sealed class Application : IDisposable
     public void Dispose()
     {
         SavePlan(now: true);
+        if (_packScreen.IsOpen)
+        {
+            _packScreen.Close();
+        }
+
+        SaveEarth(now: true);
+        SavePack(now: true);
         _renderer.Dispose();
         _input.Dispose();
         _window.Dispose();

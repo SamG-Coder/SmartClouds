@@ -5,6 +5,7 @@
     <Project Path="src/SmartGrass/SmartGrass.csproj" />
     <Project Path="src/SmartRoads/SmartRoads.csproj" />
     <Project Path="src/SmartBuildings/SmartBuildings.csproj" />
+    <Project Path="src/SmartEarth/SmartEarth.csproj" />
     <Project Path="src/SmartEngine/SmartEngine.csproj" />
   </Folder>
   <Folder Name="/build/">
@@ -19,6 +20,7 @@
     <File Path="src/SmartGrass/README.md" />
     <File Path="src/SmartRoads/README.md" />
     <File Path="src/SmartBuildings/README.md" />
+    <File Path="src/SmartEarth/README.md" />
   </Folder>
   <Folder Name="/tools/">
     <File Path="tools/compare_grass.py" />

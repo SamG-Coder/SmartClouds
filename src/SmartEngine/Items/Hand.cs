@@ -72,30 +72,64 @@ public sealed class Hand
     public bool Frame(UiContext ui, Camera camera, in HandInput input)
     {
         bool holdsMouse = Item?.InHand(ui, camera, in input) ?? false;
-        DrawSlots(ui);
-        return holdsMouse;
-    }
 
-    private void DrawSlots(UiContext ui)
-    {
-        const float Slot = 58f, Gap = 6f, FromBottom = 18f, Label = 15f;
-        UiTheme theme = ui.Theme;
-        float width = Slots * Slot + (Slots - 1) * Gap;
-        float left = MathF.Round(0.5f * (ui.Size.X - width));
-        float top = ui.Size.Y - FromBottom - Slot;
+        // A stack that has been used up is gone from its slot.
+        for (int i = 0; i < Slots; i++)
+        {
+            if (_items[i] is IStack { Amount: <= 1e-4f })
+            {
+                Put(i, null);
+            }
+        }
 
         for (int i = 0; i < Slots; i++)
         {
-            bool inHand = i == Selected;
-            UiRect slot = new(left + i * (Slot + Gap), top, Slot, Slot);
-            ui.Draw.Box(slot, theme.Panel, theme.ButtonRadius, inHand ? 2f : 1f, inHand ? theme.Accent : theme.PanelEdge);
-            ui.Draw.Text(new Vector2(slot.X + 6f, slot.Y + 3f), ui.Format($"{i + 1}"), theme.SmallTextSize, inHand ? theme.Accent : theme.DimText);
-            if (_items[i] is { } item)
-            {
-                UiColour ink = inHand ? theme.Text : theme.DimText;
-                item.DrawIcon(ui.Draw, new UiRect(slot.X + 15f, slot.Y + 8f, Slot - 30f, Slot - 30f), ink);
-                ui.TextIn(new UiRect(slot.X, slot.Y + Slot - Label - 4f, Slot, Label), item.Name, theme.SmallTextSize - 1f, ink);
-            }
+            DrawSlot(ui, SlotRect(ui.Size, i), _items[i], i + 1, i == Selected, lit: false);
+        }
+
+        return holdsMouse;
+    }
+
+    /// <summary>The side of a slot on the screen (px), and the room between two.</summary>
+    public const float SlotSize = 58f, SlotGap = 6f;
+
+    /// <summary>Where a slot of the hand is on a screen of a given size.</summary>
+    public static UiRect SlotRect(Vector2 screen, int slot)
+    {
+        const float FromBottom = 18f;
+        float width = Slots * SlotSize + (Slots - 1) * SlotGap;
+        float left = MathF.Round(0.5f * (screen.X - width));
+        return new UiRect(left + slot * (SlotSize + SlotGap), screen.Y - FromBottom - SlotSize, SlotSize, SlotSize);
+    }
+
+    /// <summary>Draws one place for an item, with the item in it: a slot of the hand, or a place anywhere else things are kept.</summary>
+    /// <param name="number">The number written in its corner, or 0 for none.</param>
+    /// <param name="inHand">True for the slot that is in hand.</param>
+    /// <param name="lit">True to pick it out: the pointer is on it.</param>
+    public static void DrawSlot(UiContext ui, UiRect slot, IItem? item, int number, bool inHand, bool lit)
+    {
+        const float Label = 15f;
+        UiTheme theme = ui.Theme;
+        ui.Draw.Box(slot, theme.Panel, theme.ButtonRadius, inHand || lit ? 2f : 1f, inHand ? theme.Accent : lit ? theme.Text.WithAlpha(0.6f) : theme.PanelEdge);
+        if (number > 0)
+        {
+            ui.Draw.Text(new Vector2(slot.X + 6f, slot.Y + 3f), ui.Format($"{number}"), theme.SmallTextSize, inHand ? theme.Accent : theme.DimText);
+        }
+
+        if (item is null)
+        {
+            return;
+        }
+
+        UiColour ink = inHand || lit ? theme.Text : theme.DimText;
+        item.DrawIcon(ui.Draw, new UiRect(slot.X + 15f, slot.Y + 8f, slot.Width - 30f, slot.Height - 30f), ink);
+        ui.TextIn(new UiRect(slot.X, slot.Y + slot.Height - Label - 4f, slot.Width, Label), item.Name, theme.SmallTextSize - 1f, ink);
+        if (item is IStack stack)
+        {
+            // How much of it, in the corner opposite the number.
+            string amount = stack.AmountText;
+            float width = ui.Draw.Font.Measure(amount, theme.SmallTextSize - 1f);
+            ui.Draw.Text(new Vector2(slot.Right - width - 5f, slot.Y + 3f), amount, theme.SmallTextSize - 1f, ink);
         }
     }
 }

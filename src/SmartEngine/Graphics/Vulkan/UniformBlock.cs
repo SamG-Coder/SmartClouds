@@ -36,6 +36,9 @@ public sealed unsafe class UniformBlock<T> : IDisposable
         }
     }
 
+    /// <summary>The descriptor set of a frame slot, for a pass that binds it before the frame's values are all known (they are read when the GPU runs the pass).</summary>
+    public DescriptorSet Set(int frameSlot) => _sets[frameSlot];
+
     /// <summary>Writes this frame's values and returns the descriptor set to bind for the frame.</summary>
     public DescriptorSet Write(int frameSlot, in T value)
     {

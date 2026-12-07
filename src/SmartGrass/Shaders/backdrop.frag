@@ -10,6 +10,7 @@
 
 #include "include/ground.glsl"
 #include "include/paving.glsl"
+#include "include/worked.glsl"
 
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
@@ -47,7 +48,9 @@ void main()
     // The blades are depth tested against the ground they stand on. On the paved strip the
     // lawn's ground is drawn as far away as can be, so that whatever lies there - below the
     // lawn's level, as a road is - is drawn over it; and where that leaves a sample uncovered,
-    // at an edge or beyond its far end, lawn shows and not a hole.
+    // at an edge or beyond its far end, lawn shows and not a hole. The same where the ground has
+    // been worked: the earth there, in a hole or on a heap, is drawn by whoever keeps it.
     vec4 clip = frame.viewProjection * vec4(position, 1.0);
-    gl_FragDepth = beyondPaving(position.xz) < 0.0 ? 1.0 : clamp(clip.z / clip.w, 0.0, 1.0);
+    bool left = beyondPaving(position.xz) < 0.0 || groundIsWorked(position.xz);
+    gl_FragDepth = left ? 1.0 : clamp(clip.z / clip.w, 0.0, 1.0);
 }

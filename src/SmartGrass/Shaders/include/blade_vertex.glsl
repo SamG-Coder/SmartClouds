@@ -3,6 +3,7 @@
 
 #include "layer.glsl"
 #include "paving.glsl"
+#include "worked.glsl"
 #include "plants.glsl"
 #include "wind.glsl"
 
@@ -13,6 +14,12 @@
 const float STIFFNESS_THATCH = 0.75;
 const float STIFFNESS_TUFT = 0.0;
 const float STIFFNESS_WEED = 0.6;
+
+// How much of the dead grass lying on a lawn is still lying there once the lawn has been raked
+// off: litter on the bare earth. Only where the ground is still the ground it grew on - not in a
+// hole, under a heap or on earth that has been dug over.
+const float THATCH_LEFT = 0.26;
+const float STILL_LEVEL = 0.004;   // how far the surface may have moved (m)
 
 // The blade that grows in one slot, already bent by the wind.
 Blade growBlade(BladeSlot slot)
@@ -40,6 +47,26 @@ Blade growBlade(BladeSlot slot)
     if (blade.present > 0.0 && beyondPaving(blade.root.xz) < 0.0)
     {
         blade.present = 0.0;
+    }
+
+    // Nor where the ground has been worked and the lawn is gone: as the lawn goes, blade after blade.
+    if (blade.present > 0.0 && frame.patching.y > 0.0)
+    {
+        vec4 worked = workedAt(blade.root.xz);
+        if (worked.g < 1.0)
+        {
+            float left = worked.g;
+            if (layer.kind == KIND_THATCH)
+            {
+                left = max(left, THATCH_LEFT * (1.0 - smoothstep(0.5 * STILL_LEVEL, STILL_LEVEL, abs(worked.r))) * (1.0 - worked.b));
+            }
+
+            uint going = cellSeed(slot.cell, slot.index + 977u);
+            if (nextRandom(going) >= left)
+            {
+                blade.present = 0.0;
+            }
+        }
     }
 
     if (blade.present > 0.0)

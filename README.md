@@ -14,7 +14,7 @@ by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from four modules that know nothing of each other:
+One application, `SmartCore`, built from five modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
@@ -22,6 +22,8 @@ One application, `SmartCore`, built from four modules that know nothing of each 
 | **Smart Grass** | The lawn: tufts, thatch and weeds, grown on the GPU from a recipe, lit by whatever light it is told reaches the ground | [src/SmartGrass](src/SmartGrass/README.md) |
 | **Smart Roads** | The street: every chip of the asphalt, its wear, tar, seams, patches, cracks and painted lines; kerbs, footpaths and brick edging | [src/SmartRoads](src/SmartRoads/README.md) |
 | **Smart Buildings** | Walls, piers, slabs and the houses made of them, set out in whole bricks; every brick and joint worked out where it lies. What it builds is solid: it stops the camera and casts shadows | [src/SmartBuildings](src/SmartBuildings/README.md) |
+
+| **Smart Earth** | Ground that can be worked: dug with a spade, heaped up, raked. Topsoil and the gravelly earth under it, every clod and stone a lump of its own; the lawn gives way where it has been | [src/SmartEarth](src/SmartEarth/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -55,6 +57,7 @@ Every image here is an unedited screenshot from the application (1600x900).
 
 | ![The street](docs/road/images/street.jpg) **A worn street** | ![Footpath](docs/road/images/footpath.jpg) **Footpath and brick edging** |
 | ![A brick wall](docs/buildings/images/corner.jpg) **Brick walls, bonded round the corner** | ![One brick](docs/buildings/images/one-brick.jpg) **One brick and its joints** |
+| ![A garden](docs/earth/images/garden.jpg) **Heaps, a hole and a raked bed** | ![A heap](docs/earth/images/heap.jpg) **A heap of topsoil** |
 
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
 [Smart Grass README](src/SmartGrass/README.md), more of the street in the
@@ -106,6 +109,9 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row. A wall goes on the nearest line of the grid; two doors, or two windows, side by side are one opening twice as wide. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered. Looking up from inside, a floor goes across the tops of the walls: a roof, and the floor of the next storey - where it has a wall to rest on or a slab to join. Stairs start on a slab; look where the flight ends for the next piece. A roof goes over what is looked at, on the tops of its walls: the cells of roof that touch become one tiled roof, hipped all round. What something else rests on cannot be taken away, and says so |
 | Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards a choice and let go - floor, path, stairs, roof, wall, low wall, pier, and three that open a wheel of their own: *Openings* (door, doorway, window), *Finishes* (wallpaper - a wall lined and painted - skirting along its foot and cornice along its top) and *Brickwork* (the kinds of brick). A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
 | `2` | The brush: left click paints the door, its frame, the window, the skirting, the cornice, the lined wall, the slab, the ceiling or the stairs looked at; right click takes the colour looked at onto the brush; hold `Tab` for the wheel of paints |
+| `3` | The spade: left click digs a spadeful out of the ground looked at - the earth goes into the pack, topsoil first and under it gravel - and right click tips a spadeful back out; hold either to go on. `R` changes which earth is tipped. Nothing is dug from under a road, a path or a slab |
+| `4` | The rake: hold left click and it rakes where you look - lawn comes off and leaves the earth bare, heaps are pulled level; hold right click to rake wide |
+| `I` | The pack: 24 places besides the hand's eight. Click picks a thing up and click puts it down; earth of one kind runs together into stacks of up to 120 litres, `Shift` + click takes half. A stack of earth put in a slot of the hand is tipped out with left click |
 | `E` | Opens the door looked at, or shuts it |
 | `Z` / `X` | Weather, previous / next: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
@@ -175,7 +181,8 @@ SmartCore/
 ├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn), compare_road.py (road) and
 │                                compare_wall.py (brick walls): render against photo; make_ui_font.py bakes the
 │                                user interface's font
-├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/   Screenshots used in the READMEs
+├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/, docs/earth/images/
+│                                Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
    ├─ SmartCore/                 The application
@@ -189,7 +196,9 @@ SmartCore/
    ├─ SmartBuildings/            The buildings module - BuildingRenderer.cs is its front door, Structure/ the
    │                             core every kind of building shares, Brick/ and Slabs/ the kinds, Finishes/ paint
    │                             and joinery, Build/ the tools for building by hand
-   └─ SmartEngine/               What all five are built on. Knows nothing about clouds, grass, roads or walls
+   ├─ SmartEarth/                The earth module - EarthRenderer.cs is its front door, Ground/ the ground as it
+   │                             has been worked, Tools/ the spade, the rake and earth that is carried
+   └─ SmartEngine/               What all six are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
@@ -197,7 +206,8 @@ SmartCore/
       │                          mirrors, sampling the shade
       ├─ Ui/                     The user interface: a list of shapes drawn in one call, a baked font, and an
       │                          interface declared afresh each frame, one small function to a widget
-      ├─ Items/                  What the player carries: a hand of eight slots, and what an item has to be
+      ├─ Items/                  What the player carries: a hand of eight slots, a pack, stacks of stuff, the
+      │                          screen they are moved about on, and what an item has to be
       ├─ Scene/                  Camera, the ground underfoot, sun (position from time of day)
       │  ├─ Collision/           What is solid: obstacles, and a field of them a walker is moved through
       │  └─ FirstPerson/         The first-person camera in parts: mouse look, walking, flying, key bindings

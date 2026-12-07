@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The earth: ground that can be dug into, heaped up and raked, and the bare earth that shows
+    where it has been. A module of the SmartCore application; it keeps what has been done to the
+    ground, draws the worked earth, and tells whoever grows the lawn where the lawn is gone.
+  -->
+  <PropertyGroup>
+    <RootNamespace>SmartEarth</RootNamespace>
+    <AssemblyName>SmartEarth</AssemblyName>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\SmartEngine\SmartEngine.csproj" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
+
+</Project>

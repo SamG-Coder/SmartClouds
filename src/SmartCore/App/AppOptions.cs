@@ -62,6 +62,12 @@ internal sealed record AppOptions
     /// <summary>A file to keep what is built by hand in: read when the application starts, written whenever something is built. Null to keep nothing.</summary>
     public string? PlanPath { get; init; }
 
+    /// <summary>
+    /// The ground as it has been worked, to start from: "sample" for a garden with a hole, heaps and a raked bed in it,
+    /// or the path of a file it was written to. Null to start from the file kept beside the plan's, if there is one.
+    /// </summary>
+    public string? EarthPath { get; init; }
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -145,12 +151,14 @@ internal sealed record AppOptions
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
           --build                Start with the hammer in hand: build mode (B, or 1, takes it up and puts it away)
-          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush
+          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush, 3 the spade, 4 the rake
           --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
                                  (default: drawn, except in a --screenshot that starts with nothing in hand)
           --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:
                                  menu, menu-up, use, alt, turn, look:x:y, door, wait; commas between steps, + within one
           --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
+                                 (the ground as it has been dug, and what is carried, are kept beside it)
+          --earth <file|sample>  Start from ground written to a file, or from a sample garden: a hole, heaps, a raked bed
 
         Time
           --paused               Start with everything paused
@@ -257,6 +265,9 @@ internal sealed record AppOptions
                         break;
                     case "--plan":
                         options = options with { PlanPath = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--earth":
+                        options = options with { EarthPath = CommandLine.Value(args, ref i) };
                         break;
                     case "--no-buildings":
                         options = options with { Buildings = null };
