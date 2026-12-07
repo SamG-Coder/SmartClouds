@@ -404,6 +404,42 @@ public sealed class GridPlan
         return (along >= half || Same(-1)) && (along <= CellSize - half || Same(1));
     }
 
+    /// <summary>
+    /// The piece of wall whose door stands with one of its edges at either of two spots of ground:
+    /// the door a board that is a door belongs to, wherever it has swung to. Null if there is none.
+    /// </summary>
+    public (Cell Cell, CellSide Side)? DoorBy(Vector2 one, Vector2 other)
+    {
+        (Cell Cell, CellSide Side)? found = null;
+        float nearest = 0.25f;   // a door's hinges are within this of its own wall's line
+        foreach (Vector2 spot in (ReadOnlySpan<Vector2>)[one, other])
+        {
+            var cell = new Cell((int)MathF.Floor(spot.X / CellSize), (int)MathF.Floor(spot.Y / CellSize));
+            foreach (CellSide side in (ReadOnlySpan<CellSide>)[CellSide.South, CellSide.East, CellSide.North, CellSide.West])
+            {
+                (Cell Cell, CellSide Side) edge = Edge(cell, side);
+                if (!_doors.ContainsKey(edge))
+                {
+                    continue;
+                }
+
+                // How far the spot is from that piece's line, between its two ends.
+                Vector2 from = SideStart(edge.Cell, edge.Side);
+                (int x, int z) = Heading(edge.Side);
+                Vector2 run = new(x, z);
+                float along = Math.Clamp(Vector2.Dot(spot - from, run), 0f, CellSize);
+                float away = Vector2.Distance(spot, from + run * along);
+                if (away < nearest)
+                {
+                    nearest = away;
+                    found = edge;
+                }
+            }
+        }
+
+        return found;
+    }
+
     // ---- Doors that open ----
 
     /// <summary>How far open the door in a piece of wall stands right now: 0 shut, 1 open, between the two while it swings.</summary>

@@ -52,6 +52,39 @@ public sealed record Board(Vector3 Corner, Vector2 Along, float Length, float He
         };
     }
 
+    /// <summary>How far along a line of sight the board is met (m), or null if the line misses it.</summary>
+    /// <param name="from">Where the line begins.</param>
+    /// <param name="towards">The way it goes: a unit vector.</param>
+    public float? Meets(Vector3 from, Vector3 towards)
+    {
+        // The line as the board has it: so far along its front, so high, so deep behind the front.
+        Vector3 along = new(Along.X, 0f, Along.Y), back = new(Along.Y, 0f, -Along.X);
+        Vector3 offset = from - Corner;
+        Vector3 start = new(Vector3.Dot(offset, along), offset.Y, Vector3.Dot(offset, back));
+        Vector3 going = new(Vector3.Dot(towards, along), towards.Y, Vector3.Dot(towards, back));
+        Vector3 size = new(Length, Height, Thickness);
+        float enters = 0f, leaves = float.PositiveInfinity;
+        for (int axis = 0; axis < 3; axis++)
+        {
+            float at = start[axis], step = going[axis];
+            if (MathF.Abs(step) < 1e-7f)
+            {
+                if (at < 0f || at > size[axis])
+                {
+                    return null;
+                }
+
+                continue;
+            }
+
+            float one = -at / step, other = (size[axis] - at) / step;
+            enters = MathF.Max(enters, MathF.Min(one, other));
+            leaves = MathF.Min(leaves, MathF.Max(one, other));
+        }
+
+        return enters <= leaves ? enters : null;
+    }
+
     internal override void AddObstacles(List<Obstacle> obstacles)
     {
         if (Solid)

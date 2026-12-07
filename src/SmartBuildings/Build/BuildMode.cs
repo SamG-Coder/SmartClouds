@@ -147,8 +147,41 @@ public sealed class BuildMode
     /// <summary>Opens the door that is looked at from close by, or shuts it.</summary>
     /// <returns>True if there was one.</returns>
     public bool Interact(Camera camera) =>
-        Plan.LookAt(camera.Position, camera.Forward, ArmsLength, throughOpenDoors: false) is { Door: true } hit
-        && Plan.ToggleDoor(hit.Face.Cell, hit.Face.Side);
+        DoorLookedAt(camera, ArmsLength, throughOpenDoors: false) is { } door && Plan.ToggleDoor(door.Cell, door.Side);
+
+    /// <summary>
+    /// The door that is looked at: the door itself, wherever it has swung to, or its doorway.
+    /// Null if the first thing the look meets within reach is not a door.
+    /// </summary>
+    /// <param name="throughOpenDoors">True for the doorway of a door that stands open not to count: what is beyond it is looked at.</param>
+    public (Cell Cell, CellSide Side)? DoorLookedAt(Camera camera, float reach, bool throughOpenDoors = true)
+    {
+        Vector3 eye = camera.Position, look = camera.Forward;
+
+        // The doors themselves, as they stand now: the nearest the look meets.
+        Board? door = null;
+        float doorAt = reach;
+        foreach (Building building in Estate.BuildingsNear(eye, reach))
+        {
+            foreach (Part part in building.Parts)
+            {
+                if (part is Board { Solid: true } board && board.Meets(eye, look) is { } far && far < doorAt)
+                {
+                    (door, doorAt) = (board, far);
+                }
+            }
+        }
+
+        // ... unless a wall is met first; and a wall that is met may be a doorway.
+        WallHit? wall = Plan.LookAt(eye, look, reach, throughOpenDoors);
+        if (door is not null && (wall is not { } before || before.Door || doorAt <= before.Distance))
+        {
+            Vector2 hingeOrEdge = new(door.Corner.X, door.Corner.Z);
+            return Plan.DoorBy(hingeOrEdge, hingeOrEdge + door.Along * door.Length);
+        }
+
+        return wall is { Door: true } hit ? (hit.Face.Cell, hit.Face.Side) : null;
+    }
 
     /// <summary>
     /// One frame of build mode: aims, puts down or takes up what was asked, keeps <see cref="Ghost"/>

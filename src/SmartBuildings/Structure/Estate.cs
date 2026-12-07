@@ -100,6 +100,18 @@ public sealed class Estate
         _lots = withFaces == _all.Length ? _all : [.. _all.Where(lot => lot.FaceCount > 0)];
     }
 
+    /// <summary>The buildings any part of which comes within reach of a point.</summary>
+    public IEnumerable<Building> BuildingsNear(Vector3 point, float reach)
+    {
+        foreach (Lot lot in _lots)
+        {
+            if (Vector3.DistanceSquared(Vector3.Clamp(point, lot.Min, lot.Max), point) <= reach * reach)
+            {
+                yield return lot.Of;
+            }
+        }
+    }
+
     /// <summary>One building's share of <see cref="Obstacles"/>; nothing for a building the estate does not have.</summary>
     public ReadOnlySpan<Obstacle> ObstaclesOf(Building building) =>
         _made.TryGetValue(building, out Lot? lot) ? lot.Obstacles : default;

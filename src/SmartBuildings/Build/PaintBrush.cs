@@ -103,6 +103,11 @@ public sealed class PaintBrush(BuildMode build) : IItem
         // along paints one thing after another.
         GridPlan plan = build.Plan;
         (What what, WallHit hit) = LookedAt(plan, camera);
+        if (build.DoorLookedAt(camera, Reach) is { } door)
+        {
+            // A door is painted where it stands: open as well as shut.
+            (what, hit) = (What.Door, new WallHit(new WallFace(door.Cell, door.Side, false), 0f, 0f, 0f, Door: true));
+        }
         if (use)
         {
             Apply(plan, what, hit, Paint);
