@@ -151,7 +151,8 @@ internal sealed record AppOptions
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
           --build                Start with the hammer in hand: build mode (B, or 1, takes it up and puts it away)
-          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush, 3 the spade, 4 the rake
+          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush, 3 the spade, 4 the rake,
+                                 5 the flooring tool
           --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
                                  (default: drawn, except in a --screenshot that starts with nothing in hand)
           --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:

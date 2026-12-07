@@ -50,6 +50,9 @@ internal sealed class MaterialTable
             case Finishes.Glass:
                 return (MaterialKind.Glass, 0u);
 
+            case Finishes.Carpet:
+                return (MaterialKind.Carpet, 0u);     // a carpet's colour goes with the face
+
             case Roofing.RoofTiles:
                 return (MaterialKind.Tile, 0u);       // one kind of tile so far; its sizes go with the face
 

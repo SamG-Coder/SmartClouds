@@ -62,6 +62,16 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
     /// <summary>What its underside is painted with, if it is raised: the ceiling of what is below it. Null for bare concrete.</summary>
     public Finishes.Paint? UnderPaint { get; init; }
 
+    /// <summary>What is laid on its top - a carpet - or null for none. It hides whatever the top is painted with.</summary>
+    public Finishes.FloorCovering? Covering { get; init; }
+
+    /// <summary>
+    /// How far in from each edge of the slab its covering stops (m): x from its left edge, y from
+    /// its front, z from its right, w from its back. A slab reaches under the walls that stand
+    /// along its edges; what is laid on it does not.
+    /// </summary>
+    public Vector4 CoveringInset { get; init; }
+
     public override Part Placed(in Matrix3x2 onto) =>
         new Slab(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Length, Width, Height, Material)
         {
@@ -72,6 +82,8 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
             Base = Base,
             TopPaint = TopPaint,
             UnderPaint = UnderPaint,
+            Covering = Covering,
+            CoveringInset = CoveringInset,
         };
 
     /// <summary>The middle of the slab on the ground.</summary>
@@ -101,6 +113,27 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
         Vector3 outward = new(-along.Z, 0f, along.X);
         Vector3 back = -outward;
         Vector3 corner = new(Corner.X, Base, Corner.Y);
+
+        // What is laid on it: its top a little above the slab's, and its edge all round where it stops.
+        float laidLength = Length - CoveringInset.X - CoveringInset.Z, laidWidth = Width - CoveringInset.Y - CoveringInset.W;
+        if (Covering is not null && laidLength > 0f && laidWidth > 0f)
+        {
+            Vector3 laid = corner + up * Height + along * CoveringInset.X + back * CoveringInset.Y;
+            Vector2 onFloor = PatternStart + new Vector2(CoveringInset.X, CoveringInset.Y);
+            faces.AddCovering(Covering, laid + up * Covering.Thickness, along, laidLength, back, laidWidth, onFloor);
+            ReadOnlySpan<(Vector3 Origin, Vector3 Along, float Length)> edges =
+            [
+                (laid, along, laidLength),
+                (laid + along * laidLength, back, laidWidth),
+                (laid + along * laidLength + back * laidWidth, -along, laidLength),
+                (laid + back * laidWidth, outward, laidWidth),
+            ];
+
+            foreach ((Vector3 origin, Vector3 direction, float length) in edges)
+            {
+                faces.AddCovering(Covering, origin, direction, length, up, Covering.Thickness, onFloor, edge: true);
+            }
+        }
 
         // The top: for a slab the pattern runs along the front and from front to back.
         if (TopPaint is not null)

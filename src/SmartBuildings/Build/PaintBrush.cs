@@ -14,7 +14,8 @@ namespace SmartBuildings.Build;
 /// door, the frame and architraves round it, a skirting, the lining of a wall, the top of a slab
 /// or the ceiling it makes - takes the paint on
 /// the brush at the main button; the other button takes the colour looked at onto the brush; the
-/// menu key brings up the wheel of paints. Bare brick is not painted: it is lined first.
+/// menu key brings up the wheel of paints. Bare brick is not painted: it is lined first. Steps are
+/// painted a square at a time: the four steps in one cell, not the whole flight.
 /// </summary>
 public sealed class PaintBrush(BuildMode build) : IItem
 {
@@ -35,6 +36,7 @@ public sealed class PaintBrush(BuildMode build) : IItem
         Cornice,
         Stairs,
         UnderStairs,
+        Carpet,
     }
 
     private readonly string[] _names = [.. Finishes.Paint.Colours.Select(paint => paint.Name)];
@@ -127,6 +129,12 @@ public sealed class PaintBrush(BuildMode build) : IItem
             (what, hit) = (stair.Under ? What.UnderStairs : What.Stairs, new WallHit(new WallFace(stair.Cell, CellSide.South, false), 0f, 0f, stair.Distance, Door: false));
         }
 
+        // What is carpeted is not painted: the carpet is in the way.
+        if ((what == What.Floor && plan.Floors[hit.Face.Cell].Covering >= 0) || (what == What.Stairs && plan.Stairs[hit.Face.Cell].Covering >= 0))
+        {
+            what = What.Carpet;
+        }
+
         if (use)
         {
             Apply(plan, what, hit, Paint);
@@ -154,6 +162,7 @@ public sealed class PaintBrush(BuildMode build) : IItem
             What.Cornice => "a cornice",
             What.Stairs => "stairs",
             What.UnderStairs => "the underside of stairs",
+            What.Carpet => "carpet - laid and taken up with the flooring tool, not painted",
             What.BareWall => "bare brick - line it first (Finishes on the build wheel)",
             _ => "nothing to paint",
         };

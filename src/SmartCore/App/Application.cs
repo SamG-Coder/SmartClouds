@@ -56,6 +56,7 @@ internal sealed class Application : IDisposable
     private readonly BuildMode _build;
     private readonly Hammer _hammer;
     private readonly PaintBrush _brush;
+    private readonly Flooring _flooring;
     private readonly Inventory _pack;
     private readonly InventoryScreen _packScreen;
     private readonly Groundwork _groundwork;
@@ -174,6 +175,10 @@ internal sealed class Application : IDisposable
         _rake = new Rake(_groundwork);
         _hand.Put(2, _spade);
         _hand.Put(3, _rake);
+
+        // And for floors: what is laid on them, a square at a time.
+        _flooring = new Flooring(_build);
+        _hand.Put(4, _flooring);
         LoadPack();
         _packSaved = _packSeen = _pack.Version;
         _planSaved = _build.Plan.Version;
@@ -209,6 +214,7 @@ internal sealed class Application : IDisposable
         Log.Info("         E = open or shut the door looked at");
         Log.Info($"         3 = {_spade.Name}: left = dig (the earth goes into the pack), right = tip a spadeful back out, R = which earth");
         Log.Info($"         4 = {_rake.Name}: hold left = rake - on lawn it bares the earth, on a heap it levels it; hold right = rake wide");
+        Log.Info($"         5 = {_flooring.Name}: left = lay carpet on the square of floor or of stair looked at, right = take it up, Tab = carpets, R = take the one looked at");
         Log.Info("         I = the pack: click picks a thing up, click puts it down, Shift + click takes half; earth in hand is tipped out with left");
         Log.Info($"Weather: Z / X = previous / next of {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
@@ -687,7 +693,7 @@ internal sealed class Application : IDisposable
     }
 
     /// <summary>The things a pack can hold that are not earth: each has a place of its own somewhere in it.</summary>
-    private IItem[] Tools => [_hammer, _brush, _spade, _rake];
+    private IItem[] Tools => [_hammer, _brush, _spade, _rake, _flooring];
 
     /// <summary>
     /// Puts what the player carries where it was last time, from the file beside the plan's: a line

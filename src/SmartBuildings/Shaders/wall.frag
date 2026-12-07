@@ -9,6 +9,7 @@
 #include "include/brickwork.glsl"
 #include "include/concrete_slab.glsl"
 #include "include/painted.glsl"
+#include "include/carpet.glsl"
 
 layout(location = 0) in vec2 inSpot;       // where on the face: metres to the right of its lower left corner, and up
 layout(location = 1) flat in int inFace;   // which face
@@ -55,6 +56,10 @@ void main()
             surface = metalAt(face, inSpot, pixel, sun, view);
             break;
 
+        case KIND_CARPET:
+            surface = carpetAt(face, p, pixel, sun, view);
+            break;
+
         default:
             // A kind this shader has not been taught: plain grey, so that it shows.
             surface = Surface(vec3(0.3) * max(sun.z, 0.0), vec3(0.3));
@@ -80,6 +85,10 @@ void main()
 
         case KIND_METAL:
             mirrored = allRound * face.unit.rgb * 0.45;
+            break;
+
+        case KIND_CARPET:
+            mirrored = vec3(0.0);   // a pile mirrors nothing
             break;
 
         default:
