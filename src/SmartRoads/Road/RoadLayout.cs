@@ -45,10 +45,14 @@ public sealed record RoadLayout(
     /// <summary>The narrowest road the shaders' wheel paths and patches fit on (m).</summary>
     private const float NarrowestRoad = 5f;
 
-    /// <summary>A quiet street running east to west, a few metres north of the origin.</summary>
+    /// <summary>
+    /// A quiet street running east to west, a few metres north of the origin. Its centre line and
+    /// its footpaths lie on multiples of 1.2 m from the origin - the grid buildings are set out on -
+    /// so that whatever is built up to a footpath meets it edge to edge.
+    /// </summary>
     public static RoadLayout Street { get; } = new(
-        new Vector2(0f, -13f), Vector2.UnitX, Width: 8f, ChannelWidth: 0.30f, KerbWidth: 0.16f, KerbHeight: 0.12f,
-        Crossfall: 0.025f, LineOffset: 2.2f, LineWidth: 0.1f, VergeWidth: 2.5f, PathWidth: 1.4f, EdgingGap: 0.45f);
+        new Vector2(0f, -13.2f), Vector2.UnitX, Width: 8f, ChannelWidth: 0.30f, KerbWidth: 0.16f, KerbHeight: 0.12f,
+        Crossfall: 0.025f, LineOffset: 2.2f, LineWidth: 0.1f, VergeWidth: 3.04f, PathWidth: 1.2f, EdgingGap: 0.45f);
 
     public Vector2 Along { get; } = Along.LengthSquared() > 1e-12f
         ? Vector2.Normalize(Along)

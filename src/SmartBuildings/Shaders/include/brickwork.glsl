@@ -18,19 +18,19 @@
 const float LIGHTNESS_SPREAD = 0.11;   // ordinary bricks are up to this much lighter or darker than the usual
 const float WARMTH_SPREAD = 0.07;      // ... and up to this much warmer or cooler
 const vec3 WARMER = vec3(0.35, -0.05, -1.0);          // what a warmer brick has more and less of
-const vec3 FLASHED_PINK = vec3(1.00, 0.80, 0.78);     // what flashing does to the colour of a brick, at its strongest:
-const vec3 FLASHED_GREY = vec3(0.80, 0.86, 0.92);     // three kinds
-const vec3 FLASHED_DARK = vec3(0.80, 0.70, 0.62);
-const float PINK_SHARE = 0.45;         // shares of the flashed bricks that are pink and that are grey; the rest are dark
+const vec3 FLASHED_GREY = vec3(0.80, 0.86, 0.92);     // what flashing does to the colour of a brick, at its strongest: one
+const vec3 FLASHED_DARK = vec3(0.80, 0.70, 0.62);     // kind is the brickwork's own (a buff brick turns pink), the others are these
+const float OWN_SHARE = 0.45;          // shares of the flashed bricks that are the brickwork's own kind and that are grey; the rest are dark
 const float GREY_SHARE = 0.25;
 const float FLASH_WEAKEST = 0.4;       // a flashed brick is marked between this much and fully
 const float PART_FLASHED = 0.4;        // share of the flashed bricks that are marked over only part of the face
 const float FLASH_EDGE = 0.012;        // width of the edge of such a mark (m)
+const float HEADER_LEAST_BURNT = 0.35; // where end-on bricks are of another colour, each is so between this much and fully
 
 // What the average brick's colour is next to an ordinary brick's: flashing darkens a wall a little.
-vec3 averageBrickTint(float flashed)
+vec3 averageBrickTint(float flashed, vec3 flash)
 {
-    vec3 marked = PINK_SHARE * FLASHED_PINK + GREY_SHARE * FLASHED_GREY + (1.0 - PINK_SHARE - GREY_SHARE) * FLASHED_DARK;
+    vec3 marked = OWN_SHARE * flash + GREY_SHARE * FLASHED_GREY + (1.0 - OWN_SHARE - GREY_SHARE) * FLASHED_DARK;
     float strength = 0.5 * (FLASH_WEAKEST + 1.0) * (1.0 - 0.5 * PART_FLASHED);
     return mix(vec3(1.0), marked, flashed * strength);
 }
@@ -39,7 +39,8 @@ vec3 averageBrickTint(float flashed)
 // seed       start of the brick's own random numbers
 // variety    how much bricks differ, 0 to 1
 // flashed    share of the bricks that are flashed
-vec3 brickTint(CoursedUnit brick, uint seed, float variety, float flashed)
+// flash      what the brickwork's own kind of flashing does to the colour
+vec3 brickTint(CoursedUnit brick, uint seed, float variety, float flashed, vec3 flash)
 {
     vec3 tint = vec3(1.0 + (nextRandom(seed) - 0.5) * 2.0 * LIGHTNESS_SPREAD * variety);
     tint *= 1.0 + (nextRandom(seed) - 0.5) * 2.0 * WARMTH_SPREAD * variety * WARMER;
@@ -58,7 +59,7 @@ vec3 brickTint(CoursedUnit brick, uint seed, float variety, float flashed)
             strength *= smoothstep(-FLASH_EDGE, FLASH_EDGE, from);
         }
 
-        vec3 mark = kind < PINK_SHARE ? FLASHED_PINK : kind < PINK_SHARE + GREY_SHARE ? FLASHED_GREY : FLASHED_DARK;
+        vec3 mark = kind < OWN_SHARE ? flash : kind < OWN_SHARE + GREY_SHARE ? FLASHED_GREY : FLASHED_DARK;
         tint *= mix(vec3(1.0), mark, strength);
     }
 
@@ -178,7 +179,16 @@ Surface brickworkAt(Face face, vec2 p, vec2 pixel, vec3 sun, vec3 view)
     {
         // The brick's own colour, while bricks can be told apart; the average brick's once they cannot.
         float apart = seenAt(pixel.x, brick.size.x) * seenAt(pixel.y, brick.size.y);
-        vec3 clay = brickwork.clay.rgb * mix(averageBrickTint(flashed), brickTint(brick, pcgHash(brickSeed ^ 0x51u), variety, flashed), apart);
+        vec3 flash = brickwork.flash.rgb;
+        vec3 clay = brickwork.clay.rgb * mix(averageBrickTint(flashed, flash), brickTint(brick, pcgHash(brickSeed ^ 0x51u), variety, flashed, flash), apart);
+
+        // Bricks laid end-on may be of another colour - burnt, where their ends faced the fire - which
+        // draws a bond as a pattern. No two are burnt alike.
+        if (brick.size.x < 0.75 * face.unit.x)
+        {
+            uint burn = pcgHash(brickSeed ^ 0x77u);
+            clay *= mix(vec3(1.0), brickwork.headers.rgb, mix(HEADER_LEAST_BURNT, 1.0, nextRandom(burn) * apart + (1.0 - apart) * 0.5));
+        }
 
         Relief brickFace = brickFaceAt(p, brickSeed, pixel, weathering);
         brickFace.colour *= clay;

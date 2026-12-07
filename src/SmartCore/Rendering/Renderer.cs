@@ -10,6 +10,7 @@ using SmartClouds.Rendering;
 using SmartEngine;
 using SmartEngine.Graphics.Vulkan;
 using SmartEngine.Scene;
+using SmartEngine.Ui;
 using SmartGrass;
 using SmartGrass.Lawn;
 using SmartRoads;
@@ -27,6 +28,7 @@ namespace SmartCore.Rendering;
 /// <item><see cref="RoadRenderer"/> adds the street to the scene, on the strip the lawn is told to leave bare.</item>
 /// <item><see cref="BuildingRenderer"/> adds the buildings.</item>
 /// <item><see cref="PresentPass"/> turns the scene into the image on screen.</item>
+/// <item><see cref="UiRenderer"/> lays the user interface over it, if there is any this frame.</item>
 /// </list>
 /// The modules do not know each other: this class hands the sky's images and the shade of solid
 /// things to the lawn, the road and the buildings, and tells the lawn what ground the others cover.
@@ -44,6 +46,7 @@ internal sealed class Renderer : IDisposable
     private readonly RoadRenderer? _road;
     private readonly BuildingRenderer? _buildings;
     private readonly PresentPass _presentPass;
+    private readonly UiRenderer _ui;
 
     private bool _swapchainDirty;
 
@@ -59,8 +62,9 @@ internal sealed class Renderer : IDisposable
     /// <param name="allowRayTracing">False to run without hardware ray tracing even if the GPU has it.</param>
     /// <param name="withRoad">False if no road will ever be drawn: nothing is set up for one.</param>
     /// <param name="withBuildings">False if no buildings will ever be drawn: nothing is set up for any.</param>
+    /// <param name="font">The font of the user interface.</param>
     public Renderer(
-        IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings)
+        IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings, UiFont font)
     {
         _window = window;
 
@@ -83,6 +87,7 @@ internal sealed class Renderer : IDisposable
         _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
         _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
         _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
+        _ui = new UiRenderer(_ctx, font, _swapchain.Format);
     }
 
     /// <summary>Call when the window's framebuffer size changed; the swapchain is rebuilt on the next frame.</summary>
@@ -96,12 +101,13 @@ internal sealed class Renderer : IDisposable
     /// <param name="roadSurface">The state of the road's surface.</param>
     /// <param name="buildings">The buildings to draw, or null for none. Ignored if the renderer was made without buildings.</param>
     /// <param name="drawLawn">False to show the sky alone: no lawn and no road.</param>
+    /// <param name="ui">This frame's user interface, or null for none.</param>
     /// <param name="screenshotPath">If set, the frame is also saved to this PNG file.</param>
     /// <returns>False if nothing was drawn (swapchain had to be rebuilt, or the window has no area).</returns>
     public bool DrawFrame(
         Camera camera, Sun sun, WeatherSystem weather, float skyTime, RenderQuality quality,
         LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, Estate? buildings, bool drawLawn,
-        string? screenshotPath = null)
+        UiDrawList? ui = null, string? screenshotPath = null)
     {
         // Before the frame is begun: handing the GPU other buildings waits for the frames in flight.
         if (!drawLawn || _buildings is null)
@@ -177,6 +183,10 @@ internal sealed class Renderer : IDisposable
         ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal);
         ColorTarget.Begin(vk, cmd, frame.SwapchainView, _swapchain.Extent);
         _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn);
+        if (ui is not null)
+        {
+            _ui.Record(cmd, frame.Slot, ui);
+        }
         ColorTarget.End(vk, cmd);
 
         if (!_frameLoop.End(in frame))
@@ -279,6 +289,7 @@ internal sealed class Renderer : IDisposable
         if (_swapchain.Format != previousFormat)
         {
             _presentPass.SetColorFormat(_swapchain.Format);
+            _ui.SetColorFormat(_swapchain.Format);
         }
 
         _sky.Resize(_swapchain.Extent);
@@ -296,6 +307,7 @@ internal sealed class Renderer : IDisposable
     {
         _ctx.WaitIdle();
 
+        _ui.Dispose();
         _presentPass.Dispose();
         _buildings?.Dispose();
         _road?.Dispose();

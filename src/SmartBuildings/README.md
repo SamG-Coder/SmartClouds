@@ -11,7 +11,13 @@ casts shadows on everything else and stops whoever walks into it.
 | | |
 | --- | --- |
 | ![A corner of a brick wall](../../docs/buildings/images/corner.jpg) **Bond carried round a corner, an opening with its reveals** | ![A wall close by](../../docs/buildings/images/wall.jpg) **A wall from a step away** |
-| ![A house of brick walls](../../docs/buildings/images/house.jpg) **A house: walls and openings (no roof yet)** | ![English and Flemish bond](../../docs/buildings/images/bonds.jpg) **The same bricks in English and Flemish bond** |
+| ![A house of brick walls](../../docs/buildings/images/house.jpg) **A house on its slab: walls and openings (no roof yet)** | ![Build mode](../../docs/buildings/images/build-mode.jpg) **Build mode: the piece in hand outlined where it is aimed, the bar of pieces** |
+
+![Kinds of brick](../../docs/buildings/images/kinds.jpg)
+**Kinds of brick: buff, red, brown, cream, blue engineering, and red laid with burnt headers**
+
+![Bonds](../../docs/buildings/images/bonds.jpg)
+**The same bricks in other bonds: English, Flemish, header, English garden wall, Flemish garden wall, monk, stack**
 
 ## Highlights
 
@@ -47,6 +53,17 @@ casts shadows on everything else and stops whoever walks into it.
   doorways let it through, a slab is a step up, a low garden wall can be jumped onto. And every
   face is drawn once more as the sun sees it, into the engine's shade map: buildings shade the
   lawn, the road, the paths and each other, and sunlight comes through the window openings.
+- **Kinds of brick, and bonds.** What colour a brick fires to is its clay and its kiln: iron makes
+  it red, lime cream, manganese brown, a fire starved of air blue-grey. `Brickwork` has those five
+  and the buff of the photographs, each with its own mortar and its own marks of the fire, and
+  eight bonds to lay them in - stretcher, stack, header, English, Flemish, English garden wall,
+  Flemish garden wall (Sussex) and monk - with the bricks laid end-on a different colour if
+  wanted, which draws the bond as a pattern.
+- **Built by hand, in the first person.** In build mode you look where a piece should go and its
+  outline shows there, on a grid; one click puts it down and another takes it up. Floors, paths,
+  walls, doors, windows, garden walls and piers are all pieces. Pieces are not loose blocks:
+  floors that touch become one pour, pieces of wall in a line one wall, walls that meet are bonded
+  round the corner, and what is built is solid, shaded and bare of lawn at once.
 - **Cheap to draw.** Everything is a flat four-cornered face out of one list on the GPU that
   changes only when the buildings do. A frame costs one small draw call per building in view,
   nearest first, and nothing for the rest.
@@ -138,9 +155,49 @@ footpaths, moved there so that both modules draw the same.
 
 `Brickwork` (C#) holds what differs from one kind of brickwork to the next: the size of the
 bricks and joints and the bond, the colours of clay and mortar, how deep the joints are tooled,
-how much bricks differ, how many the kiln marked, and how weathered the wall is. `Brickwork.Buff`
-is the brickwork of the reference photos; `Brickwork.Red` is a variation that was not matched to
-anything.
+how much bricks differ, how many the kiln marked and what colour that left them, what colour the
+bricks laid end-on are, and how weathered the wall is. `Brickwork.Buff` is the brickwork of the
+reference photos. `Red`, `Brown`, `Cream`, `Blue` and `RedWithDarkHeaders` were set from what such
+bricks are known to look like, not measured against photographs.
+
+## Building by hand
+
+```csharp
+var build = new BuildMode(standing: neighbourhood.Buildings, plan);   // what is there already stays
+...
+ui.Begin(input, screenSize);
+build.Frame(ui, camera, new BuildInput(Place: leftClicked, Remove: rightClicked, Turn: rPressed, Select: digit, NextBrick: wheel));
+ui.End();
+renderer.Draw(build.Estate, ui.Draw);
+if (build.Version != seen) { walker.Obstacles = new ObstacleField(build.Estate.Obstacles); seen = build.Version; }
+```
+
+Three things, each knowing nothing of the others' insides:
+
+- **`GridPlan`** is what has been built: floors, pieces of wall and piers on a grid of cells 1.2 m
+  square (five bricks), put down and taken up one at a time, and written to a few lines of text
+  to be kept. `ToBuilding` turns it into real parts. Floors in a row become one slab and all of
+  a height one pour. Pieces of wall along a side of their cells become one `Wall` with an opening
+  for every door and window among them, standing on the floor if there is one. Where two walls
+  meet they are joined - a corner that sticks out, or one that goes in - and because a cell is a
+  whole number of bricks and every wall counts its bricks from the same grid, walls running
+  north-south half a brick off those running east-west, the courses of any two walls that meet
+  lap over one another. Ten thousand random plans all make a building.
+- **`BuildPiece`** is one kind of thing to put down: where it would go for a spot that is aimed at
+  (a wall goes inside the cell that has a floor for it), the room it takes up, and how it enters
+  and leaves the plan. `FloorBuild`, `WallBuild` and `PierBuild` cover the seven pieces on the bar.
+- **`BuildMode`** aims along the camera's line of sight, shows the outline of the piece in hand,
+  the bar and what the buttons do, puts down and takes up - again at every new place the aim
+  comes to while a button is held, which lays a row - and makes a new `Estate` when the plan has
+  changed. It takes its orders as a `BuildInput`, so it does not care which keys they came from.
+
+Driven by a made-up camera and made-up buttons, a frame of build mode takes 9 microseconds and
+allocates nothing.
+
+The application's own neighbourhood is such a plan too (`SmartCore/App/Neighbourhood.cs`): its
+houses, fences and paths are put down piece by piece on the grid, so they line up with whatever
+is built next to them and can be altered like it; and the street's footpaths lie on lines of the
+grid, so a path laid up to one meets it edge to edge.
 
 ## Adding a kind of building
 
@@ -188,6 +245,10 @@ Buildings cost less than the lawn they hide. A brick wall filling a 2560 x 1421 
 ## Known limitations
 
 - No roofs, windows or doors yet: a house is its walls on its slab, and an opening is a hole.
+- Building by hand is on a grid square to the world: no walls at an angle, no partition walls
+  meeting the middle of another (they stand, but are not bonded in), and every piece of wall is
+  one height or the other.
+- Only the buff brick was matched to photographs. The other kinds are plausible, not measured.
 - Outlines have right angles only. A wall standing alone can run any way.
 - The shade map reaches 60 m from the camera at 3 cm to a texel: shadows further off are not
   drawn, and close up their edges are a few centimetres soft.

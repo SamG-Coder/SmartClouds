@@ -7,10 +7,12 @@ struct Brickwork
     vec4 clay;       // rgb = colour of an ordinary brick's face, w = how far the mortar lies behind the face of the wall along the middle of a joint (m)
     vec4 mortar;     // rgb = colour of the mortar
     vec4 character;  // x = variety from brick to brick, y = share of bricks the kiln has discoloured, z = weathering, each 0 to 1
+    vec4 flash;      // rgb = what the commonest mark of the fire does to a brick's colour (a multiplier)
+    vec4 headers;    // rgb = the colour of bricks laid end-on next to the others (a multiplier)
 };
 
 // The most kinds of brickwork in use at once (MaterialTable.MostBrickworks).
-const int BRICKWORKS = 4;
+const int BRICKWORKS = 8;
 
 // Per-frame data, set 0 / binding 0, available to every shader of the buildings.
 // Mirrors Rendering/BuildingUniforms.cs - keep them in sync, field for field (std140).

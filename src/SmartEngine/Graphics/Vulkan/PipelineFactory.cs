@@ -32,6 +32,12 @@ public readonly record struct GraphicsPipelineOptions
     /// </summary>
     public bool AlphaToCoverage { get; init; }
 
+    /// <summary>
+    /// Lays what is drawn over what is there by its alpha, instead of replacing it: for things drawn
+    /// on top of a finished picture (the user interface).
+    /// </summary>
+    public bool AlphaBlend { get; init; }
+
     /// <summary>Depth added per unit of a surface's slope (in depth-buffer steps); keeps shadow maps from shadowing themselves.</summary>
     public float DepthBiasSlope { get; init; }
 
@@ -159,6 +165,13 @@ public static unsafe class PipelineFactory
 
                 PipelineColorBlendAttachmentState blendAttachment = new()
                 {
+                    BlendEnable = options.AlphaBlend,
+                    SrcColorBlendFactor = BlendFactor.SrcAlpha,
+                    DstColorBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                    ColorBlendOp = BlendOp.Add,
+                    SrcAlphaBlendFactor = BlendFactor.One,
+                    DstAlphaBlendFactor = BlendFactor.OneMinusSrcAlpha,
+                    AlphaBlendOp = BlendOp.Add,
                     ColorWriteMask = ColorComponentFlags.RBit | ColorComponentFlags.GBit
                                    | ColorComponentFlags.BBit | ColorComponentFlags.ABit,
                 };

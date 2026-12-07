@@ -25,5 +25,6 @@
     <File Path="tools/compare_reference.py" />
     <File Path="tools/compare_road.py" />
     <File Path="tools/compare_wall.py" />
+    <File Path="tools/make_ui_font.py" />
   </Folder>
 </Solution>

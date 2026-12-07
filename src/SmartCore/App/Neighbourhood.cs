@@ -1,144 +1,232 @@
 using System.Numerics;
 using SmartBuildings.Brick;
-using SmartBuildings.Slabs;
+using SmartBuildings.Build;
 using SmartBuildings.Structure;
-using SmartEngine.Scene.Collision;
 using SmartRoads.Road;
 
 namespace SmartCore.App;
 
 /// <summary>
-/// What is built around the street: a named set of buildings, placed where the street leaves
-/// room for them. The buildings module knows nothing of streets; this is where the two meet.
+/// What is built around the street to begin with. A neighbourhood is mostly a plan on the grid
+/// that build mode builds on (<see cref="GridPlan"/>): its houses, fences and paths are made of
+/// the very pieces the player has, stand on the same grid, and can be added to or taken apart
+/// like anything built by hand. It may also have buildings that merely stand there
+/// (<see cref="Standing"/>) - things the grid's pieces cannot make.
+/// <para>
+/// The buildings module knows nothing of streets; this is where the two meet. The street's
+/// footpaths lie on lines of the grid, so that a path laid up to one meets it edge to edge.
+/// </para>
 /// </summary>
-internal sealed record Neighbourhood(string Name, Estate Estate)
+/// <param name="Standing">Buildings that are there and stay as they are.</param>
+/// <param name="Start">Makes the plan the neighbourhood starts with: a new one each time, since plans change.</param>
+internal sealed record Neighbourhood(string Name, IReadOnlyList<Building> Standing, Func<GridPlan> Start)
 {
-    /// <summary>Its buildings as what a walker runs into.</summary>
-    public ObstacleField Obstacles { get; } = new(Estate.Obstacles);
+    // Kinds of brick, by their number in Brickwork.Kinds.
+    private const int Buff = 0, Red = 1, Brown = 2, Cream = 3;
 
-    /// <summary>How far behind the row of edging bricks a front fence stands (m).</summary>
-    private const float FenceSetBack = 0.6f;
+    private const float HouseWall = 2.57f;
+    private const float FenceWall = 0.6f;
+    private const float FencePier = 0.78f;
+    private const float SlabHeight = 0.15f;
+    private const float PathHeight = 0.02f;
 
-    /// <summary>How far behind its front fence a house stands (m).</summary>
-    private const float FrontGarden = 5.4f;
-
-    /// <summary>Width of a plot along the street (m), and of the gateway in its front fence.</summary>
-    private const float PlotWidth = 18f;
-    private const float Gateway = 1.2f;
-
-    /// <summary>What garden paths are laid in: slabs as wide as the path.</summary>
-    private static readonly Concrete PathSlabs = new(SlabLength: 1.2f, SlabWidth: 1.2f);
+    /// <summary>Width of a plot along the street, in cells.</summary>
+    private const int PlotCells = 15;
 
     /// <summary>Brick houses with front fences along the far side of the street, and a house with a garden wall on this side.</summary>
-    public static Neighbourhood Street { get; } = new("Street", new Estate(AlongTheStreet(RoadLayout.Street)));
+    public static Neighbourhood Street { get; } = new("Street", [], () => AlongTheStreet(RoadLayout.Street));
 
-    /// <summary>A few pieces of brickwork by themselves, a step from where the camera starts: for looking at bricks, not houses.</summary>
-    public static Neighbourhood Yard { get; } = new("Yard", new Estate(SamplePieces()));
+    /// <summary>A few pieces of brickwork by themselves, a step from where the camera starts: every kind of brick and every bond, for looking at.</summary>
+    public static Neighbourhood Yard { get; } = new("Yard", [.. SamplePieces()], () => new GridPlan());
 
     public static IReadOnlyList<Neighbourhood> All { get; } = [Street, Yard];
 
     public static Neighbourhood? Find(string name) =>
         All.FirstOrDefault(n => n.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>A house of four walls: a door between two windows at the front, windows on the sides, a door and windows at the back.</summary>
-    private static Building Cottage(string name, Brickwork brickwork) =>
-        new BuildingPlan(name, brickwork)
-            .Outline(2.6f, new(0f, 0f), new(9.6f, 0f), new(9.6f, -7.2f), new(0f, -7.2f))
-            .Window(side: 0, at: 1.2f, width: 1.8f)
-            .Door(side: 0, at: 4.32f, width: 0.96f)
-            .Window(side: 0, at: 6.6f, width: 1.8f)
-            .Window(side: 1, at: 1.44f)
-            .Window(side: 1, at: 4.56f)
-            .Window(side: 2, at: 1.2f)
-            .Door(side: 2, at: 4.32f)
-            .Window(side: 2, at: 6.96f, width: 1.44f)
-            .Window(side: 3, at: 3f)
-            .Floor(Concrete.InOnePiece)
-            .Build();
-
-    /// <summary>An L-shaped house: a wing that comes forward on the left, and the door in the front beside it.</summary>
-    private static Building Ell(string name, Brickwork brickwork) =>
-        new BuildingPlan(name, brickwork)
-            .Outline(2.6f, new(0f, 0f), new(4.8f, 0f), new(4.8f, -2.4f), new(12f, -2.4f), new(12f, -9.6f), new(0f, -9.6f))
-            .Window(side: 0, at: 1.44f, width: 1.8f)
-            .Door(side: 2, at: 0.72f, width: 0.96f)
-            .Window(side: 2, at: 3.36f, width: 2.4f)
-            .Window(side: 3, at: 1.2f)
-            .Window(side: 3, at: 4.56f)
-            .Window(side: 4, at: 1.44f, width: 1.8f)
-            .Door(side: 4, at: 5.52f)
-            .Window(side: 4, at: 8.4f, width: 1.8f)
-            .Window(side: 5, at: 2.4f)
-            .Window(side: 5, at: 6.24f)
-            .Floor(Concrete.InOnePiece)
-            .Build();
-
-    private static IEnumerable<Building> AlongTheStreet(RoadLayout street)
+    private static GridPlan AlongTheStreet(RoadLayout street)
     {
-        // The far side: north of the street (-z), fronts facing south towards it.
-        float fence = street.Point.Y - (street.EdgingStart + RoadLayout.EdgingWidth + FenceSetBack);
-        float front = fence - FrontGarden;
-        (float West, Brickwork Brickwork, bool Ell)[] plots =
-        [
-            (-38f, Brickwork.Buff, false),
-            (-20f, Brickwork.Buff, true),
-            (-2f, Brickwork.Red, false),
-            (16f, Brickwork.Buff, true),
-        ];
+        var plan = new GridPlan();
 
-        foreach ((float west, Brickwork brickwork, bool ell) in plots)
+        // The lines of the grid the street's footpaths end on, on the far side (north, -z) and on this side.
+        int farEdge = Line(street.Point.Y - street.PathStart - street.PathWidth);
+        int nearEdge = Line(street.Point.Y + street.PathStart + street.PathWidth);
+
+        // The far side: a fence one cell back from the footpath, and the houses four cells behind
+        // it, fronts facing south towards the street.
+        int fence = farEdge - 1;
+        int front = fence - 4;
+        (int West, int Brick, bool Ell)[] plots = [(-32, Buff, false), (-17, Brown, true), (-2, Red, false), (13, Cream, true)];
+        foreach ((int west, int brick, bool ell) in plots)
         {
-            string name = $"{(ell ? "Ell" : "Cottage")} at {west:0}";
-            Building house = ell ? Ell(name, brickwork) : Cottage(name, brickwork);
-            float houseWest = west + (ell ? 3f : 4.2f);
-            yield return house.Placed(new Vector2(houseWest, front));
+            int gate;
+            if (ell)
+            {
+                // A wing that comes forward on the left, four cells by two; the door in the front beside it.
+                int x = west + 2;
+                var cells = Cells(x, front - 8, 10, 6);
+                cells.UnionWith(Cells(x, front - 2, 4, 2));
+                gate = x + 4;
+                House(plan, cells, brick, (cell, side) => side switch
+                {
+                    CellSide.South when cell == new Cell(gate, front - 3) => WallOpening.Door,
+                    CellSide.South when cell.Z == front - 3 && cell.X is var c && (c == x + 6 || c == x + 7) => WallOpening.Window,
+                    CellSide.South when cell.Z == front - 1 && (cell.X == x + 1 || cell.X == x + 2) => WallOpening.Window,
+                    CellSide.East when cell.Z == front - 7 || cell.Z == front - 5 => WallOpening.Window,
+                    CellSide.North when cell.X == x + 5 => WallOpening.Door,
+                    CellSide.North when cell.X == x + 2 || cell.X == x + 7 => WallOpening.Window,
+                    CellSide.West when cell.Z == front - 7 || cell.Z == front - 4 => WallOpening.Window,
+                    _ => WallOpening.None,
+                });
+                Path(plan, gate, front - 2, farEdge);
+            }
+            else
+            {
+                // Four walls, eight cells by six: a door between two pairs of windows at the front.
+                int x = west + 3;
+                gate = x + 3;
+                House(plan, Cells(x, front - 6, 8, 6), brick, (cell, side) => side switch
+                {
+                    CellSide.South when cell.X == gate => WallOpening.Door,
+                    CellSide.South when cell.X - x is 1 or 2 or 5 or 6 => WallOpening.Window,
+                    CellSide.East when cell.Z == front - 5 || cell.Z == front - 3 => WallOpening.Window,
+                    CellSide.North when cell.X == gate => WallOpening.Door,
+                    CellSide.North when cell.X - x is 1 or 6 => WallOpening.Window,
+                    CellSide.West when cell.Z == front - 4 => WallOpening.Window,
+                    _ => WallOpening.None,
+                });
+                Path(plan, gate, front, farEdge);
+            }
 
-            // The front fence, with a gateway in line with the front door, and a path from the one to the other.
-            float gate = houseWest + (ell ? 5.4f : 4.2f);
-            float door = front - (ell ? 2.4f : 0f);
-            yield return new BuildingPlan($"Front fence at {west:0}", brickwork)
-                .Fence(new Vector2(west, fence), new Vector2(gate, fence), height: 0.6f, pierHeight: 0.78f)
-                .Fence(new Vector2(gate + Gateway + 0.36f, fence), new Vector2(west + PlotWidth - 0.36f, fence), height: 0.6f, pierHeight: 0.78f)
-                .Slab(new Vector2(gate + 0.36f, fence + 0.2f), Vector2.UnitX, Gateway, fence + 0.2f - door, PathSlabs)
-                .Build();
+            // The front fence: a low wall along the south side of the row of cells behind the line,
+            // a pier every other cell, and a gateway in line with the front door.
+            for (int x = west; x < west + PlotCells; x++)
+            {
+                if (x != gate)
+                {
+                    plan.Set(new Cell(x, fence - 1), CellSide.South, new WallPiece(brick, FenceWall, WallOpening.None));
+                }
+
+                if ((x - west) % 2 == 0 || x == gate || x == gate + 1)
+                {
+                    plan.Set(new Cell(x, fence), new PierPiece(brick, FencePier));
+                }
+            }
         }
 
         // This side: the house the lawn belongs to, behind where the camera starts and facing the
-        // street, and the garden wall along the east of the lawn.
-        yield return Ell("Home", Brickwork.Buff).Placed(new Vector2(6f, 9f), turnDegrees: 180f);
-        float lawnEnd = street.Point.Y + street.EdgingStart + RoadLayout.EdgingWidth;
-        yield return new BuildingPlan("Home's path", Brickwork.Buff)
-            .Slab(new Vector2(-0.6f, 11.4f), Vector2.UnitX, 1.2f, 11.4f - lawnEnd, PathSlabs)
-            .Build();
-        float lawnEdge = street.Point.Y + street.EdgingStart + RoadLayout.EdgingWidth + 0.3f;
-        yield return new BuildingPlan("Garden wall", Brickwork.Buff)
-            .Fence(new Vector2(9f, lawnEdge), new Vector2(9f, 19f), height: 1.2f, pierHeight: 1.38f)
-            .Build();
+        // street, a wing coming forward on its east; a path two cells wide from its door to the
+        // footpath, through where the camera stands; and a garden wall along the east of the lawn.
+        var home = Cells(-5, 9, 10, 6);
+        home.UnionWith(Cells(1, 7, 4, 2));
+        House(plan, home, Buff, (cell, side) => side switch
+        {
+            CellSide.North when cell == new Cell(0, 9) => WallOpening.Door,
+            CellSide.North when cell.Z == 9 && (cell.X == -3 || cell.X == -2) => WallOpening.Window,
+            CellSide.North when cell.Z == 7 && (cell.X == 2 || cell.X == 3) => WallOpening.Window,
+            CellSide.West when cell.Z == 11 || cell.Z == 13 => WallOpening.Window,
+            CellSide.South when cell.X == 0 => WallOpening.Door,
+            CellSide.South when cell.X == -3 || cell.X == 3 => WallOpening.Window,
+            CellSide.East when cell.Z == 10 || cell.Z == 12 => WallOpening.Window,
+            _ => WallOpening.None,
+        });
+        Path(plan, -1, nearEdge, 9);
+        Path(plan, 0, nearEdge, 9);
+
+        for (int z = nearEdge + 1; z <= 15; z++)
+        {
+            plan.Set(new Cell(7, z), CellSide.East, new WallPiece(Buff, 1.2f, WallOpening.None));
+            if ((z - nearEdge) % 2 == 1)
+            {
+                plan.Set(new Cell(8, z), new PierPiece(Buff, 1.38f));
+            }
+        }
+
+        plan.Set(new Cell(8, 16), new PierPiece(Buff, 1.38f));
+        return plan;
     }
 
+    /// <summary>The line of the grid nearest a distance (m): its number.</summary>
+    private static int Line(float metres) => (int)MathF.Round(metres / GridPlan.CellSize);
+
+    /// <summary>The cells of a rectangle: so many east from a cell and so many south.</summary>
+    private static HashSet<Cell> Cells(int west, int north, int wide, int deep)
+    {
+        var cells = new HashSet<Cell>();
+        for (int z = north; z < north + deep; z++)
+        {
+            for (int x = west; x < west + wide; x++)
+            {
+                cells.Add(new Cell(x, z));
+            }
+        }
+
+        return cells;
+    }
+
+    /// <summary>A house over a set of cells: a floor in every cell, and a wall along every side of a cell that has no cell of the house beyond it.</summary>
+    /// <param name="openings">What each piece of wall has in it.</param>
+    private static void House(GridPlan plan, HashSet<Cell> cells, int brick, Func<Cell, CellSide, WallOpening> openings)
+    {
+        foreach (Cell cell in cells)
+        {
+            plan.Set(cell, new FloorPiece(SlabHeight, Path: false));
+            foreach (CellSide side in Enum.GetValues<CellSide>())
+            {
+                (int x, int z) = GridPlan.Outward(side);
+                if (!cells.Contains(new Cell(cell.X + x, cell.Z + z)))
+                {
+                    plan.Set(cell, side, new WallPiece(brick, HouseWall, openings(cell, side)));
+                }
+            }
+        }
+    }
+
+    /// <summary>A path one cell wide in a column of cells, from one row to just short of another.</summary>
+    private static void Path(GridPlan plan, int column, int fromRow, int toRow)
+    {
+        for (int z = Math.Min(fromRow, toRow); z < Math.Max(fromRow, toRow); z++)
+        {
+            plan.Set(new Cell(column, z), new FloorPiece(PathHeight, Path: true));
+        }
+    }
+
+    /// <summary>What the grid's pieces cannot make: walls a whole brick thick in every bond, a block with a window in it. Set out on the grid's lines all the same.</summary>
     private static IEnumerable<Building> SamplePieces()
     {
+        const float Step = GridPlan.CellSize;
         Brickwork brickwork = Brickwork.Buff;
 
         // A block of four walls with an opening in one, so that some wall faces every way.
         yield return new BuildingPlan("Sample walls", brickwork)
-            .Outline(1.9f, new(0f, 0f), new(2.4f, 0f), new(2.4f, -2.4f), new(0f, -2.4f))
+            .Outline(1.9f, new(0f, 0f), new(2 * Step, 0f), new(2 * Step, -2 * Step), new(0f, -2 * Step))
             .Window(side: 0, at: 0.72f, width: 0.96f, sill: 0.6f, height: 0.7f)
             .Build()
-            .Placed(new Vector2(-1.2f, -1.7f));
+            .Placed(new Vector2(-Step, -Step));
 
         yield return new BuildingPlan("Sample pier and wall", brickwork)
-            .Pier(new Vector2(3f, -1.7f), Vector2.UnitX, height: 1.6f)
-            .Wall(new Vector2(4.2f, -1.7f), new Vector2(6.6f, -1.7f), height: 1.2f)
-            .Fence(new Vector2(-6.6f, -1.7f), new Vector2(-2.4f, -1.7f), height: 0.9f, pierHeight: 1.1f, bay: 1.56f)
+            .Pier(new Vector2(3 * Step, -Step), Vector2.UnitX, height: 1.6f)
+            .Wall(new Vector2(4 * Step, -Step), new Vector2(6 * Step, -Step), height: 1.2f)
+            .Fence(new Vector2(-5 * Step, -Step), new Vector2(-2 * Step, -Step), height: 0.9f, pierHeight: 1.1f, bay: 1.56f)
             .Build();
 
-        // The same bricks in other bonds, in walls a whole brick thick.
-        yield return new BuildingPlan("Sample of English bond", brickwork.In(Bond.English))
-            .Wall(new Vector2(7.2f, -1.7f), new Vector2(9.6f, -1.7f), height: 1.2f, unitsThick: 2)
-            .Build();
-        yield return new BuildingPlan("Sample of Flemish bond", brickwork.In(Bond.Flemish))
-            .Wall(new Vector2(10.2f, -1.7f), new Vector2(12.6f, -1.7f), height: 1.2f, unitsThick: 2)
-            .Build();
+        // The same bricks in the other bonds, in walls a whole brick thick: a row to the east.
+        Bond[] bonds = [Bond.English, Bond.Flemish, Bond.Header, Bond.EnglishGarden, Bond.FlemishGarden, Bond.Monk, Bond.Stack];
+        for (int i = 0; i < bonds.Length; i++)
+        {
+            float west = (7 + 2 * i) * Step;
+            yield return new BuildingPlan($"Sample of {bonds[i]} bond", brickwork.In(bonds[i]))
+                .Wall(new Vector2(west, -Step), new Vector2(west + 1.92f, -Step), height: 1.2f, unitsThick: 2)
+                .Build();
+        }
+
+        // And every kind of brick there is, in a row behind where the camera starts, facing it.
+        for (int i = 0; i < Brickwork.Kinds.Count; i++)
+        {
+            float east = (5 - 2 * i) * Step;
+            yield return new BuildingPlan($"Sample of {Brickwork.Kinds[i].Name} brick", Brickwork.Kinds[i].Brickwork)
+                .Wall(new Vector2(east, 2 * Step), new Vector2(east - 1.92f, 2 * Step), height: 1.4f, unitsThick: 2)
+                .Build();
+        }
     }
 }

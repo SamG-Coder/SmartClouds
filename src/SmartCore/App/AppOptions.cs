@@ -44,6 +44,12 @@ internal sealed record AppOptions
     /// <summary>What is built around the street, or null for nothing.</summary>
     public Neighbourhood? Buildings { get; init; } = Neighbourhood.Street;
 
+    /// <summary>True to start in build mode.</summary>
+    public bool Build { get; init; }
+
+    /// <summary>A file to keep what is built by hand in: read when the application starts, written whenever something is built. Null to keep nothing.</summary>
+    public string? PlanPath { get; init; }
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -126,6 +132,8 @@ internal sealed record AppOptions
         Buildings
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
+          --build                Start in build mode (B switches)
+          --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
 
         Time
           --paused               Start with everything paused
@@ -214,6 +222,12 @@ internal sealed record AppOptions
                         break;
                     case "--buildings":
                         options = options with { Buildings = ParseBuildings(args, ref i) };
+                        break;
+                    case "--build":
+                        options = options with { Build = true };
+                        break;
+                    case "--plan":
+                        options = options with { PlanPath = CommandLine.Value(args, ref i) };
                         break;
                     case "--no-buildings":
                         options = options with { Buildings = null };

@@ -1,0 +1,376 @@
+using System.Globalization;
+using System.Numerics;
+using SmartBuildings.Brick;
+using SmartBuildings.Slabs;
+using SmartBuildings.Structure;
+
+namespace SmartBuildings.Build;
+
+/// <summary>One square of the grid buildings are put together on: x counts east, z south.</summary>
+public readonly record struct Cell(int X, int Z);
+
+/// <summary>The four sides of a cell.</summary>
+public enum CellSide
+{
+    South,
+    East,
+    North,
+    West,
+}
+
+/// <summary>What a piece of wall has in it.</summary>
+public enum WallOpening
+{
+    None,
+    Door,
+    Window,
+}
+
+/// <summary>A floor in one cell.</summary>
+/// <param name="Height">How far its top stands above the ground (m).</param>
+/// <param name="Path">True for a path - grooved slabs level with the ground - false for the slab of a house.</param>
+public readonly record struct FloorPiece(float Height, bool Path);
+
+/// <summary>A piece of wall along one side of a cell, inside the cell.</summary>
+/// <param name="Brick">Which kind of brick: its number in <see cref="Brickwork.Kinds"/>.</param>
+/// <param name="Height">Height of the wall (m).</param>
+public readonly record struct WallPiece(int Brick, float Height, WallOpening Opening);
+
+/// <summary>A pier at the north-west corner of a cell.</summary>
+public readonly record struct PierPiece(int Brick, float Height);
+
+/// <summary>
+/// What is being built by hand: floors, pieces of wall and piers on a grid of cells
+/// <see cref="CellSize"/> square, put down and taken up one at a time. A plan is only that list.
+/// <see cref="ToBuilding"/> turns it into a real building: floors that touch become one pour,
+/// pieces of wall in a line become one wall with its openings, walls that meet are joined at the
+/// corner, and the bond runs through all of it - because a cell is a whole number of bricks, and
+/// every wall's bricks are counted from the same grid.
+/// </summary>
+public sealed class GridPlan
+{
+    /// <summary>Side of a cell (m): five bricks and their joints.</summary>
+    public const float CellSize = 1.2f;
+
+    private readonly Dictionary<Cell, FloorPiece> _floors = [];
+    private readonly Dictionary<(Cell Cell, CellSide Side), WallPiece> _walls = [];
+    private readonly Dictionary<Cell, PierPiece> _piers = [];
+
+    /// <summary>Goes up every time the plan changes.</summary>
+    public int Version { get; private set; }
+
+    public int Count => _floors.Count + _walls.Count + _piers.Count;
+
+    public IReadOnlyDictionary<Cell, FloorPiece> Floors => _floors;
+
+    public IReadOnlyDictionary<(Cell Cell, CellSide Side), WallPiece> Walls => _walls;
+
+    public IReadOnlyDictionary<Cell, PierPiece> Piers => _piers;
+
+    public void Set(Cell cell, FloorPiece floor) => Change(_floors, cell, floor);
+
+    public void Set(Cell cell, CellSide side, WallPiece wall) => Change(_walls, (cell, side), wall);
+
+    public void Set(Cell cell, PierPiece pier) => Change(_piers, cell, pier);
+
+    public bool RemoveFloor(Cell cell) => Changed(_floors.Remove(cell));
+
+    public bool RemoveWall(Cell cell, CellSide side) => Changed(_walls.Remove((cell, side)));
+
+    public bool RemovePier(Cell cell) => Changed(_piers.Remove(cell));
+
+    public void Clear()
+    {
+        if (Count > 0)
+        {
+            _floors.Clear();
+            _walls.Clear();
+            _piers.Clear();
+            Version++;
+        }
+    }
+
+    /// <summary>Height of the floor a wall on a cell stands on (m): 0 where there is none, or only a path.</summary>
+    public float StandingHeight(Cell cell) => _floors.TryGetValue(cell, out FloorPiece floor) && !floor.Path ? floor.Height : 0f;
+
+    // ---- The geometry of a cell ----
+
+    /// <summary>Which way a wall on a side runs, walking round the cell with it on the left: in cells, x east and z south.</summary>
+    public static (int X, int Z) Heading(CellSide side) => side switch
+    {
+        CellSide.South => (1, 0),
+        CellSide.East => (0, -1),
+        CellSide.North => (-1, 0),
+        _ => (0, 1),
+    };
+
+    /// <summary>Which way a side faces, out of its cell.</summary>
+    public static (int X, int Z) Outward(CellSide side) => side switch
+    {
+        CellSide.South => (0, 1),
+        CellSide.East => (1, 0),
+        CellSide.North => (0, -1),
+        _ => (-1, 0),
+    };
+
+    /// <summary>Where a side begins on the ground (m), walking round the cell with it on the left.</summary>
+    public static Vector2 SideStart(Cell cell, CellSide side) => CellSize * side switch
+    {
+        CellSide.South => new Vector2(cell.X, cell.Z + 1),
+        CellSide.East => new Vector2(cell.X + 1, cell.Z + 1),
+        CellSide.North => new Vector2(cell.X + 1, cell.Z),
+        _ => new Vector2(cell.X, cell.Z),
+    };
+
+    private static CellSide Next(CellSide side) => (CellSide)(((int)side + 1) & 3);
+
+    private static CellSide Previous(CellSide side) => (CellSide)(((int)side + 3) & 3);
+
+    // ---- From the plan to a building ----
+
+    /// <summary>The plan as a building. Null if nothing has been built.</summary>
+    public Building? ToBuilding(string name = "Built by hand")
+    {
+        if (Count == 0)
+        {
+            return null;
+        }
+
+        var parts = new List<Part>();
+        AddFloors(parts);
+        AddWalls(parts);
+        foreach ((Cell cell, PierPiece pier) in _piers)
+        {
+            Brickwork brick = Brickwork.Kinds[pier.Brick].Brickwork;
+            float size = brick.Coursing.Run(3);
+            Vector2 corner = new Vector2(cell.X, cell.Z) * CellSize + new Vector2(-0.5f * size, 0.5f * size);
+            parts.Add(new Pier(corner, Vector2.UnitX, size, size, pier.Height, brick));
+        }
+
+        return new Building(name, parts);
+    }
+
+    /// <summary>Every row of floors that touch, as one slab; all slabs of a height are one pour.</summary>
+    private void AddFloors(List<Part> parts)
+    {
+        foreach ((Cell cell, FloorPiece floor) in _floors)
+        {
+            if (_floors.TryGetValue(cell with { X = cell.X - 1 }, out FloorPiece west) && west == floor)
+            {
+                continue;   // not the first of its row
+            }
+
+            int cells = 1;
+            while (_floors.TryGetValue(cell with { X = cell.X + cells }, out FloorPiece east) && east == floor)
+            {
+                cells++;
+            }
+
+            // A slab's corner is its front's left one, and its front faces south.
+            Vector2 corner = new Vector2(cell.X, cell.Z + 1) * CellSize;
+            parts.Add(new Slab(corner, Vector2.UnitX, cells * CellSize, CellSize, floor.Height, floor.Path ? Concrete.Paving : Concrete.InOnePiece)
+            {
+                PatternStart = new Vector2(corner.X, -corner.Y),
+                MeetsGround = false,
+                Pour = 1 + (int)MathF.Round(floor.Height * 1000f) * 2 + (floor.Path ? 1 : 0),
+            });
+        }
+    }
+
+    /// <summary>Every line of wall pieces that follow one another, as one wall, joined at its ends to the walls it meets.</summary>
+    private void AddWalls(List<Part> parts)
+    {
+        foreach (((Cell cell, CellSide side), WallPiece piece) in _walls)
+        {
+            (int hx, int hz) = Heading(side);
+            Cell before = new(cell.X - hx, cell.Z - hz);
+            if (Continues(before, side, piece, StandingHeight(cell)))
+            {
+                continue;   // not the first of its line
+            }
+
+            // The pieces of the line, and what is in each.
+            float standing = StandingHeight(cell);
+            int pieces = 1;
+            Cell last = cell;
+            while (Continues(new Cell(cell.X + hx * pieces, cell.Z + hz * pieces), side, piece, standing))
+            {
+                last = new Cell(cell.X + hx * pieces, cell.Z + hz * pieces);
+                pieces++;
+            }
+
+            Brickwork brick = Brickwork.Kinds[piece.Brick].Brickwork;
+            Coursing coursing = brick.Coursing;
+            float halfJoint = 0.5f * coursing.Joint;
+            WallEnd atStart = JoinAtStart(cell, side);
+            WallEnd atEnd = JoinAtEnd(last, side);
+
+            // The grid's lines are where the middles of the joints fall: the face of a wall stands
+            // half a joint inside its line, and its ends half a joint short of the corners - or
+            // half a joint past them, where the corner goes in.
+            Vector2 heading = new(hx, hz);
+            (int ox, int oz) = Outward(side);
+            Vector2 inward = new(-ox, -oz);
+            Vector2 lineStart = SideStart(cell, side);
+            Vector2 start = lineStart + inward * halfJoint + heading * (atStart == WallEnd.InnerCorner ? -halfJoint : halfJoint);
+            Vector2 end = lineStart + heading * (pieces * CellSize) + inward * halfJoint
+                        + heading * (atEnd == WallEnd.InnerCorner ? halfJoint : -halfJoint);
+
+            var openings = new List<Opening>();
+            float height = coursing.Top(coursing.CoursesIn(piece.Height));
+            for (int i = 0; i < pieces; i++)
+            {
+                WallOpening opening = _walls[(new Cell(cell.X + hx * i, cell.Z + hz * i), side)].Opening;
+                float sill = opening == WallOpening.Window ? coursing.Top(coursing.CoursesIn(0.95f)) : 0f;
+                float head = MathF.Min(coursing.Bed(coursing.CoursesIn(2.06f)), height);
+                if (opening != WallOpening.None && head - sill > 0.2f)
+                {
+                    // Eight steps wide in the middle of the piece, a step of wall either side.
+                    float from = i * CellSize + coursing.Step - halfJoint - Vector2.Dot(start - lineStart, heading);
+                    openings.Add(new Opening(from, coursing.Gap(8), sill, head - sill));
+                }
+            }
+
+            parts.Add(new Wall(start, end, height, brick)
+            {
+                Base = standing,
+                AtStart = atStart,
+                AtEnd = atEnd,
+                Openings = openings,
+                BondLead = BondLead(start, side, coursing),
+            });
+        }
+    }
+
+    /// <summary>True if a cell has a piece of wall on a side that belongs to the same wall as another: the same bricks, as high, standing as high.</summary>
+    private bool Continues(Cell cell, CellSide side, WallPiece like, float standing) =>
+        _walls.TryGetValue((cell, side), out WallPiece piece)
+        && piece.Brick == like.Brick && piece.Height == like.Height && StandingHeight(cell) == standing;
+
+    /// <summary>How a wall ends at the far corner of a piece: against the wall round the corner of its own cell (a corner that sticks out), or the one round the other way (a corner that goes in).</summary>
+    private WallEnd JoinAtEnd(Cell cell, CellSide side)
+    {
+        if (_walls.ContainsKey((cell, Next(side))))
+        {
+            return WallEnd.OuterCorner;
+        }
+
+        (int hx, int hz) = Heading(side);
+        (int ox, int oz) = Outward(side);
+        return _walls.ContainsKey((new Cell(cell.X + hx + ox, cell.Z + hz + oz), Previous(side))) ? WallEnd.InnerCorner : WallEnd.Free;
+    }
+
+    private WallEnd JoinAtStart(Cell cell, CellSide side)
+    {
+        if (_walls.ContainsKey((cell, Previous(side))))
+        {
+            return WallEnd.OuterCorner;
+        }
+
+        // The wall that would turn the other way into this one: the one this is the turn of.
+        CellSide turning = Next(side);
+        (int hx, int hz) = Heading(turning);
+        (int ox, int oz) = Outward(turning);
+        return _walls.ContainsKey((new Cell(cell.X - hx - ox, cell.Z - hz - oz), turning)) ? WallEnd.InnerCorner : WallEnd.Free;
+    }
+
+    /// <summary>
+    /// Where a wall begins in the pattern of its bricks. Every wall counts its bricks from the
+    /// grid, walls that run north-south half a brick off those that run east-west: that alone
+    /// makes the courses of two walls that meet lap over one another, wherever they meet.
+    /// </summary>
+    private static float BondLead(Vector2 start, CellSide side, Coursing coursing)
+    {
+        float halfJoint = 0.5f * coursing.Joint;
+        bool alongX = side is CellSide.South or CellSide.North;
+        float along = alongX ? start.X : start.Y;
+        float line = alongX ? start.Y : start.X;
+        float steps = MathF.Round(line / coursing.Step) + (alongX ? 0f : 1f);
+        float inPattern = along - halfJoint + coursing.Step * steps;
+
+        // South and west sides run the way the pattern does; north and east sides run against it.
+        return side is CellSide.South or CellSide.West ? inPattern : coursing.UnitLength - inPattern;
+    }
+
+    // ---- Keeping a plan ----
+
+    /// <summary>The plan as text, a line to a piece.</summary>
+    public string ToText()
+    {
+        var text = new System.Text.StringBuilder();
+        CultureInfo plain = CultureInfo.InvariantCulture;
+        foreach ((Cell cell, FloorPiece floor) in _floors.OrderBy(f => (f.Key.Z, f.Key.X)))
+        {
+            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Path ? "path" : "slab")}"));
+        }
+
+        foreach (((Cell cell, CellSide side), WallPiece wall) in _walls.OrderBy(w => (w.Key.Cell.Z, w.Key.Cell.X, w.Key.Side)))
+        {
+            text.AppendLine(string.Create(plain, $"wall {cell.X} {cell.Z} {side} {wall.Brick} {wall.Height} {wall.Opening}"));
+        }
+
+        foreach ((Cell cell, PierPiece pier) in _piers.OrderBy(p => (p.Key.Z, p.Key.X)))
+        {
+            text.AppendLine(string.Create(plain, $"pier {cell.X} {cell.Z} {pier.Brick} {pier.Height}"));
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>A plan from text written by <see cref="ToText"/>. Lines it cannot read are left out.</summary>
+    public static GridPlan FromText(string text)
+    {
+        var plan = new GridPlan();
+        CultureInfo plain = CultureInfo.InvariantCulture;
+        foreach (string line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            string[] words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            try
+            {
+                var cell = new Cell(int.Parse(words[1], plain), int.Parse(words[2], plain));
+                switch (words[0])
+                {
+                    case "floor":
+                        plan._floors[cell] = new FloorPiece(float.Parse(words[3], plain), words[4] == "path");
+                        break;
+                    case "wall":
+                        int brick = Math.Clamp(int.Parse(words[4], plain), 0, Brickwork.Kinds.Count - 1);
+                        plan._walls[(cell, Enum.Parse<CellSide>(words[3]))] =
+                            new WallPiece(brick, float.Parse(words[5], plain), Enum.Parse<WallOpening>(words[6]));
+                        break;
+                    case "pier":
+                        plan._piers[cell] = new PierPiece(
+                            Math.Clamp(int.Parse(words[3], plain), 0, Brickwork.Kinds.Count - 1), float.Parse(words[4], plain));
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is FormatException or IndexOutOfRangeException or ArgumentException or OverflowException)
+            {
+                // A line that is not a piece.
+            }
+        }
+
+        return plan;
+    }
+
+    private void Change<TKey, TPiece>(Dictionary<TKey, TPiece> pieces, TKey key, TPiece piece)
+        where TKey : notnull
+        where TPiece : struct, IEquatable<TPiece>
+    {
+        if (!pieces.TryGetValue(key, out TPiece there) || !there.Equals(piece))
+        {
+            pieces[key] = piece;
+            Version++;
+        }
+    }
+
+    private bool Changed(bool removed)
+    {
+        if (removed)
+        {
+            Version++;
+        }
+
+        return removed;
+    }
+}

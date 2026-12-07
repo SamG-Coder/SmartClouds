@@ -51,11 +51,19 @@ internal struct BrickworkData
     /// <summary>x = variety from brick to brick, y = share of bricks the kiln has discoloured, z = weathering, each 0 to 1.</summary>
     public Vector4 Character;
 
+    /// <summary>rgb = what the commonest mark of the fire does to a brick's colour (a multiplier).</summary>
+    public Vector4 Flash;
+
+    /// <summary>rgb = the colour of bricks laid end-on next to the others (a multiplier).</summary>
+    public Vector4 Headers;
+
     public BrickworkData(Brickwork brickwork)
     {
         Clay = new Vector4(brickwork.Clay, brickwork.JointDepth);
         Mortar = new Vector4(brickwork.Mortar, 0f);
         Character = new Vector4(brickwork.Variety, brickwork.Flashed, brickwork.Weathering, 0f);
+        Flash = new Vector4(brickwork.Flash, 0f);
+        Headers = new Vector4(brickwork.HeaderTint, 0f);
     }
 }
 

@@ -5,6 +5,7 @@ using Silk.NET.Input.Glfw;
 using Silk.NET.Maths;
 using Silk.NET.Windowing;
 using Silk.NET.Windowing.Glfw;
+using SmartBuildings.Build;
 using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartCore.Rendering;
@@ -12,6 +13,7 @@ using SmartEngine;
 using SmartEngine.Scene;
 using SmartEngine.Scene.Collision;
 using SmartEngine.Scene.FirstPerson;
+using SmartEngine.Ui;
 using SmartGrass.Lawn;
 using SmartRoads.Road;
 
@@ -45,6 +47,9 @@ internal sealed class Application : IDisposable
     private readonly IWindow _window;
     private readonly IInputContext _input;
     private readonly IKeyboard? _keyboard;
+    private readonly IMouse? _mouse;
+    private readonly UiContext _ui = new(UiFont.LoadBuiltIn());
+    private readonly BuildMode _build;
     private readonly Renderer _renderer;
 
     private readonly Camera _camera = new() { Exposure = DefaultExposure };
@@ -64,6 +69,15 @@ internal sealed class Application : IDisposable
     private RenderQuality _quality;
     private bool _drawLawn;
     private bool _drawBuildings = true;
+    private bool _building;
+    private int _pieceAsked = -1;       // what the keys have asked of build mode since its last frame
+    private bool _turnAsked;
+    private float _wheelTurned;
+    private bool _placeArmed;           // the button has been up since the mouse became the camera's: a press now is meant
+    private bool _removeArmed;
+    private int _planSaved;
+    private ObstacleField _obstacles = ObstacleField.Empty;
+    private int _obstaclesVersion = -1;
     private float _windStrength = 1f;
     private float _lawnTime;
     private int _viewIndex;
@@ -96,6 +110,7 @@ internal sealed class Application : IDisposable
         _input = _window.CreateInput();
         _keyboard = _input.Keyboards.Count > 0 ? _input.Keyboards[0] : null;
         IMouse? mouse = _input.Mice.Count > 0 ? _input.Mice[0] : null;
+        _mouse = mouse;
         if (_keyboard is not null)
         {
             _keyboard.KeyDown += OnKeyDown;
@@ -105,13 +120,19 @@ internal sealed class Application : IDisposable
         // that is what stills and measurements want.
         bool flying = options.Fly || options.EyeHeight is not null;
         _view = new FirstPersonCamera(_camera, _ground, flying ? CameraMode.Fly : CameraMode.Walk);
-        _view.Walk.Obstacles = Obstacles;
-        _view.Adopt();
         _controls = new CameraInputReader(_keyboard, mouse);
+
+        // What is built: whatever stands round the street, and what build mode adds to it by hand.
+        _build = new BuildMode(
+            options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan());
+        _planSaved = _build.Plan.Version;
+        RefreshObstacles();
+        _view.Adopt();
+        SetBuilding(options.Build);
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
-            withBuildings: options.Buildings is not null);
+            withBuildings: true, _ui.Draw.Font);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -130,10 +151,7 @@ internal sealed class Application : IDisposable
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
         Log.Info("Time:    T/G = later/earlier in the day, P = pause, -/= = slower/faster");
         Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
-        if (options.Buildings is { } built)
-        {
-            Log.Info($"Buildings: {built.Name} - {built.Estate.Buildings.Count} buildings in {built.Estate.FaceCount} faces; B = on/off");
-        }
+        Log.Info($"Buildings: {options.Buildings?.Name ?? "none"} - {_build.Plan.Count} pieces on the grid, {_build.Estate.FaceCount} faces in all; N = on/off");
         Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
     }
 
@@ -173,7 +191,7 @@ internal sealed class Application : IDisposable
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
                 _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
-                _drawBuildings ? _options.Buildings?.Estate : null, _drawLawn, screenshot);
+                _drawBuildings ? _build.Estate : null, _drawLawn, _ui.Draw, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -198,7 +216,16 @@ internal sealed class Application : IDisposable
     private void Update(float realSeconds)
     {
         _view.Look.Turn(_options.TurnDegreesPerSecond * DegreesToRadians * realSeconds);
-        _view.Update(_controls.Read(), realSeconds);
+        // In build mode the wheel chooses bricks; otherwise it is the camera's.
+        CameraInput asked = _controls.Read();
+        if (_building)
+        {
+            _wheelTurned += asked.SpeedSteps;
+            asked = asked with { SpeedSteps = 0f };
+        }
+
+        _view.Update(asked, realSeconds);
+        UpdateInterface();
 
         if (_keyboard is not null)
         {
@@ -297,9 +324,22 @@ internal sealed class Application : IDisposable
                 Log.Info($"View -> {ViewPreset.All[_viewIndex].Name}");
                 break;
             case Key.R:
-                ToggleQuality();
+                // Building, R turns the piece in hand; otherwise it changes how the clouds are drawn.
+                if (_building)
+                {
+                    _turnAsked = true;
+                }
+                else
+                {
+                    ToggleQuality();
+                }
+
                 break;
             case Key.B:
+                SetBuilding(!_building);
+                Log.Info(_building ? "Build mode -> on: look where a piece should go; left click places, right click removes" : "Build mode -> off");
+                break;
+            case Key.N:
                 _drawBuildings = !_drawBuildings;
                 _view.Walk.Obstacles = Obstacles;
                 Log.Info(_drawBuildings ? "Buildings -> on" : "Buildings -> off");
@@ -315,7 +355,16 @@ internal sealed class Application : IDisposable
                 _clock.TimeScale *= 2f;
                 break;
             case >= Key.Number1 and <= Key.Number9:
-                SelectWeather(key - Key.Number1);
+                // Building, the numbers take a piece in hand; otherwise they change the weather.
+                if (_building)
+                {
+                    _pieceAsked = key - Key.Number1;
+                }
+                else
+                {
+                    SelectWeather(key - Key.Number1);
+                }
+
                 break;
             case >= Key.F1 and <= Key.F11:
                 // The function keys go to the lawn's presets first and the road's after them.
@@ -334,7 +383,98 @@ internal sealed class Application : IDisposable
     }
 
     /// <summary>What the walker runs into: the buildings, while they are there.</summary>
-    private ObstacleField Obstacles => _drawBuildings && _options.Buildings is { } built ? built.Obstacles : ObstacleField.Empty;
+    private ObstacleField Obstacles => _drawBuildings ? _obstacles : ObstacleField.Empty;
+
+    /// <summary>Goes into build mode or out of it. Building is done looking: the mouse is the camera's while it lasts.</summary>
+    private void SetBuilding(bool building)
+    {
+        _building = building;
+        if (building)
+        {
+            _controls.Capture();
+        }
+    }
+
+    /// <summary>One frame of user interface: build mode's, while it is on. Whatever it built is then solid, and kept.</summary>
+    private void UpdateInterface()
+    {
+        Vector2D<int> pixels = _window.FramebufferSize;
+        if (pixels.X <= 0 || pixels.Y <= 0)
+        {
+            return;
+        }
+
+        _ui.Begin(new UiInput(default, Down: false, Present: false), new Vector2(pixels.X, pixels.Y));
+        if (_building)
+        {
+            // The buttons build while they are held - but not a press that only gave the mouse back
+            // to the camera: a button counts once it has been up with the mouse the camera's.
+            bool captured = _controls.Captured;
+            bool place = _mouse?.IsButtonPressed(MouseButton.Left) ?? false;
+            bool remove = _mouse?.IsButtonPressed(MouseButton.Right) ?? false;
+            _placeArmed = captured && (_placeArmed || !place);
+            _removeArmed = captured && (_removeArmed || !remove);
+
+            int bricks = (int)_wheelTurned;
+            _build.Frame(_ui, _camera, new BuildInput(
+                Placing: place && _placeArmed, Removing: remove && _removeArmed,
+                Turn: _turnAsked, Select: _pieceAsked, NextBrick: bricks));
+
+            _wheelTurned -= bricks;
+        }
+
+        _pieceAsked = -1;
+        _turnAsked = false;
+        _ui.End();
+        RefreshObstacles();
+        SavePlan();
+    }
+
+    /// <summary>What was built by hand last time, if a file was named for it and is there.</summary>
+    private static GridPlan? LoadPlan(string? path)
+    {
+        if (path is null || !File.Exists(path))
+        {
+            return null;
+        }
+
+        GridPlan plan = GridPlan.FromText(File.ReadAllText(path));
+        Log.Info($"Plan:    {plan.Count} pieces built by hand, from {path}");
+        return plan;
+    }
+
+    /// <summary>Writes what has been built by hand to its file, if it has changed and a file was named.</summary>
+    private void SavePlan()
+    {
+        if (_options.PlanPath is { } path && _build.Plan.Version != _planSaved)
+        {
+            _planSaved = _build.Plan.Version;
+            try
+            {
+                if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } folder)
+                {
+                    Directory.CreateDirectory(folder);
+                }
+
+                File.WriteAllText(path, _build.Plan.ToText());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Log.Warn($"What was built could not be written to {path}: {ex.Message}");
+            }
+        }
+    }
+
+    /// <summary>Makes what build mode has built solid, if it has built anything since last time.</summary>
+    private void RefreshObstacles()
+    {
+        if (_build.Version != _obstaclesVersion)
+        {
+            _obstaclesVersion = _build.Version;
+            _obstacles = new ObstacleField(_build.Estate.Obstacles);
+            _view.Walk.Obstacles = Obstacles;
+        }
+    }
 
     private string QualityName => _quality == RenderQuality.PathTraced ? "path traced" : "fast";
 

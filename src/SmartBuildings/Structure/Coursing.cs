@@ -14,6 +14,18 @@ public enum Bond
 
     /// <summary>Lengthways and end-on units turn about within every course, each end-on one centred on a lengthways one below.</summary>
     Flemish,
+
+    /// <summary>Every unit end-on, each course half a unit's width along from the one below. For walls a whole unit thick, and for curves.</summary>
+    Header,
+
+    /// <summary>Three courses of units lengthways, half-lapped, then one course end-on: English bond with fewer of the costly end-on courses.</summary>
+    EnglishGarden,
+
+    /// <summary>Three lengthways units to each end-on one in every course (Sussex bond): Flemish bond with fewer end-on units.</summary>
+    FlemishGarden,
+
+    /// <summary>Two lengthways units to each end-on one in every course, the end-on one over the joint between the two below.</summary>
+    Monk,
 }
 
 /// <summary>
@@ -56,20 +68,11 @@ public readonly record struct Coursing(float UnitLength, float UnitHeight, float
     public float Bed(int courses) => courses * CourseHeight;
 
     /// <summary>
-    /// How far (m) the units of a course are moved along from where they would be if every course
-    /// were laid like course 0. Mirrors <c>Shaders/include/coursing.glsl</c>.
+    /// How far (m) the units of a course of plain lengthways units are moved along from those of
+    /// course 0: in stretcher bond, half a unit in every other course. (What the other bonds do
+    /// with each course is in <c>Shaders/include/coursing.glsl</c>, the only place that needs it.)
     /// </summary>
-    public float ShiftOf(int course)
-    {
-        bool odd = (course & 1) != 0;
-        return Bond switch
-        {
-            Bond.Stretcher => odd ? Step : 0f,
-            Bond.English => odd ? (UnitWidth + Joint) * 0.5f : 0f,
-            Bond.Flemish => odd ? (UnitLength + UnitWidth) * 0.5f + Joint : 0f,
-            _ => 0f,
-        };
-    }
+    public float ShiftOf(int course) => Bond == Bond.Stretcher && (course & 1) != 0 ? Step : 0f;
 
     /// <summary>
     /// Going round a corner in stretcher bond, a course that ended with a whole unit shows that

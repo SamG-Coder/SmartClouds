@@ -17,7 +17,12 @@
     <PackageReference Include="Silk.NET.Input.Common" />
   </ItemGroup>
 
-  <!-- GLSL -> SPIR-V -> embedded resources (the one shader every renderer shares). -->
+  <!-- The font of the user interface, baked by tools/make_ui_font.py. -->
+  <ItemGroup>
+    <EmbeddedResource Include="Ui\ui_font.bin" LogicalName="ui_font.bin" />
+  </ItemGroup>
+
+  <!-- GLSL -> SPIR-V -> embedded resources (what every renderer shares, and the user interface's). -->
   <Import Project="$(MSBuildThisFileDirectory)..\..\build\Shaders.targets" />
 
 </Project>

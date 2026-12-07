@@ -8,10 +8,14 @@
 // by two whole numbers and everything about it follows from those.
 // Mirrors Structure/Coursing.cs (the enum Bond, and ShiftOf).
 
-const uint BOND_STRETCHER = 0u;  // every unit lengthways, each course half a unit along from the one below
-const uint BOND_STACK = 1u;      // every unit straight above the one below
-const uint BOND_ENGLISH = 2u;    // courses of units lengthways and courses end-on, turn about
-const uint BOND_FLEMISH = 3u;    // lengthways and end-on turn about within every course
+const uint BOND_STRETCHER = 0u;       // every unit lengthways, each course half a unit along from the one below
+const uint BOND_STACK = 1u;           // every unit straight above the one below
+const uint BOND_ENGLISH = 2u;         // courses of units lengthways and courses end-on, turn about
+const uint BOND_FLEMISH = 3u;         // lengthways and end-on turn about within every course
+const uint BOND_HEADER = 4u;          // every unit end-on
+const uint BOND_ENGLISH_GARDEN = 5u;  // three courses lengthways, then one end-on
+const uint BOND_FLEMISH_GARDEN = 6u;  // three lengthways to each end-on one in every course
+const uint BOND_MONK = 7u;            // two lengthways to each end-on one in every course
 
 // Which side of its units a face shows (the second byte of a face's 'bond'; Structure/Face.cs, Laying).
 const uint LAYING_COURSES = 0u;    // their faces, course upon course: the side of a wall
@@ -43,32 +47,76 @@ CoursedUnit unitAt(vec2 p, vec2 unit, float header, float joint, uint bond)
     found.within.y = p.y - float(course) * courseHeight;
     found.axis = vec2(1.0, 0.0);
 
-    float x = p.x + halfJoint;
-    if (bond == BOND_FLEMISH)
+    // What this course is made of. Either units of one kind, lengthways or end-on, moved along by
+    // so much; or groups of so many lengthways units and one end-on one, every other course half
+    // a group along - which puts each end-on unit over the middle of the lengthways ones below.
+    int toEachHeader = 0;        // lengthways units in a group; 0 = the course is all of one kind
+    float unitLength = unit.x;
+    float shift = 0.0;
+    switch (bond)
     {
-        // One lengthways and one end-on make a pair; every other course is half a pair along.
-        float pair = unit.x + header + 2.0 * joint;
-        x += odd ? 0.5 * pair : 0.0;
-        float pairs = floor(x / pair);
-        float inPair = x - pairs * pair;
-        bool endOn = inPair >= unit.x + joint;
-        found.id = ivec2(2 * int(pairs) + (endOn ? 1 : 0), course);
+        case BOND_STRETCHER:
+            shift = odd ? 0.5 * (unit.x + joint) : 0.0;
+            break;
+
+        case BOND_HEADER:
+            unitLength = header;
+            shift = odd ? 0.5 * (header + joint) : 0.0;
+            break;
+
+        case BOND_ENGLISH:
+            if (odd)
+            {
+                unitLength = header;
+                shift = 0.5 * (header + joint);
+            }
+            break;
+
+        case BOND_ENGLISH_GARDEN:
+        {
+            int inFour = ((course % 4) + 4) % 4;
+            if (inFour == 3)
+            {
+                unitLength = header;
+                shift = 0.5 * (header + joint);
+            }
+            else
+            {
+                shift = (inFour & 1) != 0 ? 0.5 * (unit.x + joint) : 0.0;
+            }
+            break;
+        }
+
+        case BOND_FLEMISH:
+            toEachHeader = 1;
+            break;
+
+        case BOND_MONK:
+            toEachHeader = 2;
+            break;
+
+        case BOND_FLEMISH_GARDEN:
+            toEachHeader = 3;
+            break;
+    }
+
+    float x = p.x + halfJoint;
+    float stretcher = unit.x + joint;
+    if (toEachHeader > 0)
+    {
+        float group = float(toEachHeader) * stretcher + header + joint;
+        x += odd ? 0.5 * group : 0.0;
+        float groups = floor(x / group);
+        float inGroup = x - groups * group;
+        int which = min(int(inGroup / stretcher), toEachHeader);   // the last of a group is the end-on one
+        bool endOn = which == toEachHeader;
+        found.id = ivec2((toEachHeader + 1) * int(groups) + which, course);
         found.size.x = endOn ? header : unit.x;
-        found.within.x = inPair - (endOn ? unit.x + joint : 0.0) - halfJoint;
+        found.within.x = inGroup - float(which) * stretcher - halfJoint;
         return found;
     }
 
-    float unitLength = unit.x;
-    if (bond == BOND_STRETCHER)
-    {
-        x += odd ? 0.5 * (unit.x + joint) : 0.0;
-    }
-    else if (bond == BOND_ENGLISH && odd)
-    {
-        unitLength = header;
-        x += 0.5 * (header + joint);
-    }
-
+    x += shift;
     float spacing = unitLength + joint;
     float number = floor(x / spacing);
     found.id = ivec2(int(number), course);

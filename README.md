@@ -90,6 +90,7 @@ SmartCore --lawn meadow --weather towering --eye-height 0.3 --pitch 6 --wind 6  
 SmartCore --no-lawn --pitch 42 --quality path                      # the sky alone, clouds path traced
 SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing on a tired street
 SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
+SmartCore --build --plan my-house.plan                               # build mode; what is built is kept in the file
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
 ```
 
@@ -104,7 +105,8 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
 | `F6` - `F8` | Road: Worn, Fresh, Tired (blends over six seconds) |
-| `B` | Buildings on / off |
+| `B` | Build mode, in the first person: look where a piece should go and its outline shows there. `1` - `7` take a piece in hand (floor, path, wall, door, window, low wall, pier), left click puts it down and right click takes it up - hold either and look along to lay or lift a row - the wheel changes the kind of brick, `R` takes the far side of the line. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
+| `N` | Buildings on / off |
 | `L` | Lawn on / off (the sky alone) |
 | `[` / `]` | Wind over the lawn weaker / stronger |
 | `T` / `G` | Later / earlier in the day |
@@ -167,7 +169,8 @@ SmartCore/
 ├─ Directory.Packages.props      NuGet package versions (central package management)
 ├─ build/Shaders.targets         GLSL -> SPIR-V -> embedded resource, for every project with a Shaders folder
 ├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn), compare_road.py (road) and
-│                                compare_wall.py (brick walls): render against photo
+│                                compare_wall.py (brick walls): render against photo; make_ui_font.py bakes the
+│                                user interface's font
 ├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/   Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
@@ -180,12 +183,15 @@ SmartCore/
    ├─ SmartGrass/                The lawn module  - LawnRenderer.cs is its front door
    ├─ SmartRoads/                The road module  - RoadRenderer.cs is its front door
    ├─ SmartBuildings/            The buildings module - BuildingRenderer.cs is its front door, Structure/ the
-   │                             core every kind of building shares, Brick/ the first kind
+   │                             core every kind of building shares, Brick/ and Slabs/ the kinds, Build/ the
+   │                             tools for building by hand
    └─ SmartEngine/               What all five are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
       ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, sampling the shade
+      ├─ Ui/                     The user interface: a list of shapes drawn in one call, a baked font, and an
+      │                          interface declared afresh each frame, one small function to a widget
       ├─ Scene/                  Camera, the ground underfoot, sun (position from time of day)
       │  ├─ Collision/           What is solid: obstacles, and a field of them a walker is moved through
       │  └─ FirstPerson/         The first-person camera in parts: mouse look, walking, flying, key bindings
@@ -207,6 +213,15 @@ SmartEngine`. The four modules do not reference each other.
   and the camera slides along them, steps onto the low ones and bumps its head on the ones
   overhead. To cast shadows, draw into `SolidShadows` between `Begin` and `End` with a depth-only
   pipeline; to be shaded, include `shared/solid_shade.glsl`. `BuildingRenderer` does both.
+- **A piece of user interface**: between `UiContext.Begin` and `End`, call widgets -
+  `ui.BeginPanel`, `ui.Button("Undo")`, `ui.Slider("Height", ref h, 0, 1)`, `ui.Label($"{n} built")` -
+  and hand `ui.Draw` to `Renderer.DrawFrame`. A widget is a function in `SmartEngine/Ui/Widgets`
+  written against three things: where the next thing goes (`Next`), what the pointer is doing to
+  it (`Press`), and something to draw with (`Draw`). Nothing is kept between frames and a frame
+  allocates nothing.
+- **A piece to build with**: a `BuildPiece` (`SmartBuildings/Build`): its name on the bar, where it
+  would go for a spot that is aimed at, the room it takes up, and how it puts itself into the
+  plan. Floors, walls, openings and piers are three such classes; a roof would be a fourth.
 - **How the camera moves**: `src/SmartEngine/Scene/FirstPerson`. `WalkSettings` and `FlySettings`
   hold every number (speeds, eye height, jump, head bob), `CameraBindings` the keys, and another
   way of moving - a bicycle, a car - is another `ICameraMotion`. What it walks on is an `IGround`;

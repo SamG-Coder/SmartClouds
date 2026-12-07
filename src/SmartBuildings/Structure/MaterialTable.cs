@@ -11,7 +11,7 @@ namespace SmartBuildings.Structure;
 internal sealed class MaterialTable
 {
     /// <summary>The most different kinds of brickwork one set of buildings can use (BRICKWORKS in building_frame.glsl).</summary>
-    public const int MostBrickworks = 4;
+    public const int MostBrickworks = 8;
 
     private readonly List<Brickwork> _brickworks = [];
 
@@ -23,7 +23,8 @@ internal sealed class MaterialTable
         switch (material)
         {
             case Brickwork brickwork:
-                int index = _brickworks.IndexOf(brickwork);
+                // The same bricks in another bond are the same brickwork to look at: the bond goes with the face.
+                int index = _brickworks.FindIndex(known => known with { Coursing = brickwork.Coursing } == brickwork);
                 if (index < 0)
                 {
                     if (_brickworks.Count == MostBrickworks)

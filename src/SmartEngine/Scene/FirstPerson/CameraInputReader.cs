@@ -29,7 +29,7 @@ public sealed class CameraInputReader
         {
             mouse.MouseDown += (_, button) =>
             {
-                if (button == _bindings.Capture)
+                if (button == _bindings.Capture && CaptureOnClick)
                 {
                     Capture();
                 }
@@ -37,6 +37,12 @@ public sealed class CameraInputReader
             mouse.Scroll += (_, wheel) => _scrolled += wheel.Y;
         }
     }
+
+    /// <summary>
+    /// True (as it is unless set) if a click in the window gives the mouse to the camera. Set it to false
+    /// while the pointer is needed for something else - a user interface - and looking is by the held button only.
+    /// </summary>
+    public bool CaptureOnClick { get; set; } = true;
 
     /// <summary>True while the mouse belongs to the camera.</summary>
     public bool Captured { get; private set; }
