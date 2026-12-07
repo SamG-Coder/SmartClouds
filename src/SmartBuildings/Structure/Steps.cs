@@ -39,6 +39,12 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
     /// <summary>0 for steps cast by themselves; pieces of one building with the same other number are one pour.</summary>
     public int Pour { get; init; }
 
+    /// <summary>What the steps are painted on top - treads and risers - or null for bare concrete.</summary>
+    public Finishes.Paint? TopPaint { get; init; }
+
+    /// <summary>What they are painted underneath and down their sides, or null for bare concrete.</summary>
+    public Finishes.Paint? UnderPaint { get; init; }
+
     internal override int Piece => Pour;
 
     public override Part Placed(in Matrix3x2 onto) =>
@@ -48,6 +54,8 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
             TopCut = TopCut,
             Run = Run,
             Pour = Pour,
+            TopPaint = TopPaint,
+            UnderPaint = UnderPaint,
         };
 
     /// <summary>Height of the underside above the piece's foot, so far along it (m): one riser under the line of the steps' inner corners - and for a piece on the floor, no lower than the floor.</summary>
@@ -80,6 +88,19 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
         }
 
         // As seen from below the steps looking up them: right along the risers, forward up the flight.
+        // A face of the steps: in its paint if it has one, otherwise the concrete.
+        void Face(bool onTop, Laying laying, Vector3 origin, Vector3 along, float width, Vector3 rises, float height, Vector2 pattern, float direction = 1f, int cut = -1)
+        {
+            if ((onTop ? TopPaint : UnderPaint) is { } paint)
+            {
+                faces.AddFinished(paint, Finishes.Moulding.Lining, 0u, origin, along, width, rises, height, pattern, cut: cut);
+            }
+            else
+            {
+                faces.Add(Material, laying, origin, along, width, rises, height, pattern, direction, cut: cut);
+            }
+        }
+
         Vector3 forward = new(Climbs.X, 0f, Climbs.Y);
         Vector3 right = new(-Climbs.Y, 0f, Climbs.X);
         Vector3 up = Vector3.UnitY;
@@ -95,21 +116,19 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
 
             // The concrete as if it were unfolded flat: up a riser, back along a tread, up the next.
             float unfolded = (Run / Going + step) * (Going + Riser);
-            faces.Add(Material, Laying.Courses, start + forward * from + up * foot, right, Width, up, Riser, new Vector2(0f, unfolded));
-            faces.Add(Material, Laying.Beds, start + forward * from + up * tread, right, Width, forward, depth, new Vector2(0f, unfolded + Riser));
+            Face(true, Laying.Courses, start + forward * from + up * foot, right, Width, up, Riser, new Vector2(0f, unfolded));
+            Face(true, Laying.Beds, start + forward * from + up * tread, right, Width, forward, depth, new Vector2(0f, unfolded + Riser));
 
             // Its two sides, each a rectangle under the tread down to where the underside is at
             // the step's far end, and under that the three-cornered piece down to the underside.
             float high = Under(to), low = Under(from);
             Vector2 side = new(Run + from, Foot);
-            faces.Add(Material, Laying.Courses, start + right * Width + forward * from + up * high, forward, depth, up, tread - high, side + new Vector2(0f, high));
-            faces.Add(Material, Laying.Courses, start + forward * to + up * high, -forward, depth, up, tread - high, side + new Vector2(depth + 40f, high), direction: -1f);
+            Face(false, Laying.Courses, start + right * Width + forward * from + up * high, forward, depth, up, tread - high, side + new Vector2(0f, high));
+            Face(false, Laying.Courses, start + forward * to + up * high, -forward, depth, up, tread - high, side + new Vector2(depth + 40f, high), direction: -1f);
             if (high - low > 1e-4f)
             {
-                faces.Add(Material, Laying.Courses, start + right * Width + forward * from + up * low, forward, depth, up, high - low, side + new Vector2(0f, low), cut: 1);
-                faces.Add(
-                    Material, Laying.Courses, start + forward * to + up * low, -forward, depth, up, high - low, side + new Vector2(depth + 40f, low),
-                    direction: -1f, cut: 0);
+                Face(false, Laying.Courses, start + right * Width + forward * from + up * low, forward, depth, up, high - low, side + new Vector2(0f, low), cut: 1);
+                Face(false, Laying.Courses, start + forward * to + up * low, -forward, depth, up, high - low, side + new Vector2(depth + 40f, low), direction: -1f, cut: 0);
             }
         }
 
@@ -117,13 +136,13 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
         float leaves = OnFloor ? Going : 0f;
         if (end - leaves > 1e-4f)
         {
-            faces.Add(
-                Material, Laying.Courses, start + right * Width + forward * leaves + up * Under(leaves), -right, Width, upTheSlope,
+            Face(
+                false, Laying.Courses, start + right * Width + forward * leaves + up * Under(leaves), -right, Width, upTheSlope,
                 (end - leaves) / MathF.Cos(pitch), new Vector2(80f, (Run + leaves) / MathF.Cos(pitch)));
         }
 
         // Its far end: hidden while another piece follows, or a slab is arrived at.
         float last = Count * Riser;
-        faces.Add(Material, Laying.Courses, start + right * Width + forward * end + up * Under(end), -right, Width, up, last - Under(end), new Vector2(120f, Under(end)));
+        Face(false, Laying.Courses, start + right * Width + forward * end + up * Under(end), -right, Width, up, last - Under(end), new Vector2(120f, Under(end)));
     }
 }

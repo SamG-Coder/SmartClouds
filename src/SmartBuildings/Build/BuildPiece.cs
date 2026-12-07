@@ -151,7 +151,7 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
         plan.CanRest(spot.Cell) ? null
         : plan.StairsComeUp(spot.Cell) ? "the stairs come up through here"
         : plan.WallBelowStopsShort(spot.Cell) ? "the wall below does not reach up here: it is low, or stands on the ground and not on a slab"
-        : "up here a slab rests on the top of a wall, or joins another slab";
+        : "up here a slab rests on the top of a wall or of a flight of stairs, or joins another slab";
 
     public override string? CannotRemove(GridPlan plan, BuildSpot spot) =>
         plan.CanRemoveFloor(spot.Cell) ? null : "something stands or rests on this slab";
@@ -280,7 +280,9 @@ public sealed class StairBuild(string name) : BuildPiece(name)
         : "a flight of stairs starts on a slab";
 
     public override string? CannotRemove(GridPlan plan, BuildSpot spot) =>
-        plan.CanRemoveStair(spot.Cell) ? null : "the flight goes on from this piece: take the top one first";
+        plan.CanRemoveStair(spot.Cell) ? null
+        : plan.Stairs.TryGetValue(spot.Cell, out StairPiece top) && top.Quarter == 3 ? "the floor at the top of the flight rests on it"
+        : "the flight goes on from this piece: take the top one first";
 
     public override void Place(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) => plan.SetStair(spot.Cell, spot.Side);
 

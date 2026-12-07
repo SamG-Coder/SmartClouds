@@ -60,7 +60,7 @@ public readonly record struct FloorPiece(float Height, bool Path, int TopPaint =
 /// </summary>
 /// <param name="Rises">The side of its cell it climbs towards.</param>
 /// <param name="Quarter">Which quarter of the way up it is: 0 for the one that starts on the floor, 3 for the one that arrives at the level above.</param>
-public readonly record struct StairPiece(CellSide Rises, int Quarter);
+public readonly record struct StairPiece(CellSide Rises, int Quarter, int TopPaint = -1, int UnderPaint = -1);
 
 /// <summary>
 /// A piece of wall on the line along one side of a cell, from one corner of the grid to the next:
@@ -375,11 +375,37 @@ public sealed class GridPlan
         return MathF.Abs(top - LevelBase(edge.Cell.Level + 1)) < 0.02f;
     }
 
-    /// <summary>True if a wall stands under one of the four sides of a cell that is a level up, holding that level up.</summary>
+    /// <summary>
+    /// True if a cell that is a level up has something under it to rest on: a wall under one of
+    /// its four sides, holding that level up - or the top of a flight of stairs that arrives at it.
+    /// </summary>
     private bool OnWallTops(Cell cell)
     {
         Cell below = cell with { Level = cell.Level - 1 };
-        return HoldsUp(below, CellSide.South) || HoldsUp(below, CellSide.East) || HoldsUp(below, CellSide.North) || HoldsUp(below, CellSide.West);
+        return HoldsUp(below, CellSide.South) || HoldsUp(below, CellSide.East) || HoldsUp(below, CellSide.North) || HoldsUp(below, CellSide.West)
+            || FlightArrivesAt(cell);
+    }
+
+    private Cell? _stairGone;   // a piece of stair taken not to be there, while it is asked what would happen without it
+
+    /// <summary>
+    /// True if a flight of stairs arrives at a cell from the level below: its last piece is in the
+    /// cell before it, climbing towards it. The landing a flight comes up to can rest on the flight.
+    /// </summary>
+    public bool FlightArrivesAt(Cell cell)
+    {
+        Cell below = cell with { Level = cell.Level - 1 };
+        foreach (CellSide side in (ReadOnlySpan<CellSide>)[CellSide.South, CellSide.East, CellSide.North, CellSide.West])
+        {
+            (int x, int z) = Outward(side);
+            Cell before = below with { X = below.X - x, Z = below.Z - z };
+            if (before != _stairGone && _stairs.TryGetValue(before, out StairPiece top) && top.Quarter == 3 && top.Rises == side)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -621,10 +647,53 @@ public sealed class GridPlan
             return false;
         }
 
-        _stairs[cell] = StairFor(cell, rises);
+        // A piece that carries a flight on is painted as the flight is.
+        StairPiece stair = StairFor(cell, rises);
+        (int x, int z) = Outward(rises);
+        if (stair.Quarter > 0 && _stairs.TryGetValue(cell with { X = cell.X - x, Z = cell.Z - z }, out StairPiece before))
+        {
+            stair = stair with { TopPaint = before.TopPaint, UnderPaint = before.UnderPaint };
+        }
+
+        _stairs[cell] = stair;
         TopLevel = Math.Max(TopLevel, cell.Level);
         _changed.Add(ChunkOf(cell));
         Version++;
+        return true;
+    }
+
+    /// <summary>
+    /// Paints a flight of stairs - every piece of the flight a piece belongs to: its top (treads
+    /// and risers), or what is under and beside them.
+    /// </summary>
+    /// <returns>False if there is no stair there.</returns>
+    public bool PaintStair(Cell cell, bool underside, int paint)
+    {
+        if (!_stairs.TryGetValue(cell, out StairPiece stair))
+        {
+            return false;
+        }
+
+        paint = Math.Clamp(paint, -1, Finishes.Paint.Colours.Count - 1);
+        (int x, int z) = Outward(stair.Rises);
+        Cell first = cell with { X = cell.X - x * stair.Quarter, Z = cell.Z - z * stair.Quarter };
+        for (int quarter = 0; quarter < 4; quarter++)
+        {
+            Cell each = first with { X = first.X + x * quarter, Z = first.Z + z * quarter };
+            if (!_stairs.TryGetValue(each, out StairPiece piece) || piece.Rises != stair.Rises || piece.Quarter != quarter)
+            {
+                continue;
+            }
+
+            StairPiece painted = underside ? piece with { UnderPaint = paint } : piece with { TopPaint = paint };
+            if (painted != piece)
+            {
+                _stairs[each] = painted;
+                _changed.Add(ChunkOf(each));
+                Version++;
+            }
+        }
+
         return true;
     }
 
@@ -635,10 +704,13 @@ public sealed class GridPlan
     /// The piece of stair a line of sight meets first: one that is there, or the place where the
     /// next piece of a flight that is not yet finished would go.
     /// </summary>
-    /// <returns>The cell, the way its flight climbs, whether a piece is there already, and how far off it is; null if the look meets neither.</returns>
-    public (Cell Cell, CellSide Rises, bool There, float Distance)? StairLookedAt(Vector3 eye, Vector3 look, float reach)
+    /// <returns>
+    /// The cell, the way its flight climbs, whether a piece is there already, how far off it is, and
+    /// whether it is met from under or beside its steps rather than on them; null if the look meets neither.
+    /// </returns>
+    public (Cell Cell, CellSide Rises, bool There, float Distance, bool Under)? StairLookedAt(Vector3 eye, Vector3 look, float reach)
     {
-        (Cell, CellSide, bool, float)? nearest = null;
+        (Cell, CellSide, bool, float, bool)? nearest = null;
         float nearestFar = reach;
 
         // Every cell the look could pass over within reach, on every level. (A few hundred at most: a look reaches a few cells.)
@@ -678,6 +750,7 @@ public sealed class GridPlan
             Vector3 min = new(cell.X * CellSize, foot - (stair.Quarter == 0 ? 0f : StairRise / StairSteps), cell.Z * CellSize);
             Vector3 max = new(min.X + CellSize, foot + StairRise, min.Z + CellSize);
             float enters = 0f, leaves = nearestFar;
+            int through = -1;   // the way the look comes into the box: 0 along x, 1 from above or below, 2 along z
             for (int axis = 0; axis < 3; axis++)
             {
                 float from = eye[axis], way = look[axis];
@@ -692,18 +765,49 @@ public sealed class GridPlan
                 }
 
                 float a = (min[axis] - from) / way, b = (max[axis] - from) / way;
-                enters = MathF.Max(enters, MathF.Min(a, b));
+                if (MathF.Min(a, b) > enters)
+                {
+                    (enters, through) = (MathF.Min(a, b), axis);
+                }
+
                 leaves = MathF.Min(leaves, MathF.Max(a, b));
             }
 
             if (enters <= leaves && enters < nearestFar)
             {
-                (nearest, nearestFar) = ((cell, stair.Rises, there, enters), enters);
+                // Met on its steps, or under or beside them: by where the look comes into the box.
+                (int east, int south) = Outward(stair.Rises);
+                Vector3 at = eye + look * enters;
+                bool under;
+                if (through == 1)
+                {
+                    under = look.Y > 0f;
+                }
+                else if (through == (east != 0 ? 0 : 2))
+                {
+                    under = look.X * east + look.Z * south < 0f;   // in at its high end: its back
+                }
+                else if (through < 0)
+                {
+                    under = false;
+                }
+                else
+                {
+                    // In at a side: on the steps if above them there, beside them if not.
+                    float along = east > 0 ? at.X - min.X : east < 0 ? max.X - at.X : south > 0 ? at.Z - min.Z : max.Z - at.Z;
+                    float going = CellSize / StairSteps, riser = StairRise / StairSteps;
+                    under = at.Y < foot + (MathF.Floor(Math.Clamp(along / going, 0f, StairSteps - 1)) + 1f) * riser;
+                }
+
+                (nearest, nearestFar) = ((cell, stair.Rises, there, enters, under), enters);
             }
         }
     }
 
-    /// <summary>True if a piece of stair can be taken away: unless the next piece of its flight follows it.</summary>
+    /// <summary>
+    /// True if a piece of stair can be taken away: unless the next piece of its flight follows it,
+    /// or - for the top piece of a flight - the floor it arrives at rests on it and on nothing else.
+    /// </summary>
     public bool CanRemoveStair(Cell cell)
     {
         if (!_stairs.TryGetValue(cell, out StairPiece stair))
@@ -712,7 +816,28 @@ public sealed class GridPlan
         }
 
         (int x, int z) = Outward(stair.Rises);
-        return !(_stairs.TryGetValue(cell with { X = cell.X + x, Z = cell.Z + z }, out StairPiece next) && next.Rises == stair.Rises && next.Quarter == stair.Quarter + 1);
+        Cell beyond = cell with { X = cell.X + x, Z = cell.Z + z };
+        if (_stairs.TryGetValue(beyond, out StairPiece next) && next.Rises == stair.Rises && next.Quarter == stair.Quarter + 1)
+        {
+            return false;
+        }
+
+        Cell landing = beyond with { Level = cell.Level + 1 };
+        if (stair.Quarter < 3 || !HasFloor(landing))
+        {
+            return true;
+        }
+
+        Cell? before = _stairGone;
+        _stairGone = cell;
+        try
+        {
+            return HeldUp(landing);
+        }
+        finally
+        {
+            _stairGone = before;
+        }
     }
 
     public bool RemoveStair(Cell cell)
@@ -1761,6 +1886,8 @@ public sealed class GridPlan
             TopCut = stair.Quarter == 3 ? UnderWall : 0f,
             Run = stair.Quarter * CellSize,
             Pour = 9001,
+            TopPaint = stair.TopPaint >= 0 ? Paint.Colours[stair.TopPaint] : null,
+            UnderPaint = stair.UnderPaint >= 0 ? Paint.Colours[stair.UnderPaint] : null,
         });
     }
 
@@ -1806,7 +1933,8 @@ public sealed class GridPlan
 
         foreach ((Cell cell, StairPiece stair) in _stairs.OrderBy(s => (s.Key.Level, s.Key.Z, s.Key.X)))
         {
-            text.AppendLine(string.Create(plain, $"stair {cell.X} {cell.Z} {cell.Level} {stair.Rises} {stair.Quarter}"));
+            string paints = stair.TopPaint >= 0 || stair.UnderPaint >= 0 ? $" {stair.TopPaint} {stair.UnderPaint}" : "";
+            text.AppendLine(string.Create(plain, $"stair {cell.X} {cell.Z} {cell.Level} {stair.Rises} {stair.Quarter}{paints}"));
         }
 
         foreach (((Cell cell, CellSide side), DoorPiece door) in _doors.OrderBy(d => (d.Key.Cell.Z, d.Key.Cell.X, d.Key.Side)))
@@ -1867,7 +1995,10 @@ public sealed class GridPlan
                             Roof: words[4] == "roof");
                         break;
                     case "stair":
-                        plan._stairs[cell] = new StairPiece(Enum.Parse<CellSide>(words[4]), Math.Clamp(int.Parse(words[5], plain), 0, 3));
+                        plan._stairs[cell] = new StairPiece(
+                            Enum.Parse<CellSide>(words[4]), Math.Clamp(int.Parse(words[5], plain), 0, 3),
+                            words.Length > 6 ? Math.Clamp(int.Parse(words[6], plain), -1, Finishes.Paint.Colours.Count - 1) : -1,
+                            words.Length > 7 ? Math.Clamp(int.Parse(words[7], plain), -1, Finishes.Paint.Colours.Count - 1) : -1);
                         break;
                     case "wall":
                         int brick = Math.Clamp(int.Parse(words[4], plain), 0, Brickwork.Kinds.Count - 1);

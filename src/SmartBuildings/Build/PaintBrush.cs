@@ -33,6 +33,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         Ceiling,
         Window,
         Cornice,
+        Stairs,
+        UnderStairs,
     }
 
     private readonly string[] _names = [.. Finishes.Paint.Colours.Select(paint => paint.Name)];
@@ -118,6 +120,13 @@ public sealed class PaintBrush(BuildMode build) : IItem
             // A slab, if it is met before any wall: its top, or - from below - the ceiling it is. (Its cell stands in for a wall's face.)
             (what, hit) = (slab.FromBelow ? What.Ceiling : What.Floor, new WallHit(new WallFace(slab.Cell, CellSide.South, false), 0f, 0f, slab.Distance, Door: false));
         }
+
+        if (plan.StairLookedAt(camera.Position, camera.Forward, Reach) is { There: true } stair && (what == What.Nothing || stair.Distance < hit.Distance))
+        {
+            // A flight of stairs, if it is met first: on its steps, or under and beside them. (Its cell stands in for a wall's face.)
+            (what, hit) = (stair.Under ? What.UnderStairs : What.Stairs, new WallHit(new WallFace(stair.Cell, CellSide.South, false), 0f, 0f, stair.Distance, Door: false));
+        }
+
         if (use)
         {
             Apply(plan, what, hit, Paint);
@@ -143,6 +152,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
             What.Ceiling => "a ceiling",
             What.Window => "a window",
             What.Cornice => "a cornice",
+            What.Stairs => "stairs",
+            What.UnderStairs => "the underside of stairs",
             What.BareWall => "bare brick - line it first (Finishes on the build wheel)",
             _ => "nothing to paint",
         };
@@ -232,6 +243,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         What.Ceiling => plan.Floors[hit.Face.Cell].UnderPaint,
         What.Window => plan.WindowPaint(hit.Face.Cell, hit.Face.Side),
         What.Cornice => plan.Cornices[hit.Face],
+        What.Stairs => plan.Stairs[hit.Face.Cell].TopPaint,
+        What.UnderStairs => plan.Stairs[hit.Face.Cell].UnderPaint,
         _ => -1,
     };
 
@@ -259,6 +272,9 @@ public sealed class PaintBrush(BuildMode build) : IItem
                 break;
             case What.Cornice:
                 plan.SetCornice(hit.Face, paint);
+                break;
+            case What.Stairs or What.UnderStairs:
+                plan.PaintStair(hit.Face.Cell, underside: what == What.UnderStairs, paint);
                 break;
         }
     }

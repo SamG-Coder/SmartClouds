@@ -284,7 +284,8 @@ Three things, each knowing nothing of the others' insides:
 - **What rests on what** is one question asked of every change (`GridPlan.SoundIf`): with the
   change made - as if - is everything round it still sound? A floor up a level has to be the
   slab of a house, held up - joined through the floors of its level to one that rests on a wall
-  whose top is where the level begins - and not where stairs come up; a wall up there needs a
+  whose top is where the level begins, or on the top of a flight of stairs that arrives at it -
+  and not where stairs come up; a wall up there needs a
   slab under it; a flight needs the slab it starts on. So a slab is laid from the top of a wall
   or beside another slab, a wall that holds the roof can be given a window but not made low or
   taken away while it is the last, and the ground slab cannot be pulled from under a wall that
@@ -340,7 +341,7 @@ Three things, each knowing nothing of the others' insides:
   swings over half a second, its chunk made again each frame of that.
 - **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`,
   `FloorLookedAt`), says what it is - a door, its frame, a window, a skirting, a cornice, a lined wall, the top of
-  a slab, a ceiling, bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
+  a slab, a ceiling, a flight of stairs (its steps, or what is under and beside them), bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
 - **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
   mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
   does, so it does not care which keys they came from; `HandKeys` tells it what to call them.
@@ -435,8 +436,8 @@ piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096
   at an opening is the sun's. A wall beside the well of a stair is lit by the sky, as out of doors.
 - What holds a slab up is a wall under any part of the slabs it is joined to, however far away:
   nothing is worked out about spans. Piers hold nothing up, and stand on the ground only.
-- Stairs are straight flights of one cell's width with no handrail, and are not painted. The
-  slab above must be open over all four pieces of a flight, though a real stair needs less.
+- Stairs are straight flights of one cell's width with no handrail. The slab above must be open
+  over all four pieces of a flight, though a real stair needs less.
 - A door is 1,020 mm wide, the widest standard leaf, because a piece of wall is 1.2 m: the door in
   the reference photos is 820. Its two faces are the two in those photos; the paint is even,
   where the photos' is a patchy undercoat. The sides of openings in a lined wall still show brick.
