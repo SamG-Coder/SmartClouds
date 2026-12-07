@@ -80,8 +80,10 @@ casts shadows on everything else and stops whoever walks into it.
   One height of step from bottom to top, a waist of concrete sloping under them, and they are
   walked up like any steps. The slab above stays open over a flight: the stairs come up through it.
 - **Tiled roofs, a tile at a time.** A cell of roof goes on the tops of the walls like a slab,
-  and the cells that touch are one roof, hipped all round whatever outline they make, with eaves
-  half a cell out past the walls, a fascia and gutter along them and a lining under them. Every
+  and the cells that touch are one roof, hipped all round whatever outline they make. Where a
+  wall stands under its edge it has eaves half a cell out past the wall, a fascia and gutter
+  along them and a lining under them; where it does not - over the middle of a room, while it is
+  being built - it stops at the cell's edge, and its underside is flat ceiling right up to there. Every
   tile is a shape of its own, not a picture of one: a broad roll and a narrow pan, a lower edge
   with its thickness, lying tilted on the course below; tiles cut along the hips and valleys;
   angular capping tiles along every hip and ridge. Set from a photograph of such a roof, one

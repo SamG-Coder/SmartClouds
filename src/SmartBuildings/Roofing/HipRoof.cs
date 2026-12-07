@@ -5,8 +5,29 @@ using SmartEngine.Scene.Collision;
 
 namespace SmartBuildings.Roofing;
 
-/// <summary>One cell a roof covers: its place on the roof's own grid, and what the ceiling under it is painted (null for the usual white).</summary>
-public readonly record struct RoofCell(int X, int Z, Paint? Ceiling = null);
+/// <summary>The sides of a cell of roof, by the way they look: for saying which of them have eaves.</summary>
+[Flags]
+public enum RoofSides
+{
+    None = 0,
+    North = 1,
+    East = 2,
+    South = 4,
+    West = 8,
+    All = North | East | South | West,
+}
+
+/// <summary>One cell a roof covers.</summary>
+/// <param name="X">Its place on the roof's own grid, counted along the grid's x ...</param>
+/// <param name="Z">... and along its z.</param>
+/// <param name="Ceiling">What the ceiling under it is painted, or null for the usual white.</param>
+/// <param name="Eaves">
+/// The sides on which the roof reaches out past the cell as eaves: the sides a wall stands under,
+/// which the eaves keep the rain off. On its other sides the roof stops at the cell's edge - over
+/// the middle of a room, say, while a roof is being built - and its underside there is ceiling
+/// right up to the edge, with nothing hanging down but the board along it.
+/// </param>
+public readonly record struct RoofCell(int X, int Z, Paint? Ceiling = null, RoofSides Eaves = RoofSides.All);
 
 /// <summary>
 /// A tiled roof over a set of cells of a grid, hipped all round: every edge of it has eaves, and
@@ -15,9 +36,9 @@ public readonly record struct RoofCell(int X, int Z, Paint? Ceiling = null);
 /// pitch over an outline of right angles is as high at any point as that point is far from the
 /// outline, measured square to the nearer wall.
 /// <para>
-/// The roof reaches half a cell out past its cells: the eaves, with a fascia board and a gutter
-/// along their edge and a lining under them, a little below the tops of the walls. Under the
-/// cells themselves is a flat ceiling, level with the wall tops. It rises 5 in 12 (22.6 degrees),
+/// Where a wall stands under its edge the roof reaches half a cell out past it: the eaves, with a
+/// lining under them a little below the top of the wall. A fascia board and a gutter run along
+/// every edge. Under the cells themselves is a flat ceiling, level with the wall tops. It rises 5 in 12 (22.6 degrees),
 /// which makes the slope over half a cell 13/12 of it: two courses of tiles exactly.
 /// </para>
 /// </summary>
@@ -118,9 +139,19 @@ public sealed record HipRoof(Vector2 Corner, Vector2 East, float CellSize, float
                 {
                     for (int i = -1; i <= 2; i++)
                     {
+                        // The cell's own four squares; beside them the eaves of each side that has them; and at a
+                        // corner, where both the sides that meet there have them, the square that joins the two.
+                        bool own = i is 0 or 1 && j is 0 or 1;
+                        RoofSides beyond = (j < 0 ? RoofSides.North : j > 1 ? RoofSides.South : RoofSides.None)
+                            | (i < 0 ? RoofSides.West : i > 1 ? RoofSides.East : RoofSides.None);
+                        if (!own && (cell.Eaves & beyond) != beyond)
+                        {
+                            continue;
+                        }
+
                         int a = 2 * cell.X + i - FirstI, b = 2 * cell.Z + j - FirstJ;
                         Under[a, b] = true;
-                        if (i is 0 or 1 && j is 0 or 1)
+                        if (own)
                         {
                             Ceiled[a, b] = true;
                             Ceiling[a, b] = cell.Ceiling;
@@ -472,11 +503,11 @@ public sealed record HipRoof(Vector2 Corner, Vector2 East, float CellSize, float
         }
     }
 
-    /// <summary>The edge of the eaves: the fascia board all round it, and the gutter on the board.</summary>
+    /// <summary>The roof's edge: along the eaves the fascia board, and the gutter on the board; where it has no eaves, its own thin edge.</summary>
     private void AddEaves(FaceList faces, Layout layout, float half, Func<float, float, Vector3> at, Func<int, int, Vector3> way)
     {
         // Every side of a square that has roof on one side of it and none on the other, by the way it looks out and the line it is on.
-        var runs = new SortedDictionary<(int Ox, int Oz, int Line), List<int>>();
+        var runs = new SortedDictionary<(int Ox, int Oz, int Line, bool Eaves), List<int>>();
         (int X, int Z)[] sides = [(1, 0), (-1, 0), (0, 1), (0, -1)];
         for (int b = 0; b < layout.Deep; b++)
         {
@@ -494,7 +525,7 @@ public sealed record HipRoof(Vector2 Corner, Vector2 East, float CellSize, float
                         continue;
                     }
 
-                    var key = (ox, oz, ox != 0 ? a + (ox > 0 ? 1 : 0) : b + (oz > 0 ? 1 : 0));
+                    var key = (ox, oz, ox != 0 ? a + (ox > 0 ? 1 : 0) : b + (oz > 0 ? 1 : 0), !layout.Ceiled[a, b]);
                     if (!runs.TryGetValue(key, out List<int>? run))
                     {
                         runs[key] = run = [];
@@ -506,7 +537,7 @@ public sealed record HipRoof(Vector2 Corner, Vector2 East, float CellSize, float
         }
 
         float foot = Base - Drop;
-        foreach (((int ox, int oz, int line), List<int> places) in runs)
+        foreach (((int ox, int oz, int line, bool eaves), List<int> places) in runs)
         {
             places.Sort();
             for (int first = 0; first < places.Count;)
@@ -523,6 +554,14 @@ public sealed record HipRoof(Vector2 Corner, Vector2 East, float CellSize, float
                 Vector3 start = (ox != 0 ? at(line, begin) : at(begin, line)) + Vector3.UnitY * foot;
                 Vector3 along = way(ax, az), outward = way(ox, oz);
                 float length = (places[last] + 1 - places[first]) * half;
+                if (!eaves)
+                {
+                    // Where the roof stops at the edge of a cell, with no eaves: only its own edge, from the ceiling up to the tiles.
+                    faces.AddFinished(Trim, Moulding.Flat, 0u, start + Vector3.UnitY * Drop, along, length, Vector3.UnitY, EdgeTop - Base + 0.012f);
+                    first = last + 1;
+                    continue;
+                }
+
                 faces.AddFinished(Trim, Moulding.Flat, 0u, start, along, length, Vector3.UnitY, FasciaHeight);
 
                 // The gutter: a box on the board, its rim just under the tiles. Where the eaves turn a

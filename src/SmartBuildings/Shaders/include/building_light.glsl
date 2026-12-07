@@ -105,8 +105,8 @@ float openToSky(vec3 position, vec3 normal)
 // by its floor, walls and ceiling: a share of the sky's light, most of its blue lost on the way,
 // and a smaller share of the sunlight that falls on the ground outside - a room is a little
 // darker than the shade out of doors, under cloud or a clear sky alike.
-const float INDOORS_SKY = 0.30;     // the share of the sky's light
-const float INDOORS_SUN = 0.11;     // ... and of the sunlight on level ground
+const float INDOORS_SKY = 0.42;     // the share of the sky's light
+const float INDOORS_SUN = 0.15;     // ... and of the sunlight on level ground
 const float INDOORS_PALE = 0.7;     // how much of the sky's colour is lost
 const float INDOORS_SHAPED = 0.2;   // it comes from no way in particular: a floor gets this much more of it than a wall, a ceiling this much less
 

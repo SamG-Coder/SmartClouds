@@ -1199,6 +1199,7 @@ public sealed class GridPlan
         int i = (int)MathF.Round(start.X), j = (int)MathF.Round(start.Y);
         TouchCorner(i, j, cell.Level);
         TouchCorner(i + x, j + z, cell.Level);
+        TouchRoofsNear(cell with { Level = cell.Level + 1 });   // a roof has eaves where a wall stands under its edge
     }
 
     /// <summary>A floor: the rows of floor on and beside it, which are cut where what lies beside them changes, and the walls round it, which stand on it.</summary>
@@ -1226,7 +1227,13 @@ public sealed class GridPlan
             }
         }
 
-        // Every roof it is part of, or near enough to be made part of: a roof is one thing, begun where its first cell is.
+        TouchRoofsNear(cell);
+        TouchRoofsNear(cell with { Level = cell.Level + 1 });   // (the walls on a slab are what a roof over them has its eaves by)
+    }
+
+    /// <summary>Every roof a cell is part of, or near enough to be made part of: a roof is one thing, begun where its first cell is.</summary>
+    private void TouchRoofsNear(Cell cell)
+    {
         HashSet<Cell>? seen = null;
         for (int z = cell.Z - RoofReach; z <= cell.Z + RoofReach; z++)
         {
@@ -1296,9 +1303,30 @@ public sealed class GridPlan
     private HipRoof RoofPart(List<Cell> cells)
     {
         Cell first = cells[0];
+        var own = new HashSet<Cell>(cells);
+
+        // The sides of a cell the roof has eaves on: where it ends, and a wall of the level below stands under its edge.
+        RoofSides EavesOf(Cell cell)
+        {
+            Cell below = cell with { Level = cell.Level - 1 };
+            RoofSides eaves = RoofSides.None;
+            foreach ((CellSide side, RoofSides flag) in ((CellSide, RoofSides)[])[(CellSide.North, RoofSides.North), (CellSide.East, RoofSides.East), (CellSide.South, RoofSides.South), (CellSide.West, RoofSides.West)])
+            {
+                (int x, int z) = Outward(side);
+                Cell beyond = cell with { X = cell.X + x, Z = cell.Z + z };
+                if (!own.Contains(beyond) && !_floors.ContainsKey(beyond) && HoldsUp(below, side))
+                {
+                    eaves |= flag;
+                }
+            }
+
+            return eaves;
+        }
+
         return new HipRoof(
             Vector2.Zero, Vector2.UnitX, CellSize, LevelBase(first.Level),
-            [.. cells.Select(cell => new RoofCell(cell.X, cell.Z, _floors.TryGetValue(cell, out FloorPiece floor) && floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null))],
+            [.. cells.Select(cell => new RoofCell(
+                cell.X, cell.Z, _floors.TryGetValue(cell, out FloorPiece floor) && floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null, EavesOf(cell)))],
             RoofTiles.Terracotta)
         {
             Drop = EavesDrop,
