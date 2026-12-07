@@ -57,6 +57,11 @@ const float TUSSOCK_LENGTH = 3.0;
 // How much greener a tussock is than the grass round it: it counts the lawn as this much more alive.
 const float TUSSOCK_GREENER = 0.3;
 
+// How much of a tussock cell a tussock's crown takes, on average (its crown about 0.85 of its reach
+// across: pi * (0.85 * 0.155)^2 / 0.55^2), and how much its flank adds to that seen from the side.
+const float TUSSOCK_AREA = 0.18;
+const float TUSSOCK_FLANK = 0.9;
+
 // The tussock a spot belongs to, if any: x and y its middle, z how far its crown reaches, w how much the spot is part of it.
 vec4 tussockAt(vec2 xz, Cover cover)
 {

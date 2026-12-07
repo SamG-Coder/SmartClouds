@@ -1,0 +1,33 @@
+#version 460
+
+// Makes a far tile's picture, just drawn (Rendering/FarTiles.cs), into one colour a pixel: the
+// samples of each averaged - before it is compressed (far_compress.comp) and put into the atlas.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2DMS drawn;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D atlas;   // the picture, uncompressed
+
+layout(push_constant) uniform Resolve
+{
+    ivec2 place;   // where it goes in the image written
+    ivec2 size;    // its texels
+} resolve;
+
+void main()
+{
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(texel, resolve.size)))
+    {
+        return;
+    }
+
+    int samples = textureSamples(drawn);
+    vec3 sum = vec3(0.0);
+    for (int s = 0; s < samples; s++)
+    {
+        sum += texelFetch(drawn, texel, s).rgb;
+    }
+
+    imageStore(atlas, resolve.place + texel, vec4(sum / float(samples), 1.0));
+}

@@ -122,6 +122,27 @@ internal struct FrameUniforms
 
     /// <summary>Each square: xy = its first sample's place in the world's grid at its spacing, z = the spacing (m), w = 1 if it holds anything.</summary>
     public LandSquares LandLevels;
+
+    /// <summary>What covers level ground (include/land.glsl, settingsCover): the lawn's settings, or the kind a swatch is made of.</summary>
+    public PackedCover FlatCover;
+
+    /// <summary>x = 1 while a swatch is drawn (straight down, without perspective), y = half the side of the square drawn (m).</summary>
+    public Vector4 Bake;
+
+    // ---- The far tiles (Rendering/FarTiles.cs, include/far_tiles.glsl) ----
+
+    /// <summary>
+    /// While a far tile's picture is drawn: x = 1, y and z = how far off the middle of the view the
+    /// picture's middle is, to the right and up (as tangents of the angle: its view is off-centre),
+    /// w = the share of its distance everything counts as at, for its detail (FarTiles.DetailScale).
+    /// </summary>
+    public Vector4 Capture;
+
+    /// <summary>
+    /// x = distance (m) from which the ground is shown from the far tiles' pictures, y = side of the smallest far tile (m),
+    /// z = how many sizes there are, w = 1 if any is shown; while a picture is drawn, x = the furthest anything in it counts as, for detail (m).
+    /// </summary>
+    public Vector4 FarTiles;
 }
 
 [InlineArray(FrameUniforms.MostLandLevels)]

@@ -7,7 +7,7 @@ public static unsafe class ImageBarrier
 {
     public static void Transition(
         Vk vk, CommandBuffer cmd, Image image, ImageLayout from, ImageLayout to,
-        ImageAspectFlags aspect = ImageAspectFlags.ColorBit)
+        ImageAspectFlags aspect = ImageAspectFlags.ColorBit, uint mipLevels = 1, uint layers = 1, uint firstMip = 0)
     {
         (PipelineStageFlags2 srcStage, AccessFlags2 srcAccess) = StageAndAccess(from);
         (PipelineStageFlags2 dstStage, AccessFlags2 dstAccess) = StageAndAccess(to);
@@ -24,7 +24,7 @@ public static unsafe class ImageBarrier
             SrcQueueFamilyIndex = Vk.QueueFamilyIgnored,
             DstQueueFamilyIndex = Vk.QueueFamilyIgnored,
             Image = image,
-            SubresourceRange = new ImageSubresourceRange(aspect, 0, 1, 0, 1),
+            SubresourceRange = new ImageSubresourceRange(aspect, firstMip, mipLevels, 0, layers),
         };
 
         DependencyInfo dependency = new()

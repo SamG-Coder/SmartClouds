@@ -225,7 +225,7 @@ internal sealed class Application : IDisposable
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
-            withBuildings: true, _ui.Draw.Font, _land);
+            withBuildings: true, _ui.Draw.Font, _land, options.Profile, options.FullDetail, options.FarTiles);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;

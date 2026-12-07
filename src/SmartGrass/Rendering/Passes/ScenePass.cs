@@ -46,7 +46,7 @@ internal sealed unsafe class ScenePass : IDisposable
     /// <param name="othersFollow">True if something else is drawn into the scene after the lawn, and needs its depth.</param>
     public void Record(
         CommandBuffer cmd, DescriptorSet frameSet, DescriptorSet lawnSet, DescriptorSet shadowSet, DescriptorSet skySet,
-        SceneTargets targets, GrassField field, bool othersFollow)
+        SceneTargets targets, ReadOnlySpan<TileRun> runs, Fades fades, bool othersFollow, GpuTimer? timer = null)
     {
         Vk vk = _ctx.Vk;
         DescriptorSet* sets = stackalloc DescriptorSet[] { frameSet, lawnSet, shadowSet, skySet };
@@ -59,9 +59,10 @@ internal sealed unsafe class ScenePass : IDisposable
 
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _backdrop);
         vk.CmdDraw(cmd, 3, 1, 0, 0);
+        timer?.Mark(cmd, "ground");
 
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _grass);
-        GrassLayer.DrawAll(vk, cmd, _layout, field.View, minWidth: 0f);
+        GrassLayer.DrawAll(vk, cmd, _layout, runs, minWidth: 0f, timer, fades: fades);
 
         SceneTarget.End(vk, cmd);
     }

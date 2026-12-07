@@ -88,14 +88,10 @@ bool landShaped()
     return frame.land.x > 0.5;
 }
 
-// The lawn's own cover, the same everywhere: from its settings, on loam.
+// What covers level ground, the same everywhere: the lawn's settings, or the kind a swatch is made of.
 Cover settingsCover()
 {
-    return Cover(
-        Grass(frame.lawn.x, frame.lawn.y, frame.lawn.z, frame.growth.x, 0.0),
-        Litter(frame.growth.y, 0.0, 0.0, 0.0, 0.0),
-        Herbs(frame.growth.z, 0.0),
-        loam());
+    return unpackCover(frame.flatCover);
 }
 
 // ---- Finding a spot in the squares ----

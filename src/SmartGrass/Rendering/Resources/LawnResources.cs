@@ -17,7 +17,8 @@ internal sealed class LawnResources : IDisposable
     public DescriptorSetLayout Layout { get; }
 
     /// <param name="workedGround">The picture of the ground that has been worked (see <see cref="Lawn.WorkedGround"/>).</param>
-    public LawnResources(VulkanContext ctx, GpuImage lawnMap, GpuImage noise, GrassField field, GpuImage workedGround, GpuImage landHeights, GpuImage landCovers)
+    /// <param name="far">The far tiles: their list for each frame slot, and the atlas of their pictures (include/far_tiles.glsl).</param>
+    public LawnResources(VulkanContext ctx, GpuImage lawnMap, GpuImage noise, GrassField field, GpuImage workedGround, GpuImage landHeights, GpuImage landCovers, GpuImage swatches, FarTiles far)
     {
         _ctx = ctx;
 
@@ -29,7 +30,10 @@ internal sealed class LawnResources : IDisposable
             new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.VertexBit),
             new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
             new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
-            new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing));
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
+            new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.FragmentBit),
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit));
 
         for (int slot = 0; slot < _sets.Length; slot++)
         {
@@ -40,6 +44,9 @@ internal sealed class LawnResources : IDisposable
             Descriptors.WriteSampledImage(ctx, set, 3, workedGround, ctx.Samplers.LinearRepeat);
             Descriptors.WriteSampledImage(ctx, set, 4, landHeights, ctx.Samplers.NearestClamp);
             Descriptors.WriteSampledImage(ctx, set, 5, landCovers, ctx.Samplers.NearestClamp);
+            Descriptors.WriteSampledImage(ctx, set, 6, swatches, ctx.Samplers.MipmappedRepeat);
+            Descriptors.WriteStorageBuffer(ctx, set, 7, far.List(slot));
+            Descriptors.WriteSampledImage(ctx, set, 8, far.Atlas, ctx.Samplers.LinearClamp);
             _sets[slot] = set;
         }
     }

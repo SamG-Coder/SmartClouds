@@ -12,6 +12,7 @@
 #include "include/ground.glsl"
 #include "include/paving.glsl"
 #include "include/worked.glsl"
+#include "include/far_tiles.glsl"
 
 layout(location = 0) in vec2 inUv;
 layout(location = 0) out vec4 outColour;
@@ -19,6 +20,10 @@ layout(location = 0) out vec4 outColour;
 // Distance (m) over which the air fades the lawn into the haze. What it fades into is the sky
 // picture's own idea of the ground at that pixel: far-off land seen through the same air.
 const float HAZE_DISTANCE = 6000.0;
+
+// On land the far hills and mountains are seen through more air than the flat lawn ever is: on a
+// clear day a range 20 km off is still a range, bluer and paler, not the sky. (Judged, not measured.)
+const float LAND_HAZE_DISTANCE = 16000.0;
 
 // ---- Following a ray over the land ----
 
@@ -31,7 +36,7 @@ const float STEP_SHARE = 0.4;
 
 // ... and at least this share of the way the ray has come, plus a little: far off, the land is
 // coarse, and an exact answer would cost many steps for nothing.
-const float LEAST_STEP = 0.004;
+const float LEAST_STEP = 0.006;
 
 // The surface a ray meets: the ground, or water standing on it.
 float surfaceAt(vec2 xz)
@@ -185,9 +190,16 @@ void main()
     vec2 ndc = inUv * 2.0 - 1.0;
     vec3 direction = normalize(
         frame.cameraForward.xyz
-        + frame.cameraRight.xyz * (ndc.x * frame.cameraRight.w)
-        - frame.cameraUp.xyz * (ndc.y * frame.cameraUp.w));
+        + frame.cameraRight.xyz * (ndc.x * frame.cameraRight.w + frame.capture.y)
+        - frame.cameraUp.xyz * (ndc.y * frame.cameraUp.w - frame.capture.z));
+    bool picture = frame.capture.x > 0.5;
     vec3 eye = frame.cameraPosition.xyz;
+    if (frame.bake.x > 0.5)
+    {
+        // A swatch: straight down, every ray parallel.
+        eye += frame.bake.y * (frame.cameraRight.xyz * ndc.x - frame.cameraUp.xyz * ndc.y);
+        direction = frame.cameraForward.xyz;
+    }
 
     bool lawnDrawn = frame.groundLight.w > 0.5;
     float viewDistance;
@@ -202,6 +214,12 @@ void main()
         viewDistance = found ? -eye.y / direction.y : 0.0;
     }
 
+    // (How the ground moves from pixel to pixel, for the swatches' mip levels: worked out here, where
+    // every pixel of the screen is still taking part.)
+    vec3 probe = eye + direction * (found ? viewDistance : 1e4);
+    swatchDx = dFdx(probe.xz);
+    swatchDy = dFdy(probe.xz);
+
     if (!found)
     {
         outColour = vec4(sky, 1.0);
@@ -211,6 +229,7 @@ void main()
 
     vec3 position = eye + direction * viewDistance;
     vec3 colour;
+    bool farTile = !picture && frame.farTiles.w > 0.5 && viewDistance >= frame.farTiles.x;
     if (landShaped())
     {
         vec2 land = landAt(position.xz);
@@ -222,16 +241,29 @@ void main()
         else
         {
             vec3 up = groundNormal(position.xz);
-            colour = shadeGround(position, viewDistance, max(dot(-direction, up), 0.02), up, cover);
+            float steepness = max(dot(-direction, up), 0.02);
+            vec3 seen = position - direction * (0.5 * cover.grass.height / steepness);
+            if (!(farTile && farGroundAt(seen, colour)))
+            {
+                colour = shadeGround(position, viewDistance, steepness, up, cover);
+            }
         }
     }
     else
     {
         position.y = 0.0;
-        colour = shadeGround(position, viewDistance, -direction.y, vec3(0.0, 1.0, 0.0), settingsCover());
+        Cover cover = settingsCover();
+        float steepness = max(-direction.y, 0.02);
+        vec3 seen = position - direction * (0.5 * cover.grass.height / steepness);
+        if (!(farTile && farGroundAt(seen, colour)))
+        {
+            colour = shadeGround(position, viewDistance, -direction.y, vec3(0.0, 1.0, 0.0), cover);
+        }
     }
 
-    outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), 1.0);
+    // (A far tile's picture is drawn without the air: it is put on where the picture is shown.)
+    float clear = picture ? 1.0 : exp(-viewDistance / (landShaped() ? LAND_HAZE_DISTANCE : HAZE_DISTANCE));
+    outColour = vec4(mix(sky, colour, clear), 1.0);
 
     // The blades are depth tested against the ground they stand on. On the paved strip the
     // lawn's ground is drawn as far away as can be, so that whatever lies there - below the

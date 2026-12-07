@@ -125,6 +125,38 @@ public sealed class BiomeMap : IWorldMap
         return Shape(spot, _continents.At(spot), System.Runtime.InteropServices.CollectionsMarshal.AsSpan(reaches));
     }
 
+    /// <summary>
+    /// How much a range's crests and faces stand above the mass it was lifted by, 0 to about 1, at a
+    /// spot that so much a ridge between valleys (<paramref name="rise"/>, 0 in a valley floor).
+    /// Mountains are not smooth swells: their crests are sharp and run on unevenly, their faces are
+    /// worn into gullies that branch, steepest under the crests, with crags and ledges on them. Made
+    /// of noise whose finer layers are damped where the coarser ones are already steep (as water and
+    /// frost leave a mountain: smooth where nothing stays, rough where it does), pushed about so that
+    /// nothing lines up, the broadest layers folded to give crests.
+    /// </summary>
+    private float MountainAt(Vector2 spot, float crest, float rise)
+    {
+        Vector2 pushed = spot + 260f * new Vector2(
+            Noise.Layered(spot.X, spot.Y, 900f, 2, _seed ^ 0xD7u),
+            Noise.Layered(spot.X - 4211f, spot.Y + 1907f, 900f, 2, _seed ^ 0xD8u));
+
+        // Crests: the broad shape folded sharp along its middle line, a few kilometres between them.
+        float ridges = 1f - MathF.Abs(Noise.Layered(pushed.X, pushed.Y, 1700f, 3, _seed ^ 0xD9u));
+        ridges *= ridges;
+
+        // The faces: worn noise from a few hundred metres down to some ten metres.
+        float faces = Noise.Worn(pushed.X, pushed.Y, 520f, 7, 1.6f, _seed ^ 0xD3u);
+
+        // Crags: sharp ledges and buttresses, where the face is already high.
+        float crags = Noise.Ridged(pushed.X, pushed.Y, 140f, 3, _seed ^ 0xDAu);
+
+        // (Scaled so that on average a range stands as high as it did when it was smooth.)
+        float body = 0.42f * ridges + 0.28f * crest + 0.30f * faces;
+        // (The valleys still cut in, but the ridges between them count for less than the crests and the
+        // faces: on a mountain they would stand in rows like the teeth of a comb.)
+        return 1.45f * body * (0.65f + 0.35f * rise) + 0.2f * crags * body;
+    }
+
     /// <summary>The ground at a spot with the broad layers worked out there and then (only as much of them as the spot calls for).</summary>
     private GroundPoint Shape(Vector2 spot, in Lift lift, ReadOnlySpan<Reach> reaches) => Shape(
         spot, in lift, _climate.Wander(spot), _drainage.LieAt(spot),
@@ -154,8 +186,7 @@ public sealed class BiomeMap : IWorldMap
         height += 18f * onLand * rise * Math.Clamp(0.5f + 0.8f * lie, 0.08f, 1f);
         if (lift.Mountains > 0f)
         {
-            float crags = 0.5f + 0.5f * Noise.Worn(spot.X, spot.Y, 380f, 5, 1.1f, _seed ^ 0xD3u);
-            height += (1f - Continents.MassShare) * Settings.MountainHeight * lift.Mountains * rise * (0.40f + 0.38f * crest * MathF.Sqrt(MathF.Max(crest, 0f)) + 0.22f * crags);
+            height += (1f - Continents.MassShare) * Settings.MountainHeight * lift.Mountains * MountainAt(spot, crest, rise);
         }
 
         // Along the shore the same land, a few metres higher here and lower there: coves, spits, islets.

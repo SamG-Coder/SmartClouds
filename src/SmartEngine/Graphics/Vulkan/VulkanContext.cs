@@ -49,6 +49,12 @@ public sealed unsafe class VulkanContext : IDisposable
 
     public Instance Instance => _instance;
     public SurfaceKHR Surface => _surface;
+    /// <summary>True if samplers may filter along a slant (anisotropic filtering).</summary>
+    public bool SupportsAnisotropy { get; private set; }
+
+    /// <summary>True if images may be kept in the BC formats (block compression: BC1 to BC7).</summary>
+    public bool SupportsBlockCompression { get; private set; }
+
     public PhysicalDevice PhysicalDevice => _physicalDevice;
     public Device Device => _device;
     public Queue GraphicsQueue => _graphicsQueue;
@@ -538,6 +544,13 @@ public sealed unsafe class VulkanContext : IDisposable
             ShaderDemoteToHelperInvocation = true,   // 'discard' in a fragment shader; every Vulkan 1.3 device has it
         };
         PhysicalDeviceFeatures2 features = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &features13 };
+
+        // Textures seen at a slant - the ground far off - are filtered along the slant where the GPU can.
+        Vk.GetPhysicalDeviceFeatures(_physicalDevice, out PhysicalDeviceFeatures available);
+        features.Features.SamplerAnisotropy = available.SamplerAnisotropy;
+        SupportsAnisotropy = available.SamplerAnisotropy;
+        features.Features.TextureCompressionBC = available.TextureCompressionBC;
+        SupportsBlockCompression = available.TextureCompressionBC;
 
         var extensions = new List<string> { KhrSwapchain.ExtensionName };
         if (SupportsRayQuery)

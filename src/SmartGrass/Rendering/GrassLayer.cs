@@ -1,7 +1,21 @@
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
+using SmartEngine.Graphics.Vulkan;
 
 namespace SmartGrass.Rendering;
+
+/// <summary>How each kind of plant fades out with distance in a draw.</summary>
+internal enum Fades
+{
+    /// <summary>As each kind is made to (<see cref="GrassLayer.FadeStart"/>, <see cref="GrassLayer.FadeEnd"/>).</summary>
+    AsMade,
+
+    /// <summary>The grass and the weeds do not fade: they are drawn as far as their tiles are listed, and end there (the far tiles go on from there); the rest as made.</summary>
+    GrassToTheEnd,
+
+    /// <summary>Nothing fades: everything is drawn at its full number (the full-detail reference).</summary>
+    None,
+}
 
 /// <summary>
 /// One kind of plant and how finely it is laid out: every tile of lawn is cut into
@@ -22,7 +36,7 @@ internal readonly record struct GrassLayer(
     /// two wide, so a few metres away it is far smaller than a pixel and no longer worth drawing.
     /// </summary>
     public static readonly GrassLayer Thatch = new(
-        Kind: 0, CellsPerSide: 10, Slots: 64, Segments: 3, FadeStart: 3.5f, FadeEnd: 8f);
+        Kind: 0, CellsPerSide: 10, Slots: 64, Segments: 3, FadeStart: 3f, FadeEnd: 6f);
 
     /// <summary>Grass in tufts: one tuft per 5 cm cell, each with up to 96 blades.</summary>
     public static readonly GrassLayer Tufts = new(
@@ -71,8 +85,10 @@ internal readonly record struct GrassLayer(
             return Segments;
         }
 
-        const uint levels = GrassField.Levels;
-        return Math.Max((Segments * (levels - (uint)level) + levels - 1) / levels, 2);
+        // (Over the four levels the lawn is drawn with near the camera; the far tiles' levels past those have the fewest.)
+        const uint levels = GrassField.NearLevels;
+        uint left = (uint)Math.Max(GrassField.NearLevels - level, 0);
+        return Math.Max((Segments * left + levels - 1) / levels, 2);
     }
 
     /// <summary>
@@ -80,10 +96,45 @@ internal readonly record struct GrassLayer(
     /// currently bound pipeline, whose vertex shader reads <see cref="LayerConstants"/>.
     /// </summary>
     /// <param name="minWidth">Blades are drawn at least this many metres wide.</param>
+    /// <summary>The kinds' names, as the GPU timer reports them.</summary>
+    private static readonly string[] Names = ["thatch", "tufts", "weeds", "leaves", "mulch", "creepers", "gravel", "stones"];
+
     public static unsafe void DrawAll(
-        Vk vk, CommandBuffer cmd, PipelineLayout layout, ReadOnlySpan<TileRun> runs, float minWidth)
+        Vk vk, CommandBuffer cmd, PipelineLayout layout, ReadOnlySpan<TileRun> runs, float minWidth, GpuTimer? timer = null, string what = "",
+        Fades fades = Fades.AsMade)
     {
         foreach (GrassLayer layer in All)
+        {
+            DrawLayer(vk, cmd, layout, runs, minWidth, layer.Fading(fades));
+            timer?.Mark(cmd, what + Names[layer.Kind]);
+        }
+    }
+
+    /// <summary>This kind, fading as a draw has it fade.</summary>
+    public GrassLayer Fading(Fades fades) => fades switch
+    {
+        Fades.None => this with { FadeStart = 1e9f, FadeEnd = 2e9f },
+        Fades.GrassToTheEnd when Kind is 1 or 2 => this with { FadeStart = 1e9f, FadeEnd = 2e9f },
+        _ => this,
+    };
+
+    /// <summary>How many blades one draw of this kind makes on a run of tiles at a level of detail (an estimate of what it costs).</summary>
+    public long Instances(int level, uint tiles)
+    {
+        uint stride = StrideAt(level);
+        uint perSide = Math.Max(CellsPerSide / stride, 1);
+        return (long)tiles * perSide * perSide * SlotsAt(level);
+    }
+
+    /// <summary>Only one cell in stride x stride is drawn at a level (far off, where the far tiles' pictures need no more), for kinds whose cells it divides.</summary>
+    public uint StrideAt(int level)
+    {
+        uint stride = GrassField.StrideAt(level);
+        return CellsPerSide % stride == 0 ? stride : 1;
+    }
+
+    private static unsafe void DrawLayer(Vk vk, CommandBuffer cmd, PipelineLayout layout, ReadOnlySpan<TileRun> runs, float minWidth, GrassLayer layer)
+    {
         {
             for (int level = 0; level < GrassField.Levels; level++)
             {
@@ -108,11 +159,12 @@ internal readonly record struct GrassLayer(
                     MinWidth = minWidth,
                     FadeStart = layer.FadeStart,
                     FadeEnd = layer.FadeEnd,
+                    Stride = layer.StrideAt(level),
                 };
                 vk.CmdPushConstants(cmd, layout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(LayerConstants), &constants);
 
                 // A blade is a triangle strip: two vertices per cut plus one at the tip.
-                vk.CmdDraw(cmd, 2 * segments + 1, run.Count * layer.CellsPerSide * layer.CellsPerSide * slots, 0, 0);
+                vk.CmdDraw(cmd, 2 * segments + 1, (uint)layer.Instances(level, run.Count), 0, 0);
             }
         }
     }
@@ -150,4 +202,7 @@ internal struct LayerConstants
 
     /// <summary>Distance at which the last of it is gone.</summary>
     public float FadeEnd;
+
+    /// <summary>Only one cell in stride x stride is drawn; 1 = every cell.</summary>
+    public uint Stride;
 }

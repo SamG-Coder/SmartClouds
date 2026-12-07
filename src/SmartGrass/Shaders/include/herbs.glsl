@@ -11,6 +11,45 @@ const float WEED_CHANCE = 0.30;
 const float WEED_LEAF_LENGTH = 0.075;  // m
 const float WEED_LEAF_WIDTH = 0.30;    // as a fraction of the leaf's length
 
+// The side of a weed's cell (m): Rendering/GrassLayer.cs, Weeds - two cells to a 0.4 m tile.
+const float WEED_CELL = 0.2;
+
+// The weed a spot belongs to, if any: how much the spot is under its leaves, 0 to 1 - the same weeds
+// the near ground grows (weedLeaf), found from the cells round the spot. For the ground far off.
+float weedAt(vec2 xz, Cover cover, float vitality)
+{
+    float chance = cover.herbs.weeds * WEED_CHANCE * (0.4 + 0.6 * vitality);
+    if (chance <= 0.0)
+    {
+        return 0.0;
+    }
+
+    float cellSize = WEED_CELL;
+    ivec2 home = ivec2(floor(xz / cellSize));
+    float under = 0.0;
+    for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+    {
+        uint state = cellSeed(home + ivec2(dx, dy), SALT_WEED);
+        vec2 centre = (vec2(home + ivec2(dx, dy)) + vec2(nextRandom(state), nextRandom(state))) * cellSize;
+        float size = smoothstep(0.0, 0.04, chance - nextRandom(state)) * mix(0.6, 1.4, nextRandom(state));
+        float reach = 0.85 * WEED_LEAF_LENGTH * size;
+        // (A rosette's leaves reach out unevenly: its outline is broken, and its edge soft.)
+        float ragged = 0.75 + 0.5 * textureLod(noiseMap, (xz - centre) / 0.11 + 0.3, 0.0).g;
+        under = max(under, 1.0 - smoothstep(0.25 * reach, 1.1 * reach * ragged, distance(xz, centre)));
+    }
+
+    return under;
+}
+
+// How much of the ground the weeds take, on average, where they are too small to tell apart.
+float weedShare(Cover cover, float vitality)
+{
+    float chance = cover.herbs.weeds * WEED_CHANCE * (0.4 + 0.6 * vitality);
+    float reach = 0.85 * WEED_LEAF_LENGTH;
+    return chance * PI * reach * reach / (WEED_CELL * WEED_CELL) * 0.8;
+}
+
 Blade weedLeaf(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize, Cover cover, GroundPlane plane)
 {
     Blade blade = noBlade();

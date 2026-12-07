@@ -80,6 +80,15 @@ internal sealed record AppOptions
     /// <summary>The side of the square of the map that is drawn (m).</summary>
     public float WorldSpan { get; init; } = 24000f;
 
+    /// <summary>Draw the lawn in full detail far out, with no stand-ins: a reference for stills (slow).</summary>
+    public float FullDetail { get; init; }
+
+    /// <summary>Time each part of every frame on the GPU, and log the averages.</summary>
+    public bool Profile { get; init; }
+
+    /// <summary>Draw the far ground into kept pictures of it, tile by tile, with the lawn's own passes (on), or shade it from what covers it (off).</summary>
+    public bool FarTiles { get; init; } = true;
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -199,7 +208,11 @@ internal sealed record AppOptions
 
         Capture
           --frames <n>           Exit after n rendered frames
-          --screenshot <png>     Save the last frame to a PNG, then exit (default 6 frames, 30 path traced)
+          --screenshot <png>     Save the last frame to a PNG, then exit (default 20 frames, 30 path traced)
+          --full-detail [m]      Draw every blade, strand, leaf and stone at full density out to so far (default 300 m), with no stand-in
+                                 colours: a reference to measure the far ground against. Slow - for stills with a narrow view
+          --profile              Time each part of every frame on the GPU and log the averages (every 300 frames, and at the end)
+          --no-far-tiles         Shade the far ground from what covers it instead of drawing it into kept pictures, tile by tile
 
           -h, --help             Show this help
         """;
@@ -215,7 +228,7 @@ internal sealed record AppOptions
         };
     }
 
-    private const int DefaultScreenshotFrames = 6;
+    private const int DefaultScreenshotFrames = 20;   // (enough for the ground swatches, made one a frame, to be ready)
     private const int DefaultPathTracedScreenshotFrames = 30;
 
     /// <returns>False if the app should not start; <paramref name="error"/> is null when help was requested.</returns>
@@ -352,6 +365,23 @@ internal sealed record AppOptions
                         break;
                     case "--world-span":
                         options = options with { WorldSpan = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--full-detail":
+                        // An optional reach in metres may follow.
+                        float reach = 300f;
+                        if (i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float given))
+                        {
+                            reach = given;
+                            i++;
+                        }
+
+                        options = options with { FullDetail = reach };
+                        break;
+                    case "--profile":
+                        options = options with { Profile = true };
+                        break;
+                    case "--no-far-tiles":
+                        options = options with { FarTiles = false };
                         break;
                     case "--frames":
                         options = options with { FrameLimit = CommandLine.Int(args, ref i) };

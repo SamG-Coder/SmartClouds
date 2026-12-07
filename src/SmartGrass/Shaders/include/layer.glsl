@@ -39,6 +39,7 @@ layout(push_constant) uniform LayerConstants
     float minWidth;     // blades are drawn at least this many metres wide (shadow map texels)
     float fadeStart;    // distance from the camera (m) at which this kind of plant starts to thin out
     float fadeEnd;      // distance at which the last of it is gone
+    uint stride;        // only one cell in stride x stride is drawn (far off, in the far tiles' pictures), 1 = every cell
 } layer;
 
 // Mirrors Tile in Rendering/GrassField.cs.
@@ -75,26 +76,36 @@ struct BladeSlot
 
 BladeSlot bladeSlot(int instance)
 {
-    uint slotsPerTile = layer.cellsPerSide * layer.cellsPerSide * layer.slots;
+    uint drawnPerSide = max(layer.cellsPerSide / layer.stride, 1u);
+    uint slotsPerTile = drawnPerSide * drawnPerSide * layer.slots;
     Tile tile = tiles[layer.firstTile + uint(instance) / slotsPerTile];
     uint local = uint(instance) % slotsPerTile;
     uint cellIndex = local / layer.slots;
 
     ivec2 cell = tile.coordinate * int(layer.cellsPerSide)
-               + ivec2(cellIndex % layer.cellsPerSide, cellIndex / layer.cellsPerSide);
+               + ivec2(cellIndex % drawnPerSide, cellIndex / drawnPerSide) * int(layer.stride);
+    if (layer.stride > 1u)
+    {
+        // Which cell of its block is drawn is left to chance, so that those drawn make no grid.
+        uint pick = cellSeed(cell, 0x5bd1e995u) % (layer.stride * layer.stride);
+        cell += ivec2(pick % layer.stride, pick / layer.stride);
+    }
 
     // Two things reduce the number of blades with distance. Levels of detail thin them out, and
     // the blades that are left are drawn wider: by 1 / share^WIDEN_POWER. With a power of 1 they
     // would cover exactly as much ground as before, but a few broad blades shade one another
     // less than many narrow ones and the lawn would come out brighter; this power keeps its
     // colour the same (measured, like the numbers in ground.glsl).
-    float thinned = tile.keep * float(layer.slots) / float(layer.fullSlots);
+    float thinned = tile.keep * float(layer.slots) / float(layer.fullSlots) / float(layer.stride * layer.stride);
 
     // And near the end of its range each kind of plant fades away, with nothing to make up for
     // it: there the ground takes over its colour (include/ground.glsl).
     GroundPlane ground = GroundPlane(vec2(tile.coordinate) * TILE_SIZE, tile.height, tile.slope);
     vec2 centre = (vec2(cell) + 0.5) * layer.cellSize;
-    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, distance(onGround(ground, centre), frame.cameraPosition.xyz));
+    // (In a far tile's picture, as far as it looks on the screen: see frame.capture.w.)
+    float away = distance(onGround(ground, centre), frame.cameraPosition.xyz);
+    away = frame.capture.x > 0.5 ? min(away * frame.capture.w, frame.farTiles.x) : away;
+    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, away);
 
     return BladeSlot(cell, local % layer.slots, thinned * (1.0 - faded), pow(thinned, -WIDEN_POWER), ground, unpackCover(uvec4(tile.cover, tile.coverMore)));
 }

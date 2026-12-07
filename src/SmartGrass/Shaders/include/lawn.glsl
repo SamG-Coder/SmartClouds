@@ -11,6 +11,13 @@
 layout(set = 1, binding = 0) uniform sampler2D lawnMap;
 layout(set = 1, binding = 1) uniform sampler2D noiseMap;
 
+// The swatches: each kind of ground drawn from straight above in full detail, made to repeat, a
+// layer each, with mip levels (Rendering/GroundSwatches.cs; ground.glsl, swatchDetail).
+layout(set = 1, binding = 6) uniform sampler2DArray groundSwatches;
+
+// How much larger the second, turned lookup of the lawn map is than the first (sampleLawn).
+const float LAWN_MAP_SECOND = 1.618;
+
 // The state of the lawn at one spot.
 struct Lawn
 {
@@ -26,7 +33,11 @@ struct Lawn
 // 'xz' in metres. (textureLod: vertex shaders have no implicit derivatives.)
 Lawn sampleLawn(vec2 xz, Cover cover)
 {
-    vec4 map = textureLod(lawnMap, xz / frame.lawn.w, 0.0);
+    // The map repeats; two lookups of it, one turned and larger, do not repeat together for kilometres.
+    // Taken together they are about as uneven as one: the sum of two differences from the middle,
+    // divided by the square root of two.
+    vec2 turned = vec2(0.8090 * xz.x - 0.5878 * xz.y, 0.5878 * xz.x + 0.8090 * xz.y) / (LAWN_MAP_SECOND * frame.lawn.w);
+    vec4 map = 0.5 + 0.7071 * (textureLod(lawnMap, xz / frame.lawn.w, 0.0) + textureLod(lawnMap, turned + vec2(0.31, 0.67), 0.0) - 1.0);
     float spread = 2.0 * cover.grass.patchiness;
     return Lawn(
         saturate(cover.grass.living + (map.r - 0.5) * spread),
