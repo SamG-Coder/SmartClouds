@@ -1,5 +1,6 @@
 using System.Numerics;
 using SmartBuildings.Brick;
+using SmartBuildings.Finishes;
 using SmartBuildings.Structure;
 
 namespace SmartBuildings.Build;
@@ -102,7 +103,7 @@ internal static class GridWalls
 
             Run run = RunFrom(work, horizontal, i, j);
             Settle(work, run);
-            parts.Add(WallOf(plan, run));
+            parts.Add(WallOf(plan, run, fitted: parts));
         }
     }
 
@@ -126,9 +127,22 @@ internal static class GridWalls
         }
     }
 
-    /// <summary>What one piece of wall would be, by itself, where it would stand: stopping against whatever stands at its ends already.</summary>
-    public static Wall Preview(GridPlan plan, Cell cell, CellSide side, WallPiece piece)
+    /// <summary>What a piece of wall may have fitted to it, for showing it before it is put down.</summary>
+    /// <param name="Door">A door hung in it, if it has a doorway.</param>
+    /// <param name="LinedInward">The paint of a lining on the face that looks into its cell, or -1.</param>
+    /// <param name="LinedOutward">... and on the other.</param>
+    /// <param name="SkirtedInward">The paint of a skirting on the face that looks into its cell, or -1.</param>
+    /// <param name="SkirtedOutward">... and on the other.</param>
+    public readonly record struct Fitted(DoorPiece? Door = null, int LinedInward = -1, int LinedOutward = -1, int SkirtedInward = -1, int SkirtedOutward = -1);
+
+    /// <summary>
+    /// What one piece of wall would be, by itself, where it would stand: stopping against whatever
+    /// stands at its ends already. What would be fitted to it - a door, a skirting - is added to a
+    /// list, if one is given.
+    /// </summary>
+    public static Wall Preview(GridPlan plan, Cell cell, CellSide side, WallPiece piece, Fitted with = default, List<Part>? fitted = null)
     {
+        (cell, side) = GridPlan.Edge(cell, side);
         (bool horizontal, int i, int j) = EdgeOf(cell, side);
         var kind = new Kind(piece.Brick, piece.Height, plan.WallBase(cell, side));
         (int highI, int highJ) = horizontal ? (i + 1, j) : (i, j + 1);
@@ -143,7 +157,7 @@ internal static class GridWalls
             High = OthersMeetAt(plan, highI, highJ, horizontal ? Arm.West : Arm.North) ? new End(Join.Butts, Hidden: true) : new End(Join.Covers),
         };
         run.Lead = StartLead(run);
-        return WallOf(plan, run, _ => piece.Opening) with { Identity = 0 };
+        return WallOf(plan, run, _ => piece.Opening, fitted, with) with { Identity = 0 };
     }
 
     // ---- The grid's lines and corners ----
@@ -494,11 +508,15 @@ internal static class GridWalls
 
     // ---- The wall itself ----
 
-    private static Wall WallOf(GridPlan plan, Run run, Func<int, WallOpening>? openingOf = null)
+    /// <param name="openingOf">What each piece has in it, in place of what the plan says: for a wall that is only shown.</param>
+    /// <param name="fitted">Where to put what is fitted to the wall - doors in their frames, skirtings - or null to leave it out.</param>
+    /// <param name="shown">What is fitted to a wall that is only shown, in place of what the plan says.</param>
+    private static Wall WallOf(GridPlan plan, Run run, Func<int, WallOpening>? openingOf = null, List<Part>? fitted = null, Fitted? shown = null)
     {
         Brickwork brick = Brickwork.Kinds[run.Kind.Brick].Brickwork;
         Coursing coursing = brick.Coursing;
-        float half = 0.5f * coursing.UnitWidth;
+        float thickness = coursing.UnitWidth;
+        float half = 0.5f * thickness;
         Vector2 heading = Heading(run);
         Vector2 outward = Outward(run);
         Vector2 low = new Vector2(run.I, run.J) * CellSize;
@@ -506,21 +524,20 @@ internal static class GridWalls
         float startOffset = StartOffset(run);
         Vector2 start = (run.Forward ? low : high) + outward * half + heading * startOffset;
         Vector2 end = (run.Forward ? high : low) + outward * half + heading * EndOffset(run);
+        float length = Vector2.Distance(start, end);
         float height = coursing.Top(coursing.CoursesIn(run.Kind.Height));
 
-        // What the piece so many along from the wall's beginning has in it, and whether the wall
-        // runs clear through the corner of the grid after that piece.
-        WallOpening OpeningOf(int along)
+        // The piece so many along from the wall's beginning, as the plan names it; what it has in
+        // it; and whether the wall runs clear through the corner of the grid after it.
+        (Cell Cell, CellSide Side) EdgeOfPiece(int along)
         {
             int piece = run.Forward ? along : run.Pieces - 1 - along;
-            if (openingOf is not null)
-            {
-                return openingOf(piece);
-            }
-
-            TryPiece(plan, run.Horizontal, run.Horizontal ? run.I + piece : run.I, run.Horizontal ? run.J : run.J + piece, out WallPiece there);
-            return there.Opening;
+            return run.Horizontal ? (new Cell(run.I + piece, run.J - 1), CellSide.South) : (new Cell(run.I - 1, run.J + piece), CellSide.East);
         }
+
+        WallOpening OpeningOf(int along) =>
+            openingOf is not null ? openingOf(run.Forward ? along : run.Pieces - 1 - along)
+            : plan.Walls.TryGetValue(EdgeOfPiece(along), out WallPiece there) ? there.Opening : WallOpening.None;
 
         bool ClearAfter(int along)
         {
@@ -528,11 +545,29 @@ internal static class GridWalls
             return RunsClearThrough(plan, run.Horizontal, run.Horizontal ? run.I + corner : run.I, run.Horizontal ? run.J : run.J + corner);
         }
 
+        // What is fitted to a piece: from the plan, or - for a wall that is only shown - as given.
+        // The wall's front is one of the two faces the plan knows each piece by.
+        bool frontIsOutward = run.Horizontal ? run.Forward : !run.Forward;
+        DoorPiece? DoorOf(int along) =>
+            shown is { } s ? s.Door : plan.Doors.TryGetValue(EdgeOfPiece(along), out DoorPiece door) ? door : null;
+        int Finish(IReadOnlyDictionary<WallFace, int> finishes, int along, bool front, int shownInward, int shownOutward)
+        {
+            bool faceOutward = front == frontIsOutward;
+            if (shown is not null)
+            {
+                return faceOutward ? shownOutward : shownInward;
+            }
+
+            (Cell cell, CellSide side) = EdgeOfPiece(along);
+            return finishes.TryGetValue(new WallFace(cell, side, faceOutward), out int paint) ? paint : -1;
+        }
+
         // An opening is as wide as its piece less half the wall's thickness at either side: it
         // runs from the corner of the grid's own square to the next one's. The same opening in
         // the next piece along is the same opening, twice as wide, unless something meets the
         // wall between the two.
         var openings = new List<Opening>();
+        var doorways = new List<(float From, float To, bool Fitted)>();   // doorways, and whether doors with their architraves are in them
         for (int along = 0; along < run.Pieces;)
         {
             WallOpening opening = OpeningOf(along);
@@ -547,10 +582,88 @@ internal static class GridWalls
             if (opening != WallOpening.None && head - sill > 0.2f)
             {
                 float from = along * CellSize + half - startOffset;
-                openings.Add(new Opening(from, pieces * CellSize - 2f * half, sill, head - sill));
+                float width = pieces * CellSize - 2f * half;
+                openings.Add(new Opening(from, width, sill, head - sill));
+
+                // A door, if one hangs in every piece of the doorway: one to a piece, the first one's
+                // paint and way of opening for all. It shows its bolection side to the side it does not open to.
+                bool hung = opening == WallOpening.Door && DoorOf(along) is not null;
+                for (int k = 1; k < pieces; k++)
+                {
+                    hung &= DoorOf(along + k) is not null;
+                }
+
+                if (opening == WallOpening.Door)
+                {
+                    doorways.Add((from, from + width, hung));
+                }
+
+                if (hung && fitted is not null && DoorOf(along) is { } door)
+                {
+                    (Cell cell, CellSide side) = EdgeOfPiece(along);
+                    bool frontIsFront = frontIsOutward != door.OpensOutward;
+                    Vector2 foot = frontIsFront ? start + heading * from : start + heading * (from + width) - outward * thickness;
+                    var fit = new DoorFit(
+                        pieces, Paint.Colours[door.Paint], Paint.Colours[door.Trim], shown is null ? plan.DoorOpenness((cell, side)) : 0f,
+                        HingedAtEnd: true, Identity: ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (int)side) | 1);
+                    fitted.AddRange(Joinery.Door(
+                        new Vector3(foot.X, run.Kind.Base, foot.Y), frontIsFront ? heading : -heading, width, head, thickness, fit));
+                }
             }
 
             along += pieces;
+        }
+
+        // Linings and skirtings, face by face and piece by piece. A piece's share of a face runs
+        // from one corner of the grid to the next; the first and the last have whatever of the
+        // face lies beyond those as well.
+        float backStart = WallEndOf(run, start: true) switch { WallEnd.OuterCorner => thickness, WallEnd.InnerCorner => -thickness, _ => 0f };
+        float backEnd = length - WallEndOf(run, start: false) switch { WallEnd.OuterCorner => thickness, WallEnd.InnerCorner => -thickness, _ => 0f };
+        var frontLinings = new List<WallLining>();
+        var backLinings = new List<WallLining>();
+        for (int along = 0; along < run.Pieces; along++)
+        {
+            float from = along == 0 ? -1f : along * CellSize - startOffset;
+            float to = along == run.Pieces - 1 ? length + 1f : (along + 1) * CellSize - startOffset;
+            foreach (bool front in (ReadOnlySpan<bool>)[true, false])
+            {
+                if (Finish(plan.Linings, along, front, shown?.LinedInward ?? -1, shown?.LinedOutward ?? -1) is >= 0 and var lined)
+                {
+                    (front ? frontLinings : backLinings).Add(new WallLining(from, to, Paint.Colours[lined]));
+                }
+
+                if (fitted is null || Finish(plan.Skirtings, along, front, shown?.SkirtedInward ?? -1, shown?.SkirtedOutward ?? -1) is not (>= 0 and var skirted))
+                {
+                    continue;
+                }
+
+                // The skirting runs along the piece's share of the face, but not across a doorway -
+                // and where a door is fitted, not under its architraves either.
+                float faceFrom = MathF.Max(from, front ? 0f : backStart), faceTo = MathF.Min(to, front ? length : backEnd);
+                float done = faceFrom;
+                (Cell cell, CellSide side) = EdgeOfPiece(along);
+                int identity = ((cell.X * 83492791) ^ (cell.Z * 73856093) ^ (front ? 5 : 9)) | 1;
+                void Skirt(float a, float b)
+                {
+                    if (b - a > 0.02f)
+                    {
+                        Vector2 foot = front ? start + heading * a : start + heading * b - outward * thickness;
+                        fitted.Add(Joinery.Skirting(new Vector3(foot.X, run.Kind.Base, foot.Y), front ? heading : -heading, b - a, Paint.Colours[skirted], identity));
+                    }
+                }
+
+                foreach ((float doorFrom, float doorTo, bool hung) in doorways)
+                {
+                    float reach = hung ? Joinery.ArchitraveReach : 0f;
+                    if (doorTo + reach > faceFrom && doorFrom - reach < faceTo)
+                    {
+                        Skirt(done, MathF.Min(doorFrom - reach, faceTo));
+                        done = MathF.Max(done, doorTo + reach);
+                    }
+                }
+
+                Skirt(done, faceTo);
+            }
         }
 
         return new Wall(start, end, height, brick)
@@ -560,6 +673,8 @@ internal static class GridWalls
             AtStart = WallEndOf(run, start: true),
             AtEnd = WallEndOf(run, start: false),
             Openings = openings,
+            FrontLinings = frontLinings,
+            BackLinings = backLinings,
             BondLead = run.Lead,
         };
     }

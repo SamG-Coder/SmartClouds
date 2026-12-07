@@ -12,7 +12,9 @@ namespace SmartBuildings.Build;
 /// Building in the first person: look at where a piece should go and it appears there, half
 /// seen through, on the grid; one button puts it down, another takes it up, and holding either
 /// while looking along lays or lifts a whole row. What piece, and of what brick, is chosen on the
-/// build wheel: hold the menu key, push the mouse towards a choice, let go.
+/// build wheel: hold the menu key, push the mouse towards a choice, let go. The wheel has the
+/// pieces a building is made of on it, and three things that open a wheel of their own: openings
+/// (a doorway, a door, a window), finishes (a wall's lining, a skirting) and the kinds of brick.
 /// <para>
 /// What is built is a <see cref="GridPlan"/>; <see cref="Estate"/> is the building that plan comes
 /// to, together with whatever was standing already, made again whenever the plan changes, and
@@ -26,64 +28,89 @@ public sealed class BuildMode
     /// <summary>How far away a piece can be put down (m).</summary>
     private const float Reach = 9f;
 
-    /// <summary>Which wheel is up.</summary>
-    private enum Wheel
+    /// <summary>How near a door has to be to be opened or shut (m).</summary>
+    private const float ArmsLength = 3.2f;
+
+    /// <summary>One thing on a wheel: a piece to take in hand, a kind of brick, or more to choose from.</summary>
+    private sealed record Entry(string Name, BuildPiece? Piece = null, Menu? More = null, int Brick = -1);
+
+    /// <summary>A wheel of things to choose from.</summary>
+    private sealed class Menu(string title, Entry[] entries)
     {
-        None,
-        Pieces,
-        Bricks,
+        public string Title { get; } = title;
+
+        public Entry[] Entries { get; } = entries;
+
+        public string[] Names { get; } = [.. entries.Select(entry => entry.Name)];
+
+        public UiColour[] Swatches { get; } = new UiColour[entries.Length];
     }
 
     private readonly Building[] _standing;
     private readonly Dictionary<Chunk, Building> _built = [];   // what the plan comes to, chunk by chunk
-    private readonly BuildPiece[] _pieces;
-    private readonly string[] _pieceNames;     // the pieces, and last "Brickwork": what the build wheel offers
-    private readonly string[] _brickNames;
+    private readonly Menu _top;
+    private readonly List<Menu> _wheels = [];   // the wheels that are up: the build wheel, and whatever it has opened, the last on top
     private readonly UiColour[] _brickColours;
-    private readonly UiColour[] _pieceColours;  // nothing for a piece; for "Brickwork", the brick in hand
-    private int _piece;
+    private BuildPiece _piece;
     private int _brick;
     private bool _turned;
     private int _builtVersion = -1;
     private bool _wasWorking;        // a button was held last frame ...
     private BuildSpot _workedAt;     // ... and this is where it last put a piece down or took one up
     private bool _buttonsSpent;      // the buttons were used for something else (a wheel): they build again once they have been let go
-    private Wheel _wheel;
     private Vector2 _pointer;        // where the wheel's pointer is, from its middle (px)
     private bool _menuWasHeld;
     private bool _useWasHeld;
     private bool _altWasHeld;
-    private (int Piece, BuildSpot Spot, int Brick, int Plan) _ghostOf = (-1, default, -1, -1);
+    private (BuildPiece? Piece, BuildSpot Spot, int Brick, int Plan) _ghostOf;
 
     /// <param name="standing">The buildings that are there already, and stay.</param>
     /// <param name="plan">What has been built by hand so far; nothing, if none is given.</param>
-    /// <param name="alsoPaved">Says of a cell whether someone else has paved it - a footpath of the street's - so that a path built up to it meets it as it would more path (<see cref="GridPlan.ToBuilding"/>).</param>
-    /// <param name="pieces">The pieces to build with; every kind there is, if none are given.</param>
+    /// <param name="alsoPaved">Says of a cell whether someone else has paved it - a footpath of the street's - so that a path built up to it meets it as it would more path (<see cref="GridPlan.AlsoPaved"/>).</param>
+    /// <param name="pieces">The pieces to build with, all on the one wheel; if none are given, every kind there is, as <see cref="BuildMode"/> sorts them.</param>
     public BuildMode(IEnumerable<Building> standing, GridPlan? plan = null, Func<Cell, bool>? alsoPaved = null, params BuildPiece[] pieces)
     {
         _standing = [.. standing];
         Plan = plan ?? new GridPlan();
         Plan.AlsoPaved = alsoPaved;
-        _pieces = pieces.Length > 0 ? pieces : EveryPiece();
-        _pieceNames = [.. _pieces.Select(piece => piece.Name), "Brickwork"];
-        _brickNames = [.. Brickwork.Kinds.Select(kind => kind.Name)];
+
         _brickColours = [.. Brickwork.Kinds.Select(kind => new UiColour(kind.Brickwork.Clay.X, kind.Brickwork.Clay.Y, kind.Brickwork.Clay.Z, 1f))];
-        _pieceColours = new UiColour[_pieceNames.Length];
+        var bricks = new Menu("BRICKWORK", [.. Brickwork.Kinds.Select((kind, number) => new Entry(kind.Name, Brick: number))]);
+        _brickColours.CopyTo(bricks.Swatches, 0);
+        static Entry Take(BuildPiece piece) => new(piece.Name, piece);
+        Entry[] top = pieces.Length > 0
+            ? [.. pieces.Select(Take), new Entry("Brickwork", More: bricks)]
+            :
+            [
+                Take(new FloorBuild("Floor", 0.15f, path: false)),
+                Take(new FloorBuild("Path", 0.02f, path: true)),
+                Take(new WallBuild("Wall", 2.57f, WallOpening.None)),
+                new Entry("Openings", More: new Menu("OPENINGS",
+                [
+                    Take(new DoorBuild("Door", 2.57f)),
+                    Take(new WallBuild("Doorway", 2.57f, WallOpening.Door)),
+                    Take(new WallBuild("Window", 2.57f, WallOpening.Window)),
+                ])),
+                new Entry("Finishes", More: new Menu("FINISHES",
+                [
+                    Take(new FinishBuild("Wallpaper", skirting: false, paint: 1)),
+                    Take(new FinishBuild("Skirting", skirting: true, paint: 0)),
+                ])),
+                Take(new WallBuild("Low wall", 0.6f, WallOpening.None)),
+                Take(new PierBuild("Pier", 0.78f)),
+                new Entry("Brickwork", More: bricks),
+            ];
+        _top = new Menu("BUILD", top);
+        _piece = Pieces(_top).First();
         Estate = new Estate(_standing);
         Rebuild();
     }
 
-    /// <summary>The pieces a house is built of: floors, walls with and without openings, a garden wall, a pier.</summary>
-    public static BuildPiece[] EveryPiece() =>
-    [
-        new FloorBuild("Floor", 0.15f, path: false),
-        new FloorBuild("Path", 0.02f, path: true),
-        new WallBuild("Wall", 2.57f, WallOpening.None),
-        new WallBuild("Door", 2.57f, WallOpening.Door),
-        new WallBuild("Window", 2.57f, WallOpening.Window),
-        new WallBuild("Low wall", 0.6f, WallOpening.None),
-        new PierBuild("Pier", 0.78f),
-    ];
+    /// <summary>Every kind of piece there is to build with: floors, walls with and without openings, a door, a garden wall, a pier, a wall's lining, a skirting.</summary>
+    public static BuildPiece[] EveryPiece() => [.. Pieces(new BuildMode([])._top)];
+
+    private static IEnumerable<BuildPiece> Pieces(Menu menu) =>
+        menu.Entries.SelectMany(entry => entry.Piece is { } piece ? [piece] : entry.More is { } more ? Pieces(more) : []);
 
     /// <summary>What has been built by hand.</summary>
     public GridPlan Plan { get; }
@@ -104,6 +131,25 @@ public sealed class BuildMode
     /// </summary>
     public Estate? Ghost { get; private set; }
 
+    /// <summary>The piece in hand.</summary>
+    public BuildPiece InHand => _piece;
+
+    /// <summary>
+    /// Keeps <see cref="Estate"/> in step with the plan, whoever changed it - a brush as well as
+    /// the hammer - and moves on the doors that are swinging. Call once a frame.
+    /// </summary>
+    public void Update(float seconds)
+    {
+        Plan.SwingDoors(seconds);
+        Rebuild();
+    }
+
+    /// <summary>Opens the door that is looked at from close by, or shuts it.</summary>
+    /// <returns>True if there was one.</returns>
+    public bool Interact(Camera camera) =>
+        Plan.LookAt(camera.Position, camera.Forward, ArmsLength, throughOpenDoors: false) is { Door: true } hit
+        && Plan.ToggleDoor(hit.Face.Cell, hit.Face.Side);
+
     /// <summary>
     /// One frame of build mode: aims, puts down or takes up what was asked, keeps <see cref="Ghost"/>
     /// in step, and draws a mark in the middle of the screen, what is in hand and - while it is up -
@@ -120,30 +166,30 @@ public sealed class BuildMode
         _useWasHeld = input.Use;
         _altWasHeld = input.AltUse;
 
-        if (_wheel == Wheel.None && menuPressed)
+        if (_wheels.Count == 0 && menuPressed)
         {
-            _wheel = Wheel.Pieces;
+            _wheels.Add(_top);
             _pointer = Vector2.Zero;
             menuPressed = false;
         }
 
-        if (_wheel != Wheel.None)
+        if (_wheels.Count > 0)
         {
             TurnWheel(ui, in input, menuPressed, menuReleased, usePressed, altPressed);
             Ghost = null;
-            _ghostOf = (-1, default, -1, -1);
+            _ghostOf = default;
             _buttonsSpent = input.Use || input.AltUse;   // the click that chose is not also a piece put down
             return true;
         }
 
         _turned ^= input.Turn;
 
-        // Where the piece in hand would go, looking where the camera looks.
-        BuildPiece piece = _pieces[_piece];
+        // Where the piece in hand would go, looking where the camera looks - if anywhere.
+        BuildPiece piece = _piece;
         var view = new BuildView(camera, ui.Size);
-        BuildSpot spot = piece.Aim(Plan, view.AimAhead(Reach), _turned);
+        var aim = new BuildAim(camera.Position, camera.Forward, view.AimAhead(Reach), Reach, _turned);
+        BuildSpot? aimed = piece.Aim(Plan, in aim);
 
-        // A held button works once where it is aimed, and again each time the aim comes to a new place.
         bool working = input.Use || input.AltUse;
         if (_buttonsSpent)
         {
@@ -151,37 +197,47 @@ public sealed class BuildMode
             working = false;
         }
 
-        if (working && (!_wasWorking || spot != _workedAt))
+        if (aimed is { } spot)
         {
-            if (input.Use)
+            // A held button works once where it is aimed, and again each time the aim comes to a new place.
+            if (working && (!_wasWorking || spot != _workedAt))
             {
-                piece.Place(Plan, spot, _brick);
-            }
-            else
-            {
-                piece.Remove(Plan, spot);
+                if (input.Use)
+                {
+                    piece.Place(Plan, spot, _brick, in aim);
+                }
+                else
+                {
+                    piece.Remove(Plan, spot);
+                }
+
+                _workedAt = spot;
             }
 
-            _workedAt = spot;
+            Rebuild();
+
+            // The piece itself, see-through, where it would be new; where one like it already
+            // stands, only a pale outline of it.
+            bool there = piece.IsThere(Plan, spot);
+            var ghostOf = (piece, spot, _brick, Plan.Version);
+            if (ghostOf != _ghostOf)
+            {
+                _ghostOf = ghostOf;
+                IReadOnlyList<Part> parts = there ? [] : piece.Preview(Plan, spot, _brick, in aim);
+                Ghost = parts.Count == 0 ? null : new Estate([new Building("About to be built", parts)]);
+            }
+
+            UiTheme theme = ui.Theme;
+            (Vector3 min, Vector3 max) = piece.Room(Plan, spot);
+            view.Box(ui.Draw, min, max, 1.5f, there ? theme.Text.WithAlpha(0.5f) : theme.Accent.WithAlpha(0.8f));
+        }
+        else
+        {
+            Ghost = null;
+            _ghostOf = default;
         }
 
         _wasWorking = working;
-        Rebuild();
-
-        // The piece itself, see-through, where it would be new; where one like it already
-        // stands, only a pale outline of it.
-        bool there = piece.IsThere(Plan, spot);
-        var ghostOf = (_piece, spot, _brick, Plan.Version);
-        if (ghostOf != _ghostOf)
-        {
-            _ghostOf = ghostOf;
-            Ghost = there ? null : new Estate([new Building("About to be built", [piece.Preview(Plan, spot, _brick)])]);
-        }
-
-        UiTheme theme = ui.Theme;
-        (Vector3 min, Vector3 max) = piece.Room(Plan, spot);
-        view.Box(ui.Draw, min, max, 1.5f, there ? theme.Text.WithAlpha(0.5f) : theme.Accent.WithAlpha(0.8f));
-
         DrawMark(ui);
         DrawInHand(ui, piece);
         return false;
@@ -190,17 +246,17 @@ public sealed class BuildMode
     /// <summary>Drops whatever is half done: the wheel, a row being laid.</summary>
     public void PutAway()
     {
-        _wheel = Wheel.None;
+        _wheels.Clear();
         _wasWorking = false;
         _buttonsSpent = true;
         Ghost = null;
-        _ghostOf = (-1, default, -1, -1);
+        _ghostOf = default;
     }
 
     /// <summary>
-    /// The build wheel: the pieces, and "Brickwork", which opens a second wheel of the kinds of
-    /// brick. Pushing the mouse points; letting the menu key go, or the main button, chooses; the
-    /// other button, or the menu key again, goes back.
+    /// The wheel that is up. Pushing the mouse points; letting the menu key go, or the main
+    /// button, chooses - a piece, a kind of brick, or another wheel; the other button, or the menu
+    /// key again, goes back.
     /// </summary>
     private void TurnWheel(UiContext ui, in HandInput input, bool menuPressed, bool menuReleased, bool usePressed, bool altPressed)
     {
@@ -211,42 +267,72 @@ public sealed class BuildMode
             _pointer *= Wheels.Reach / far;
         }
 
-        Vector2 centre = 0.5f * ui.Size;
-        bool pieces = _wheel == Wheel.Pieces;
-        _pieceColours[^1] = _brickColours[_brick];
-        int over = pieces
-            ? ui.Wheel(
-                centre, "BUILD", _pieceNames, _pointer, _piece, _pieceColours,
-                ui.Format($"push the mouse to a piece   -   let go of {Keys.Menu}, or {Keys.Use}, to take it   -   {Keys.AltUse}: close"))
-            : ui.Wheel(
-                centre, "BRICKWORK", _brickNames, _pointer, _brick, _brickColours,
-                ui.Format($"push the mouse to a brick   -   {Keys.Use} to take it   -   {Keys.AltUse}: back"));
+        Menu menu = _wheels[^1];
+        bool first = _wheels.Count == 1;
+
+        // What is in force is marked: the piece in hand, the brick in hand, or the way to it.
+        int current = -1;
+        for (int i = 0; i < menu.Entries.Length; i++)
+        {
+            Entry entry = menu.Entries[i];
+            if (current < 0 && (entry.Piece == _piece || entry.Brick == _brick || (entry.More is { } within && Holds(within, _piece))))
+            {
+                current = i;
+            }
+
+            if (entry.More is { } more && more.Entries.Length > 0 && more.Entries[0].Brick >= 0)
+            {
+                menu.Swatches[i] = _brickColours[_brick];   // "Brickwork" shows the brick in hand
+            }
+        }
+
+        ReadOnlySpan<char> hint = first
+            ? ui.Format($"push the mouse to a choice   -   let go of {Keys.Menu}, or {Keys.Use}, to take it   -   {Keys.AltUse}: close")
+            : ui.Format($"push the mouse to a choice   -   {Keys.Use} to take it   -   {Keys.AltUse}: back");
+        int over = ui.Wheel(0.5f * ui.Size, menu.Title, menu.Names, _pointer, current, menu.Swatches, hint);
 
         if ((menuReleased || usePressed) && over >= 0)
         {
-            if (!pieces)
+            Entry entry = menu.Entries[over];
+            if (entry.More is { } more)
             {
-                _brick = over;
-                _wheel = Wheel.None;
+                _wheels.Add(more);   // on to what it opens
+                _pointer = Vector2.Zero;
+                return;
             }
-            else if (over < _pieces.Length)
+
+            if (entry.Piece is { } piece)
             {
-                _piece = over;
+                _piece = piece;
                 _turned = false;
-                _wheel = Wheel.None;
             }
             else
             {
-                _wheel = Wheel.Bricks;   // "Brickwork": on to the kinds of brick
-                _pointer = Vector2.Zero;
+                _brick = entry.Brick;
             }
+
+            _wheels.Clear();
         }
         else if (altPressed || menuPressed)
         {
-            // Back: from the bricks to the pieces, from the pieces to building.
-            _wheel = pieces ? Wheel.None : Wheel.Pieces;
+            // Back: to the wheel before, and from the first one to building.
+            _wheels.RemoveAt(_wheels.Count - 1);
             _pointer = Vector2.Zero;
         }
+    }
+
+    /// <summary>True if a piece is on a wheel, or on one that wheel opens.</summary>
+    private static bool Holds(Menu menu, BuildPiece piece)
+    {
+        foreach (Entry entry in menu.Entries)
+        {
+            if (entry.Piece == piece || (entry.More is { } more && Holds(more, piece)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>A small cross in the middle of the screen: where the camera looks.</summary>

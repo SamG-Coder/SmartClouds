@@ -13,6 +13,8 @@ casts shadows on everything else and stops whoever walks into it.
 | ![A corner of a brick wall](../../docs/buildings/images/corner.jpg) **Bond carried round a corner, an opening with its reveals** | ![A wall close by](../../docs/buildings/images/wall.jpg) **A wall from a step away** |
 | ![A house of brick walls](../../docs/buildings/images/house.jpg) **A house on its slab: walls and openings (no roof yet)** | ![Build mode](../../docs/buildings/images/build-mode.jpg) **Build mode: the hammer in hand, and the piece about to be put down shown see-through where it is aimed** |
 | ![The build wheel](../../docs/buildings/images/build-wheel.jpg) **The build wheel: hold the key, push the mouse to a piece, let go** | ![The wheel of bricks](../../docs/buildings/images/brick-wheel.jpg) **Brickwork is one thing on the build wheel, and opens a wheel of its own** |
+| ![A fitted room](../../docs/buildings/images/fitted-room.jpg) **Fitted out: doors in their frames, a pair of them, skirtings, walls lined and painted** | ![Both faces of a door](../../docs/buildings/images/door-faces.jpg) **A door's two faces: bolection mouldings outside, sunk panels inside** |
+| ![The wheel of openings](../../docs/buildings/images/openings-wheel.jpg) **Openings have a wheel of their own on the build wheel** | ![The wheel of paints](../../docs/buildings/images/paint-wheel.jpg) **The brush, and its wheel of paints** |
 
 ![Kinds of brick](../../docs/buildings/images/kinds.jpg)
 **Kinds of brick: buff, red, brown, cream, blue engineering, and red laid with burnt headers**
@@ -71,6 +73,13 @@ casts shadows on everything else and stops whoever walks into it.
 - **Cheap to draw.** Everything is a flat four-cornered face out of one list on the GPU that
   changes only when the buildings do. A frame costs one small draw call per building in view,
   nearest first, and nothing for the rest.
+- **Fitted out, and painted.** A doorway takes a door: a two-panel door in its frame, architraves
+  mitred round it on both faces of the wall, a lever handle, three hinges - and two doorways side
+  by side take a pair. It opens and shuts, and stops the way when it is shut. A wall's face can be
+  lined and painted ("wallpaper"), and a skirting run along its foot. All of it is paint on
+  boards: flat boxes, with the mouldings - a bolection standing proud, a sunk panel, a rounded
+  edge - worked out per pixel as relief, like the bricks' joints, and every piece can be painted
+  another colour with the brush.
 - **Lit from outside.** Buildings have no sun or sky of their own; cloud shadows cross them.
 - **Tuned against photographs.** Colours, joints and the spread from brick to brick were set by
   measuring renders against photos of a real brick wall with `tools/compare_wall.py`, and the face
@@ -152,6 +161,7 @@ The brick itself is in four files under `Shaders/include`:
 | `brick_face.glsl` | The face of one brick as relief: skin, wire lines, cracks, pits, specks |
 | `mortar.glsl` | The joint: how far the mortar is set back, its sand, the shadow of the brick's edge |
 | `brickwork.glsl` | The brick as a whole - colour, where it was laid, its outline - and the putting together, near and far |
+| `painted.glsl` | Paint and bright metal: the shape worked into a face - a door's panels and mouldings, an architrave, a skirting, a wall's flat lining - as height, from which follow its lean, its hollows and the shade of one moulding on the next; the marks of brush and roller; a handle's plate and lever |
 
 Concrete is one more file, `concrete_slab.glsl`, which divides a face into its slabs and hands
 each point to `SmartEngine/Shaders/shared/concrete_surface.glsl` - the concrete of the street's
@@ -225,6 +235,17 @@ Three things, each knowing nothing of the others' insides:
   into a small list that belongs to the frame in flight, so showing another piece every frame
   waits for nothing. It casts no shade and is in nobody's way until it is built. Where a piece
   already stands there is nothing to show but its outline.
+- **What is fitted to a wall** is kept by the face of the piece it is on (`WallFace`): a door
+  (`DoorPiece`: its paint, its frame's, which way it opens, whether it stands open), a lining, a
+  skirting. `GridWalls` turns them into parts with the wall they belong to: a lining is a stretch
+  of the wall's own face painted instead of laid (`Wall.FrontLinings`), a door and a skirting are
+  boards (`Finishes/Joinery.cs`, `Structure/Board.cs`). `DoorBuild` and `FinishBuild` are the
+  pieces for them; a piece now aims by what is looked at (`BuildAim`, `GridPlan.LookAt`), so a
+  window is cut into a wall, or a wall papered, by looking at the wall. A door that is pushed
+  swings over half a second, its chunk made again each frame of that.
+- **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`), says what
+  it is - a door, its frame, a skirting, a lined wall, bare brick - and changes its paint in the
+  plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
 - **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
   mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
   does, so it does not care which keys they came from; `HandKeys` tells it what to call them.
@@ -304,7 +325,14 @@ piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096
 
 ## Known limitations
 
-- No roofs, windows or doors yet: a house is its walls on its slab, and an opening is a hole.
+- No roofs, ceilings or glass yet: a house is its walls on its slab, and a window is a hole. So
+  there is no light of a room's own either: inside is lit by the open sky, and mouldings read more
+  faintly in shade than they do indoors by a window.
+- A door is 1,020 mm wide, the widest standard leaf, because a piece of wall is 1.2 m: the door in
+  the reference photos is 820. Its two faces are the two in those photos; the paint is even,
+  where the photos' is a patchy undercoat. The sides of openings in a lined wall still show brick.
+- "Wallpaper" is a painted lining: one colour to a face of a piece, no patterns. Of the paints only
+  the white and the beige were measured from photographs.
 - Building by hand is on a grid square to the world: no walls at an angle, no partition walls
   meeting the middle of another (they stand, but are not bonded in), and every piece of wall is
   one height or the other.

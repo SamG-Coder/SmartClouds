@@ -41,6 +41,12 @@ internal sealed class MaterialTable
             case Concrete:
                 return (MaterialKind.Concrete, 0u);   // one concrete: nothing about it differs yet
 
+            case Finishes.Paint:
+                return (MaterialKind.Paint, 0u);      // a paint's colour and sheen go with the face
+
+            case Finishes.Metal:
+                return (MaterialKind.Metal, 0u);
+
             default:
                 throw new NotSupportedException($"There is nothing to draw {material.GetType().Name} with yet.");
         }

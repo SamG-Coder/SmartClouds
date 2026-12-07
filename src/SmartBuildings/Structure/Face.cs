@@ -8,6 +8,12 @@ internal enum MaterialKind : uint
 {
     Brick = 0,
     Concrete = 1,
+
+    /// <summary>Paint, on timber or on a wall's lining (<see cref="Finishes.Paint"/>).</summary>
+    Paint = 2,
+
+    /// <summary>Bright metal (<see cref="Finishes.Metal"/>).</summary>
+    Metal = 3,
 }
 
 /// <summary>Which side of its units a face shows.</summary>

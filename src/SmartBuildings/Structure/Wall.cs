@@ -19,6 +19,12 @@ public enum WallEnd
     InnerCorner,
 }
 
+/// <summary>A stretch of one side of a wall that is lined and painted, instead of showing what the wall is built of.</summary>
+/// <param name="From">Where it begins, measured along the wall's front from its start (m) - for the back as well.</param>
+/// <param name="To">Where it ends.</param>
+/// <param name="Paint">What the lining is painted with.</param>
+public readonly record struct WallLining(float From, float To, Finishes.Paint Paint);
+
 /// <summary>
 /// A straight wall standing on the ground - or on a slab, <see cref="Base"/> above it - with any number of openings through it.
 /// <para>
@@ -58,6 +64,12 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
     /// that sticks out; one may run right to an end that stops against something, which is then its side.
     /// </summary>
     public IReadOnlyList<Opening> Openings { get; init; } = [];
+
+    /// <summary>The stretches of its front that are lined and painted; they must not overlap. The rest shows the wall itself.</summary>
+    public IReadOnlyList<WallLining> FrontLinings { get; init; } = [];
+
+    /// <summary>The same for its back.</summary>
+    public IReadOnlyList<WallLining> BackLinings { get; init; } = [];
 
     /// <summary>
     /// Where the wall begins in the pattern its units are laid in (m): 0 if a unit of course 0
@@ -120,19 +132,44 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
 
         Opening[] openings = SortedOpenings(MathF.Max(backStart, 0f), MathF.Min(backEnd, length));
 
-        // The front and the back, each cut into rectangles round the openings.
+        // The front and the back, each cut into rectangles round the openings - and those where a
+        // lining begins or ends: a lined stretch is painted, the rest is the wall's own units.
         foreach (Panel panel in Panels(openings, 0f, length))
         {
-            faces.Add(
-                Material, Laying.Courses, At(panel.From, panel.Bottom, 0f), along, panel.To - panel.From, up, panel.Top - panel.Bottom,
-                bond + new Vector2(panel.From, panel.Bottom));
+            foreach ((float from, float to, Finishes.Paint? paint) in Stretches(panel, FrontLinings))
+            {
+                if (paint is null)
+                {
+                    faces.Add(
+                        Material, Laying.Courses, At(from, panel.Bottom, 0f), along, to - from, up, panel.Top - panel.Bottom,
+                        bond + new Vector2(from, panel.Bottom));
+                }
+                else
+                {
+                    faces.AddFinished(
+                        paint, Finishes.Moulding.Lining, 0u, At(from, panel.Bottom, 0f), along, to - from, up, panel.Top - panel.Bottom,
+                        new Vector2(from, panel.Bottom));
+                }
+            }
         }
 
         foreach (Panel panel in Panels(openings, backStart, backEnd))
         {
-            faces.Add(
-                Material, Laying.Courses, At(panel.To, panel.Bottom, thickness), -along, panel.To - panel.From, up, panel.Top - panel.Bottom,
-                bond + new Vector2(panel.To, panel.Bottom), direction: -1f);
+            foreach ((float from, float to, Finishes.Paint? paint) in Stretches(panel, BackLinings))
+            {
+                if (paint is null)
+                {
+                    faces.Add(
+                        Material, Laying.Courses, At(to, panel.Bottom, thickness), -along, to - from, up, panel.Top - panel.Bottom,
+                        bond + new Vector2(to, panel.Bottom), direction: -1f);
+                }
+                else
+                {
+                    faces.AddFinished(
+                        paint, Finishes.Moulding.Lining, 0u, At(to, panel.Bottom, thickness), -along, to - from, up, panel.Top - panel.Bottom,
+                        new Vector2(length - to, panel.Bottom));
+                }
+            }
         }
 
         // The top: the beds of the last course. (For beds the pattern runs along the wall and across
@@ -211,6 +248,36 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
         }
 
         return openings;
+    }
+
+    /// <summary>A rectangle of the wall's side as the stretches it is cut into by linings, each with its paint - or none, where the wall itself shows.</summary>
+    private static IEnumerable<(float From, float To, Finishes.Paint? Paint)> Stretches(Panel panel, IReadOnlyList<WallLining> linings)
+    {
+        float done = panel.From;
+        if (linings.Count > 0)
+        {
+            foreach (WallLining lining in linings.OrderBy(lining => lining.From))
+            {
+                float from = MathF.Max(lining.From, done), to = MathF.Min(lining.To, panel.To);
+                if (to - from <= 1e-4f)
+                {
+                    continue;
+                }
+
+                if (from - done > 1e-4f)
+                {
+                    yield return (done, from, null);
+                }
+
+                yield return (from, to, lining.Paint);
+                done = to;
+            }
+        }
+
+        if (panel.To - done > 1e-4f)
+        {
+            yield return (done, panel.To, null);
+        }
     }
 
     /// <summary>What shows of an end of the wall, so far along it: all of its height, or - where an opening runs right to that end - what is under and over the opening.</summary>

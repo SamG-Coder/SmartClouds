@@ -45,7 +45,10 @@ internal sealed record AppOptions
     public Neighbourhood? Buildings { get; init; } = Neighbourhood.Street;
 
     /// <summary>True to start with the hammer in hand: in build mode.</summary>
-    public bool Build { get; init; }
+    public bool Build => Item == 1;
+
+    /// <summary>Which of the hand's slots to start with in hand, from 1 (1 is the hammer, 2 the brush), or null for an empty hand.</summary>
+    public int? Item { get; init; }
 
     /// <summary>
     /// Whether the hand's slots and whatever the item in hand shows are drawn, or null for the
@@ -142,10 +145,11 @@ internal sealed record AppOptions
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
           --build                Start with the hammer in hand: build mode (B, or 1, takes it up and puts it away)
+          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush
           --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
                                  (default: drawn, except in a --screenshot that starts with nothing in hand)
           --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:
-                                 menu, menu-up, use, alt, turn, look:x:y, wait; commas between steps, + within one
+                                 menu, menu-up, use, alt, turn, look:x:y, door, wait; commas between steps, + within one
           --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
 
         Time
@@ -237,7 +241,10 @@ internal sealed record AppOptions
                         options = options with { Buildings = ParseBuildings(args, ref i) };
                         break;
                     case "--build":
-                        options = options with { Build = true };
+                        options = options with { Item = 1 };
+                        break;
+                    case "--item":
+                        options = options with { Item = Math.Clamp(CommandLine.Int(args, ref i), 1, 8) };
                         break;
                     case "--hud":
                         options = options with { Hud = true };

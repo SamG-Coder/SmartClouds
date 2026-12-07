@@ -20,6 +20,8 @@ struct Face
 
 const uint KIND_BRICK = 0u;
 const uint KIND_CONCRETE = 1u;
+const uint KIND_PAINT = 2u;     // painted timber, or the painted lining of a wall: unit = the paint's colour and sheen, bond = the shape worked into the face
+const uint KIND_METAL = 3u;     // bright metal: unit = its colour, bond = its shape
 
 layout(set = 1, binding = 0, std430) readonly buffer FaceList
 {

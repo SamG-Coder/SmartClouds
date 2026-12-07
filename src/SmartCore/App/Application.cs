@@ -53,6 +53,7 @@ internal sealed class Application : IDisposable
     private readonly Hand _hand = new();
     private readonly BuildMode _build;
     private readonly Hammer _hammer;
+    private readonly PaintBrush _brush;
     private readonly Renderer _renderer;
 
     private readonly Camera _camera = new() { Exposure = DefaultExposure };
@@ -134,16 +135,18 @@ internal sealed class Application : IDisposable
             options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan(),
             options.Road ? Neighbourhood.UnderFootpath : null);
         _hammer = new Hammer(_build);
+        _brush = new PaintBrush(_build);
         _hand.Put(0, _hammer);
+        _hand.Put(1, _brush);
         _planSaved = _build.Plan.Version;
         RefreshObstacles();
         _view.Adopt();
-        if (options.Build)
+        if (options.Item is { } slot)
         {
-            TakeInHand(0);
+            TakeInHand(slot - 1);
         }
 
-        _hud = options.Hud ?? (options.ScreenshotPath is null || options.Build);
+        _hud = options.Hud ?? (options.ScreenshotPath is null || options.Item is not null);
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
@@ -164,6 +167,8 @@ internal sealed class Application : IDisposable
         Log.Info($"Hand:    1-{Hand.Slots} = take a slot in hand, or put it away (on foot the wheel goes through them); 1 = {_hammer.Name}, also B");
         Log.Info("         with the hammer: look where a piece should go; left = place, right = remove, hold either for a row;");
         Log.Info("         hold Tab = build wheel (push the mouse to a choice, let go); walls go on the nearest line of the grid");
+        Log.Info($"         2 = {_brush.Name}: left = paint the door, frame, skirting or lined wall looked at, right = take its colour, Tab = paints");
+        Log.Info("         E = open or shut the door looked at");
         Log.Info($"Weather: Z / X = previous / next of {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
@@ -259,7 +264,7 @@ internal sealed class Application : IDisposable
         }
 
         _view.Update(asked, realSeconds);
-        UpdateInterface(menu, mouseMoved);
+        UpdateInterface(menu, mouseMoved, realSeconds);
 
         if (_keyboard is not null)
         {
@@ -367,6 +372,10 @@ internal sealed class Application : IDisposable
                 // The hammer, wherever in the hand it is.
                 TakeInHand(_hand.Item == _hammer ? -1 : _hand.SlotOf(_hammer));
                 break;
+            case Key.E:
+                // Opens the door looked at, or shuts it. (Flying, E also rises: that is the camera's.)
+                _build.Interact(_camera);
+                break;
             case Key.Z:
                 StepWeather(-1);
                 break;
@@ -445,7 +454,7 @@ internal sealed class Application : IDisposable
     /// </summary>
     /// <param name="menu">The key for the item's own menu is held.</param>
     /// <param name="mouseMoved">How far the mouse has moved since last frame (px).</param>
-    private void UpdateInterface(bool menu, Vector2 mouseMoved)
+    private void UpdateInterface(bool menu, Vector2 mouseMoved, float seconds)
     {
         Vector2D<int> pixels = _window.FramebufferSize;
         if (pixels.X <= 0 || pixels.Y <= 0)
@@ -463,10 +472,17 @@ internal sealed class Application : IDisposable
         HandInput input = _options.HandScript?.Next()
             ?? new HandInput(use && _useArmed, alt && _altArmed, menu, captured ? mouseMoved : Vector2.Zero, _turnAsked);
         _turnAsked = false;
+        if (_options.HandScript?.Door == true)
+        {
+            _build.Interact(_camera);
+        }
 
         _ui.Begin(new UiInput(default, Down: false, Present: false), new Vector2(pixels.X, pixels.Y));
         _itemHasMouse = _hand.Frame(_ui, _camera, in input);
         _ui.End();
+
+        // Whatever changed the plan - the hammer, the brush, a door pushed open - is built now.
+        _build.Update(seconds);
 
         RefreshObstacles();
         SavePlan();

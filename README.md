@@ -104,7 +104,9 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `V` | Next view: standing, looking up, looking down, blade level |
 | `1` - `8` | The hand's eight slots: a number takes its slot in hand, or puts it away again. On foot the mouse wheel goes through them. Slot 1 holds the hammer |
 | `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row. A wall goes on the nearest line of the grid; two doors, or two windows, side by side are one opening twice as wide. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
-| Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards floor, path, wall, door, window, low wall or pier and let go. *Brickwork* on it opens a second wheel, of the kinds of brick. A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
+| Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards a choice and let go - floor, path, wall, low wall, pier, and three that open a wheel of their own: *Openings* (door, doorway, window), *Finishes* (wallpaper - a wall lined and painted - and skirting) and *Brickwork* (the kinds of brick). A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
+| `2` | The brush: left click paints the door, its frame, the skirting or the lined wall looked at; right click takes the colour looked at onto the brush; hold `Tab` for the wheel of paints |
+| `E` | Opens the door looked at, or shuts it |
 | `Z` / `X` | Weather, previous / next: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
 | `F6` - `F8` | Road: Worn, Fresh, Tired (blends over six seconds) |
@@ -185,8 +187,8 @@ SmartCore/
    ├─ SmartGrass/                The lawn module  - LawnRenderer.cs is its front door
    ├─ SmartRoads/                The road module  - RoadRenderer.cs is its front door
    ├─ SmartBuildings/            The buildings module - BuildingRenderer.cs is its front door, Structure/ the
-   │                             core every kind of building shares, Brick/ and Slabs/ the kinds, Build/ the
-   │                             tools for building by hand
+   │                             core every kind of building shares, Brick/ and Slabs/ the kinds, Finishes/ paint
+   │                             and joinery, Build/ the tools for building by hand
    └─ SmartEngine/               What all five are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the

@@ -76,4 +76,41 @@ internal sealed class FaceList(MaterialTable materials)
             Bond = (uint)coursing.Bond | ((uint)laying << 8),
         });
     }
+
+    /// <summary>
+    /// Adds one face that is finished, not laid: painted timber, a wall's lining, metal. Its colour
+    /// and sheen go with the face, in place of the sizes a laid face has; so does the shape worked into it.
+    /// </summary>
+    /// <param name="flags">What the shape needs besides (<see cref="Finishes.StripEnds"/> for a strip).</param>
+    /// <param name="pattern">Where the lower left corner lies in the marks of the brush or the roller (m), for faces that are one surface cut into several.</param>
+    public void AddFinished(
+        BuildingMaterial material, Finishes.Moulding shape, uint flags, Vector3 origin, Vector3 along, float width, Vector3 up, float height,
+        Vector2 pattern = default)
+    {
+        if (width < Smallest || height < Smallest)
+        {
+            return;
+        }
+
+        (MaterialKind kind, uint index) = materials.Find(material);
+        Vector4 finish = material switch
+        {
+            Finishes.Paint paint => new Vector4(paint.Colour, paint.Sheen),
+            Finishes.Metal metal => new Vector4(metal.Colour, 1f),
+            _ => throw new NotSupportedException($"{material.GetType().Name} is not a finish."),
+        };
+
+        _faces.Add(new Face
+        {
+            Origin = new Vector4(origin, 0f),
+            Along = new Vector4(along, width),
+            Up = new Vector4(up, height),
+            Pattern = new Vector4(pattern, 1f, flags),
+            Unit = finish,
+            Kind = (uint)kind,
+            Material = index,
+            Seed = _seed,
+            Bond = (uint)shape,
+        });
+    }
 }

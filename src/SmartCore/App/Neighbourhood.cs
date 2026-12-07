@@ -1,6 +1,8 @@
 using System.Numerics;
 using SmartBuildings.Brick;
 using SmartBuildings.Build;
+using SmartBuildings.Finishes;
+using SmartBuildings.Slabs;
 using SmartBuildings.Structure;
 using SmartRoads.Road;
 
@@ -39,7 +41,16 @@ internal sealed record Neighbourhood(string Name, IReadOnlyList<Building> Standi
     /// <summary>A few pieces of brickwork by themselves, a step from where the camera starts: every kind of brick and every bond, for looking at.</summary>
     public static Neighbourhood Yard { get; } = new("Yard", [.. SamplePieces()], () => new GridPlan());
 
-    public static IReadOnlyList<Neighbourhood> All { get; } = [Street, Yard];
+    /// <summary>
+    /// One wall on a slab, a step from the camera, fitted out: a door in its frame with architraves
+    /// and a handle, the wall lined and painted on both sides, a skirting along its foot. For
+    /// looking at the joinery close up, from the outside (the south) and the inside - and the same
+    /// again further east, turned round, so that either face can be seen in the sun.
+    /// </summary>
+    public static Neighbourhood Joinery { get; } = new(
+        "Joinery", [FittedWall(), FittedWall().Placed(new Vector2(9f, 6f), 180f)], () => new GridPlan());
+
+    public static IReadOnlyList<Neighbourhood> All { get; } = [Street, Yard, Joinery];
 
     public static Neighbourhood? Find(string name) =>
         All.FirstOrDefault(n => n.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
@@ -239,5 +250,39 @@ internal sealed record Neighbourhood(string Name, IReadOnlyList<Building> Standi
                 .Wall(new Vector2(east, 2 * Step), new Vector2(east - 1.92f, 2 * Step), height: 1.4f, unitsThick: 2)
                 .Build();
         }
+    }
+
+    private static Building FittedWall()
+    {
+        Brickwork brick = Brickwork.Buff;
+        Coursing coursing = brick.Coursing;
+        const float Floor = 0.15f, Length = 3.71f, DoorAt = 1.31f, DoorWidth = 1.09f;
+        float doorHeight = coursing.Bed(coursing.CoursesIn(2.06f));
+        Vector2 start = new(-1.3f, 3.0f);
+        Vector2 east = Vector2.UnitX;
+        Paint walls = Paint.WallBeige;
+        var parts = new List<Part>
+        {
+            new Slab(new Vector2(-1.6f, 4.7f), east, 4.31f, 3.4f, Floor, Concrete.InOnePiece) { GroundAt = SlabEdges.None },
+            new Wall(start, start + east * Length, coursing.Top(coursing.CoursesIn(2.57f)), brick)
+            {
+                Base = Floor,
+                Openings = [new Opening(DoorAt, DoorWidth, 0f, doorHeight)],
+                FrontLinings = [new WallLining(0f, Length, walls)],
+                BackLinings = [new WallLining(0f, Length, walls)],
+            },
+        };
+
+        // The door opens to the north; its bolection side faces south. Skirtings either side of it, on both faces.
+        Vector3 foot = new(start.X + DoorAt, Floor, start.Y);
+        parts.AddRange(SmartBuildings.Finishes.Joinery.Door(foot, east, DoorWidth, doorHeight, coursing.UnitWidth, new DoorFit(1, Paint.TrimWhite, Paint.TrimWhite, HingedAtEnd: true, Identity: 1)));
+        float reach = SmartBuildings.Finishes.Joinery.ArchitraveReach;
+        Vector3 front = new(start.X, Floor, start.Y);
+        Vector3 back = new(start.X + Length, Floor, start.Y - coursing.UnitWidth);
+        parts.Add(SmartBuildings.Finishes.Joinery.Skirting(front, east, DoorAt - reach, Paint.TrimWhite, 2));
+        parts.Add(SmartBuildings.Finishes.Joinery.Skirting(front + new Vector3(DoorAt + DoorWidth + reach, 0f, 0f), east, Length - DoorAt - DoorWidth - reach, Paint.TrimWhite, 3));
+        parts.Add(SmartBuildings.Finishes.Joinery.Skirting(back, -east, Length - DoorAt - DoorWidth - reach, Paint.TrimWhite, 4));
+        parts.Add(SmartBuildings.Finishes.Joinery.Skirting(back - new Vector3(Length - DoorAt + reach, 0f, 0f), -east, DoorAt - reach, Paint.TrimWhite, 5));
+        return new Building("A fitted wall", parts);
     }
 }
