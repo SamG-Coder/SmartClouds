@@ -18,6 +18,16 @@
 
 const uint SHAPE_TILE = 0u;
 const uint SHAPE_CAPPING = 1u;
+const uint SHAPE_SKIRTING = 2u;   // a skirting: a moulding along the foot of a wall, flat with its top edge rounded over
+const uint SHAPE_CORNICE = 3u;    // a cornice: a moulding along the top of a wall, hollowed out between the wall and the ceiling
+
+// A moulding is one outline drawn out along its length. For one, the piece's entry says:
+//   origin   where the run begins, on the wall: at the floor for a skirting, at the ceiling for a cornice
+//   along    the way its outline is measured along the wall - up from the floor, down from the ceiling -
+//            w = how far the moulding reaches that way (m)
+//   up       the way it runs, w = how long (m)
+//   pattern  z = how far it stands out from the wall (m)
+//   unit     rgb = its paint's colour, w = the paint's sheen
 
 const int PIECE_ACROSS = 24;   // strips across a piece ...
 const int PIECE_ROWS = 4;      // ... and along it: its butt, the rounding of its nose, and two more (Rendering: BuildingRenderer.PieceCorners)
@@ -55,6 +65,59 @@ float tilesHeight(vec2 p, vec2 size)
 {
     vec2 on = fract(p / size);
     return tileProfile(on.x) + TILE_BUTT * (1.0 - on.y);
+}
+
+// A point of a skirting's outline: across = 0 at the floor to 1 where its rounded top meets the
+// wall. x = how far up the wall, y = how far out from it (m). reach = its height, stands = its thickness.
+vec2 skirtingOutline(float across, float reach, float stands)
+{
+    const float FLAT = 0.3;   // this much of the way round is its flat face; the rest goes round the top edge
+    if (across < FLAT)
+    {
+        return vec2((reach - stands) * across / FLAT, stands);
+    }
+
+    float round = 1.5707963 * (across - FLAT) / (1.0 - FLAT);
+    return vec2(reach - stands + stands * sin(round), stands * cos(round));
+}
+
+// The way a skirting's surface looks at that point, in the same two directions.
+vec2 skirtingLooks(float across)
+{
+    const float FLAT = 0.3;
+    float round = 1.5707963 * max(across - FLAT, 0.0) / (1.0 - FLAT);
+    return vec2(sin(round), cos(round));
+}
+
+// A cornice is a cove: a shallow hollow from the ceiling to the wall. Its outline is an arc of a
+// circle whose middle lies out in the room; this is how much bigger than the cove that circle is.
+const float COVE_SHALLOW = 1.45;
+
+// Where the arc is at 'across' (0 at the ceiling, 1 at the wall): the angle round the circle, and the circle's radius and middle.
+void coveArc(float across, float reach, out float angle, out float radius, out vec2 middle)
+{
+    float aside = COVE_SHALLOW * reach;   // the middle is this far from the wall and from the ceiling
+    radius = sqrt(aside * aside + (aside - reach) * (aside - reach));
+    angle = asin(clamp(0.7071068 * reach / radius, 0.0, 1.0)) * (2.0 * across - 1.0);
+    middle = vec2(aside);
+}
+
+// A point of a cornice's outline: x = how far down the wall from the ceiling, y = how far out from the wall (m).
+vec2 corniceOutline(float across, float reach)
+{
+    float angle, radius;
+    vec2 middle;
+    coveArc(across, reach, angle, radius, middle);
+    return middle + radius * (cos(angle) * vec2(-0.7071068) + sin(angle) * vec2(0.7071068, -0.7071068));
+}
+
+// The way a cornice's surface looks at that point, in the same two directions: towards the middle of its arc.
+vec2 corniceLooks(float across, float reach)
+{
+    float angle, radius;
+    vec2 middle;
+    coveArc(across, reach, angle, radius, middle);
+    return -(cos(angle) * vec2(-0.7071068) + sin(angle) * vec2(0.7071068, -0.7071068));
 }
 
 // Height of a capping tile above the line the slopes meet in, so far to one side of it (m):

@@ -10,6 +10,7 @@
 #include "include/faces.glsl"
 #include "include/building_noise.glsl"
 #include "include/tile_shape.glsl"
+#include "shared/mirrored_light.glsl"
 
 layout(location = 0) in vec3 inWorld;
 layout(location = 1) in vec2 inOn;
@@ -36,9 +37,43 @@ const float TILE_HOLLOW = 0.40;                   // how much of the light from 
 const float UNDER_BUTT = 0.55;                    // ... and the strip the course above hangs over
 const vec3 CAP_BEDDING = vec3(0.24, 0.17, 0.13);  // the mortar the capping tiles are bedded in, coloured to go with them
 
+// A moulding - a skirting, a cornice: paint on timber or plaster, its curve the mesh's own.
+void moulding(Face face)
+{
+    vec3 across = face.along.xyz, run = face.up.xyz, out_ = cross(across, run);
+    float viewDistance = distance(frame.camera.xyz, inWorld);
+    float footprint = viewDistance * frame.camera.w;
+
+    // The way the surface looks: round its outline, or - on an end - back along its run.
+    vec2 looks = face.bond == SHAPE_SKIRTING ? skirtingLooks(inOn.x) : corniceLooks(inOn.x, face.along.w);
+    vec3 normal = inEdge > 0.5 ? (inEdge > 1.5 ? run : -run) : normalize(across * looks.x + out_ * looks.y);
+
+    // The paint: even, with the faint marks of the brush along the run.
+    vec2 spot = vec2(inOn.y, inOn.x * face.along.w * 1.6) + float(face.seed & 1023u) * 0.37;
+    vec3 albedo = face.unit.rgb * (1.0 + (variationAt(spot * vec2(0.08, 1.0), 0.004, 3, 6.1, footprint) - 0.5) * 0.05);
+
+    // A cornice's hollow lies a little less open to the light than a flat wall; so does the foot of a skirting.
+    float open = face.bond == SHAPE_CORNICE ? 1.0 - 0.14 * sin(3.14159265 * inOn.x) : 1.0 - 0.25 * smoothstep(0.06, 0.0, inOn.x);
+
+    WallLight light = wallLightAt(inWorld, normal);
+    vec3 allRound = lightFromAllRound(normal, light);
+    vec3 toCamera = (frame.camera.xyz - inWorld) / viewDistance;
+    vec3 mirrored = mirroredBy(normal, toCamera, frame.sun.xyz, mix(8.0, 90.0, face.unit.w), vec3(0.0), allRound);
+    vec3 colour = (albedo * max(dot(normal, frame.sun.xyz), 0.0) * light.sun + albedo * open * allRound) * LIGHT_CORRECTION + mirrored;
+
+    vec3 sky = texelFetch(skyImage, ivec2(gl_FragCoord.xy), 0).rgb;
+    outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), frame.cover.x);
+}
+
 void main()
 {
     Face face = faces[inFace];
+    if (face.bond >= SHAPE_SKIRTING)
+    {
+        moulding(face);
+        return;
+    }
+
     if (inOn.x * face.unit.x + inOn.y * face.unit.y + face.unit.z < 0.0)
     {
         discard;   // the part of a cut piece that was cut away

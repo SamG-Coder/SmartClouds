@@ -32,8 +32,8 @@ public static class Joinery
     public const float JambThickness = 0.030f;
     public const float ArchitraveWidth = 0.066f;
     public const float ArchitraveThickness = 0.018f;
-    public const float SkirtingHeight = 0.092f;
-    public const float SkirtingThickness = 0.015f;
+    public const float SkirtingHeight = MouldingRun.SkirtingHeight;
+    public const float SkirtingThickness = MouldingRun.SkirtingThickness;
 
     /// <summary>How far an architrave is set back from the edge of the frame it covers (m).</summary>
     private const float Quirk = 0.006f;
@@ -263,18 +263,15 @@ public static class Joinery
         };
     }
 
-    /// <summary>A skirting along the foot of a wall.</summary>
+    /// <summary>A skirting along the foot of a wall: flat, its top edge rounded over.</summary>
     /// <param name="foot">Where it begins, on the face of the wall and on the floor, as seen from in front of the wall (m).</param>
     /// <param name="along">The way the wall's face runs from there, to the right (x, z).</param>
-    public static Part Skirting(Vector3 foot, Vector2 along, float length, Paint paint, int identity = 0)
-    {
-        along = Vector2.Normalize(along);
-        Vector3 front = new(-along.Y, 0f, along.X);
-        return new Board(foot + front * SkirtingThickness, along, length, SkirtingHeight, SkirtingThickness, paint.In(MathF.Max(paint.Sheen, 0.6f)))
-        {
-            Front = Moulding.Skirting,
-            Ends = StripEnds.OuterFar,
-            Identity = identity,
-        };
-    }
+    public static Part Skirting(Vector3 foot, Vector2 along, float length, Paint paint, int identity = 0) =>
+        new MouldingRun(foot, along, length, MouldingOutline.Skirting, paint.In(MathF.Max(paint.Sheen, 0.6f))) { Identity = identity };
+
+    /// <summary>A cornice along the top of a wall: a cove between the wall and the ceiling.</summary>
+    /// <param name="top">Where it begins, on the face of the wall and at the ceiling, as seen from in front of the wall (m).</param>
+    /// <param name="along">The way the wall's face runs from there, to the right (x, z).</param>
+    public static Part Cornice(Vector3 top, Vector2 along, float length, Paint paint, int identity = 0) =>
+        new MouldingRun(top, along, length, MouldingOutline.Cornice, paint) { Identity = identity };
 }

@@ -60,6 +60,37 @@ internal sealed class FaceList(MaterialTable materials)
         _pieces.Clear();
     }
 
+    /// <summary>
+    /// Adds a run of moulding - a skirting, a cornice: a shaped piece like a roof tile, one outline
+    /// drawn out along a wall (<c>Shaders/include/tile_shape.glsl</c>).
+    /// </summary>
+    /// <param name="shape">Which outline: 2 a skirting, 3 a cornice.</param>
+    /// <param name="origin">Where the run begins, on the wall: at the floor for a skirting, at the ceiling for a cornice (world, m).</param>
+    /// <param name="across">The way its outline is measured along the wall - up, or down - a unit vector; <paramref name="reach"/> is how far it reaches that way.</param>
+    /// <param name="run">The way it runs, a unit vector, such that <paramref name="across"/> x <paramref name="run"/> looks out from the wall; <paramref name="length"/> is how long.</param>
+    /// <param name="stands">How far it stands out from the wall (m).</param>
+    public void AddMoulding(Finishes.Paint paint, uint shape, Vector3 origin, Vector3 across, float reach, Vector3 run, float length, float stands)
+    {
+        if (length < Smallest || reach < Smallest)
+        {
+            return;
+        }
+
+        (MaterialKind kind, uint index) = materials.Find(paint);
+        _pieces.Add(new Face
+        {
+            Origin = new Vector4(origin, 0f),
+            Along = new Vector4(across, reach),
+            Up = new Vector4(run, length),
+            Pattern = new Vector4(0f, 0f, stands, 0f),
+            Unit = new Vector4(paint.Colour, paint.Sheen),
+            Kind = (uint)kind,
+            Material = index,
+            Seed = _seed,
+            Bond = shape,
+        });
+    }
+
     /// <summary>Adds one face of glass: flat like any face, but seen through, and drawn after everything else.</summary>
     /// <param name="dust">Where its lower left corner lies in the dust on the glass (m): two faces of one pane have different dust.</param>
     public void AddGlass(Finishes.Glass glass, Vector3 origin, Vector3 along, float width, Vector3 up, float height, Vector2 dust)

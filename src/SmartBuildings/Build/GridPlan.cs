@@ -92,7 +92,8 @@ public readonly record struct DoorPiece(int Paint, int Trim, bool OpensOutward, 
 /// <param name="Up">How far above the foot of the wall (m).</param>
 /// <param name="Distance">How far from the eye (m).</param>
 /// <param name="Door">True if what it meets is a door, or the doorway of one that stands open.</param>
-public readonly record struct WallHit(WallFace Face, float Along, float Up, float Distance, bool Door);
+/// <param name="Window">True if what it meets is a window: its frame or its glass.</param>
+public readonly record struct WallHit(WallFace Face, float Along, float Up, float Distance, bool Door, bool Window = false);
 
 /// <summary>A pier at the north-west corner of a cell.</summary>
 public readonly record struct PierPiece(int Brick, float Height);
@@ -167,8 +168,10 @@ public sealed class GridPlan
     private readonly Dictionary<Cell, PierPiece> _piers = [];
     private readonly Dictionary<Cell, StairPiece> _stairs = [];
     private readonly Dictionary<(Cell Cell, CellSide Side), DoorPiece> _doors = [];
+    private readonly Dictionary<(Cell Cell, CellSide Side), int> _windowPaints = [];   // the paint of each window that has been painted
     private readonly Dictionary<WallFace, int> _linings = [];     // the paint of each face that is lined
     private readonly Dictionary<WallFace, int> _skirtings = [];   // the paint of each face's skirting
+    private readonly Dictionary<WallFace, int> _cornices = [];    // ... and of each face's cornice
     private readonly Dictionary<(Cell Cell, CellSide Side), float> _swinging = [];   // doors on their way open or shut: how far open, 0 to 1
     private readonly HashSet<Chunk> _changed = [];
 
@@ -258,6 +261,11 @@ public sealed class GridPlan
             _swinging.Remove(edge);
         }
 
+        if (wall.Opening != WallOpening.Window)
+        {
+            _windowPaints.Remove(edge);
+        }
+
         TouchWall(edge.Cell, edge.Side);
         Version++;
         return true;
@@ -300,11 +308,13 @@ public sealed class GridPlan
         TouchWall(edge.Cell, edge.Side);
         _walls.Remove(edge);
         _doors.Remove(edge);
+        _windowPaints.Remove(edge);
         _swinging.Remove(edge);
         foreach (bool outward in (ReadOnlySpan<bool>)[false, true])
         {
             _linings.Remove(new WallFace(edge.Cell, edge.Side, outward));
             _skirtings.Remove(new WallFace(edge.Cell, edge.Side, outward));
+            _cornices.Remove(new WallFace(edge.Cell, edge.Side, outward));
         }
 
         TouchWall(edge.Cell, edge.Side);
@@ -834,6 +844,9 @@ public sealed class GridPlan
 
     public IReadOnlyDictionary<WallFace, int> Skirtings => _skirtings;
 
+    /// <summary>The faces that have a cornice along their top, and its paint.</summary>
+    public IReadOnlyDictionary<WallFace, int> Cornices => _cornices;
+
     /// <summary>Hangs a door in a piece of wall - which has to be there, with a doorway in it - or changes the one that hangs there.</summary>
     /// <returns>False if there is no doorway there to hang it in.</returns>
     public bool SetDoor(Cell cell, CellSide side, DoorPiece door)
@@ -870,6 +883,11 @@ public sealed class GridPlan
 
     public bool RemoveSkirting(WallFace face) => _skirtings.Remove(face) && Changed((face.Cell, face.Side));
 
+    /// <summary>Runs a cornice along the top of a face of a piece of wall - a moulding between the wall and the ceiling - or repaints the one there.</summary>
+    public bool SetCornice(WallFace face, int paint) => SetFinish(_cornices, face, paint);
+
+    public bool RemoveCornice(WallFace face) => _cornices.Remove(face) && Changed((face.Cell, face.Side));
+
     private bool SetFinish(Dictionary<WallFace, int> finishes, WallFace face, int paint)
     {
         if (!_walls.ContainsKey((face.Cell, face.Side)))
@@ -905,7 +923,8 @@ public sealed class GridPlan
     /// <param name="look">The way it goes: a unit vector.</param>
     /// <param name="reach">How far it goes (m).</param>
     /// <param name="throughOpenDoors">False to be stopped by the doorway of an open door too: for opening and shutting doors.</param>
-    public WallHit? LookAt(Vector3 eye, Vector3 look, float reach, bool throughOpenDoors = true)
+    /// <param name="throughWindows">False to be stopped by a window too: for painting one.</param>
+    public WallHit? LookAt(Vector3 eye, Vector3 look, float reach, bool throughOpenDoors = true, bool throughWindows = true)
     {
         // From one line of the grid to the next along the line of sight, east-west lines and
         // north-south lines turn about, whichever comes first.
@@ -950,6 +969,11 @@ public sealed class GridPlan
                     if (_doors.ContainsKey(edge) && (!throughOpenDoors || DoorOpenness(edge) < 0.5f))
                     {
                         return hit with { Door = true };
+                    }
+
+                    if (!throughWindows && wall.Opening == WallOpening.Window)
+                    {
+                        return hit with { Window = true };
                     }
                 }
             }
@@ -1091,6 +1115,49 @@ public sealed class GridPlan
 
     /// <summary>Paints the door in a piece of wall, or its frame and architraves, or both - and the doors beside it that are the same doorway with it.</summary>
     /// <returns>False if no door hangs there.</returns>
+    /// <summary>What a window's timber is painted with: white until it is painted.</summary>
+    public int WindowPaint(Cell cell, CellSide side) => _windowPaints.TryGetValue(Edge(cell, side), out int paint) ? paint : 0;
+
+    /// <summary>The paint a window was given, if it was given one: its number in <see cref="Finishes.Paint.Colours"/>.</summary>
+    public IReadOnlyDictionary<(Cell Cell, CellSide Side), int> WindowPaints => _windowPaints;
+
+    /// <summary>
+    /// Paints the window in a piece of wall - and with it the windows in the pieces beside it that
+    /// are one window with it.
+    /// </summary>
+    /// <returns>False if there is no window there.</returns>
+    public bool PaintWindow(Cell cell, CellSide side, int paint)
+    {
+        (Cell Cell, CellSide Side) edge = Edge(cell, side);
+        if (!_walls.TryGetValue(edge, out WallPiece wall) || wall.Opening != WallOpening.Window)
+        {
+            return false;
+        }
+
+        paint = Math.Clamp(paint, 0, Finishes.Paint.Colours.Count - 1);
+        (int x, int z) = edge.Side == CellSide.South ? (1, 0) : (0, 1);
+        foreach (int way in (ReadOnlySpan<int>)[-1, 1])
+        {
+            // Along the wall from the piece, one way and then the other, for as long as there are windows.
+            for (int step = way < 0 ? 0 : 1; ; step++)
+            {
+                (Cell Cell, CellSide Side) each = (edge.Cell with { X = edge.Cell.X + x * way * step, Z = edge.Cell.Z + z * way * step }, edge.Side);
+                if (!_walls.TryGetValue(each, out WallPiece there) || there.Opening != WallOpening.Window)
+                {
+                    break;
+                }
+
+                if (WindowPaint(each.Cell, each.Side) != paint)
+                {
+                    _windowPaints[each] = paint;
+                    Changed(each);
+                }
+            }
+        }
+
+        return true;
+    }
+
     public bool PaintDoor(Cell cell, CellSide side, int? door = null, int? trim = null)
     {
         (Cell Cell, CellSide Side) edge = Edge(cell, side);
@@ -1364,8 +1431,10 @@ public sealed class GridPlan
             _piers.Clear();
             _stairs.Clear();
             _doors.Clear();
+            _windowPaints.Clear();
             _linings.Clear();
             _skirtings.Clear();
+            _cornices.Clear();
             _swinging.Clear();
             Version++;
         }
@@ -1745,6 +1814,11 @@ public sealed class GridPlan
             text.AppendLine(string.Create(plain, $"door {cell.X} {cell.Z} {side} {door.Paint} {door.Trim} {(door.OpensOutward ? "out" : "in")} {(door.Open ? "open" : "shut")}{Up(cell)}"));
         }
 
+        foreach (((Cell cell, CellSide side), int paint) in _windowPaints.OrderBy(w => (w.Key.Cell.Z, w.Key.Cell.X, w.Key.Side)))
+        {
+            text.AppendLine(string.Create(plain, $"window {cell.X} {cell.Z} {side} {paint}{Up(cell)}"));
+        }
+
         foreach ((WallFace face, int paint) in _linings.OrderBy(l => (l.Key.Cell.Z, l.Key.Cell.X, l.Key.Side, l.Key.Outward)))
         {
             text.AppendLine(string.Create(plain, $"lining {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}{Up(face.Cell)}"));
@@ -1753,6 +1827,11 @@ public sealed class GridPlan
         foreach ((WallFace face, int paint) in _skirtings.OrderBy(k => (k.Key.Cell.Z, k.Key.Cell.X, k.Key.Side, k.Key.Outward)))
         {
             text.AppendLine(string.Create(plain, $"skirting {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}{Up(face.Cell)}"));
+        }
+
+        foreach ((WallFace face, int paint) in _cornices.OrderBy(k => (k.Key.Cell.Z, k.Key.Cell.X, k.Key.Side, k.Key.Outward)))
+        {
+            text.AppendLine(string.Create(plain, $"cornice {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}{Up(face.Cell)}"));
         }
 
         return text.ToString();
@@ -1775,7 +1854,8 @@ public sealed class GridPlan
                     "floor" or "pier" => LevelAt(5),
                     "wall" => LevelAt(7),
                     "door" => LevelAt(8),
-                    "lining" or "skirting" => LevelAt(6),
+                    "lining" or "skirting" or "cornice" => LevelAt(6),
+                    "window" => LevelAt(5),
                     "stair" => LevelAt(3),
                     _ => 0,
                 });
@@ -1806,10 +1886,14 @@ public sealed class GridPlan
                             Math.Clamp(int.Parse(words[4], plain), 0, most), Math.Clamp(int.Parse(words[5], plain), 0, most),
                             words[6] == "out", words[7] == "open"));
                         break;
-                    case "lining" or "skirting":
+                    case "window":
+                        plan._windowPaints[Edge(cell, Enum.Parse<CellSide>(words[3]))] = Math.Clamp(int.Parse(words[4], plain), 0, Finishes.Paint.Colours.Count - 1);
+                        break;
+                    case "lining" or "skirting" or "cornice":
                         (Cell named, CellSide by) = Edge(cell, Enum.Parse<CellSide>(words[3]));
                         var face = new WallFace(named, by, words[4] == "out");
-                        _ = words[0] == "lining" ? plan.SetLining(face, int.Parse(words[5], plain)) : plan.SetSkirting(face, int.Parse(words[5], plain));
+                        int with = int.Parse(words[5], plain);
+                        _ = words[0] == "lining" ? plan.SetLining(face, with) : words[0] == "skirting" ? plan.SetSkirting(face, with) : plan.SetCornice(face, with);
                         break;
                 }
             }

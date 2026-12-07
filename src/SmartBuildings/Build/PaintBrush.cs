@@ -31,6 +31,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         Lining,
         Floor,
         Ceiling,
+        Window,
+        Cornice,
     }
 
     private readonly string[] _names = [.. Finishes.Paint.Colours.Select(paint => paint.Name)];
@@ -139,6 +141,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
             What.Lining => "a wall",
             What.Floor => "a slab",
             What.Ceiling => "a ceiling",
+            What.Window => "a window",
+            What.Cornice => "a cornice",
             What.BareWall => "bare brick - line it first (Finishes on the build wheel)",
             _ => "nothing to paint",
         };
@@ -171,7 +175,7 @@ public sealed class PaintBrush(BuildMode build) : IItem
     /// <summary>What of the plan the camera looks at that can be painted, and where the look meets the wall it is on.</summary>
     private static (What What, WallHit Hit) LookedAt(GridPlan plan, Camera camera)
     {
-        if (plan.LookAt(camera.Position, camera.Forward, Reach) is not { } hit)
+        if (plan.LookAt(camera.Position, camera.Forward, Reach, throughWindows: false) is not { } hit)
         {
             return (What.Nothing, default);
         }
@@ -179,6 +183,11 @@ public sealed class PaintBrush(BuildMode build) : IItem
         if (hit.Door)
         {
             return (What.Door, hit);
+        }
+
+        if (hit.Window)
+        {
+            return (What.Window, hit);
         }
 
         // Round a doorway that has a door in it, the frame and its architraves.
@@ -200,6 +209,15 @@ public sealed class PaintBrush(BuildMode build) : IItem
             return (What.Skirting, hit);
         }
 
+        if (plan.Cornices.ContainsKey(hit.Face) && plan.TryGetWall(cell, side, out WallPiece under))
+        {
+            Coursing courses = Brickwork.Kinds[under.Brick].Brickwork.Coursing;
+            if (hit.Up >= courses.Top(courses.CoursesIn(under.Height)) - MouldingRun.CorniceReach - 0.01f)
+            {
+                return (What.Cornice, hit);
+            }
+        }
+
         return (plan.Linings.ContainsKey(hit.Face) ? What.Lining : What.BareWall, hit);
     }
 
@@ -212,6 +230,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         What.Lining => plan.Linings[hit.Face],
         What.Floor => plan.Floors[hit.Face.Cell].TopPaint,
         What.Ceiling => plan.Floors[hit.Face.Cell].UnderPaint,
+        What.Window => plan.WindowPaint(hit.Face.Cell, hit.Face.Side),
+        What.Cornice => plan.Cornices[hit.Face],
         _ => -1,
     };
 
@@ -233,6 +253,12 @@ public sealed class PaintBrush(BuildMode build) : IItem
                 break;
             case What.Floor or What.Ceiling:
                 plan.PaintFloor(hit.Face.Cell, underside: what == What.Ceiling, paint);
+                break;
+            case What.Window:
+                plan.PaintWindow(hit.Face.Cell, hit.Face.Side, paint);
+                break;
+            case What.Cornice:
+                plan.SetCornice(hit.Face, paint);
                 break;
         }
     }

@@ -30,8 +30,9 @@ public sealed record Paint(string Name, Vector3 Colour, float Sheen) : BuildingM
 
     /// <summary>
     /// The paints there are to choose from, in the order the wheel shows them. A paint is kept in
-    /// a plan by its number here: new ones go at the end. The first two are from the photographs;
-    /// the others are ordinary house colours, not measured from anything.
+    /// a plan by its number here: new ones go at the end. The first two are from the photographs,
+    /// and so is the last, the brown of a window's frame; the others are ordinary house colours,
+    /// not measured from anything.
     /// </summary>
     public static IReadOnlyList<Paint> Colours { get; } =
     [
@@ -43,6 +44,7 @@ public sealed record Paint(string Name, Vector3 Colour, float Sheen) : BuildingM
         new("Sky", new Vector3(0.36f, 0.48f, 0.58f), 0.15f),
         new("Terracotta", new Vector3(0.45f, 0.20f, 0.13f), 0.15f),
         new("Charcoal", new Vector3(0.060f, 0.065f, 0.072f), 0.3f),
+        TrimBrown,
     ];
 
     /// <summary>The same colour in another sheen: a wall's paint on a door is glossier than on the wall.</summary>

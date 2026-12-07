@@ -106,8 +106,9 @@ public sealed class BuildMode
                 ])),
                 new Entry("Finishes", More: new Menu("FINISHES",
                 [
-                    Take(new FinishBuild("Wallpaper", skirting: false, paint: 1)),
-                    Take(new FinishBuild("Skirting", skirting: true, paint: 0)),
+                    Take(new FinishBuild("Wallpaper", WallFinish.Lining, paint: 1)),
+                    Take(new FinishBuild("Skirting", WallFinish.Skirting, paint: 0)),
+                    Take(new FinishBuild("Cornice", WallFinish.Cornice, paint: 0)),
                 ])),
                 Take(new WallBuild("Low wall", 0.6f, WallOpening.None)),
                 Take(new PierBuild("Pier", 0.78f)),

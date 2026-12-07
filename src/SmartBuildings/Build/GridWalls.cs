@@ -138,7 +138,11 @@ internal static class GridWalls
     /// <param name="LinedOutward">... and on the other.</param>
     /// <param name="SkirtedInward">The paint of a skirting on the face that looks into its cell, or -1.</param>
     /// <param name="SkirtedOutward">... and on the other.</param>
-    public readonly record struct Fitted(DoorPiece? Door = null, int LinedInward = -1, int LinedOutward = -1, int SkirtedInward = -1, int SkirtedOutward = -1);
+    /// <param name="CornicedInward">The paint of a cornice on the face that looks into its cell, or -1.</param>
+    /// <param name="CornicedOutward">... and on the other.</param>
+    public readonly record struct Fitted(
+        DoorPiece? Door = null, int LinedInward = -1, int LinedOutward = -1, int SkirtedInward = -1, int SkirtedOutward = -1,
+        int CornicedInward = -1, int CornicedOutward = -1);
 
     /// <summary>
     /// What one piece of wall would be, by itself, where it would stand: stopping against whatever
@@ -593,11 +597,22 @@ internal static class GridWalls
                 // A window: its frame and its glass, a light to every piece of wall it takes up.
                 if (opening == WallOpening.Window && fitted is not null)
                 {
+                    // (White until it is painted; a window that takes up several pieces has the paint any of them was given.)
                     (Cell cell, CellSide side) = EdgeOfPiece(along);
+                    int painted = 0;
+                    for (int k = 0; k < pieces; k++)
+                    {
+                        if (plan.WindowPaints.TryGetValue(EdgeOfPiece(along + k), out int given))
+                        {
+                            painted = given;
+                            break;
+                        }
+                    }
+
                     Vector2 foot = start + heading * from;
                     fitted.AddRange(Joinery.Window(
                         new Vector3(foot.X, run.Kind.Base + sill, foot.Y), heading, width, head - sill, thickness,
-                        new WindowFit(pieces, Paint.TrimBrown, ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (cell.Level * 83492791) ^ ((int)side + 5)) | 1)));
+                        new WindowFit(pieces, Paint.Colours[painted], ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (cell.Level * 83492791) ^ ((int)side + 5)) | 1)));
                 }
 
                 // A door, if one hangs in every piece of the doorway: one to a piece, the first one's
@@ -664,17 +679,31 @@ internal static class GridWalls
                     (front ? frontLinings : backLinings).Add(new WallLining(from, to, Paint.Colours[lined]));
                 }
 
-                if (fitted is null || Finish(plan.Skirtings, along, front, shown?.SkirtedInward ?? -1, shown?.SkirtedOutward ?? -1) is not (>= 0 and var skirted))
+                if (fitted is null)
+                {
+                    continue;
+                }
+
+                float faceFrom = MathF.Max(from, front ? 0f : backStart), faceTo = MathF.Min(to, front ? length : backEnd);
+                (Cell cell, CellSide side) = EdgeOfPiece(along);
+                int identity = ((cell.X * 83492791) ^ (cell.Z * 73856093) ^ (front ? 5 : 9)) | 1;
+
+                // A cornice runs along the top of the piece's share of the face, over doors and windows alike.
+                if (Finish(plan.Cornices, along, front, shown?.CornicedInward ?? -1, shown?.CornicedOutward ?? -1) is >= 0 and var corniced && faceTo - faceFrom > 0.02f)
+                {
+                    Vector2 top = front ? start + heading * faceFrom : start + heading * faceTo - outward * thickness;
+                    fitted.Add(Joinery.Cornice(
+                        new Vector3(top.X, run.Kind.Base + height, top.Y), front ? heading : -heading, faceTo - faceFrom, Paint.Colours[corniced], identity + 2));
+                }
+
+                if (Finish(plan.Skirtings, along, front, shown?.SkirtedInward ?? -1, shown?.SkirtedOutward ?? -1) is not (>= 0 and var skirted))
                 {
                     continue;
                 }
 
                 // The skirting runs along the piece's share of the face, but not across a doorway -
                 // and where a door is fitted, not under its architraves either.
-                float faceFrom = MathF.Max(from, front ? 0f : backStart), faceTo = MathF.Min(to, front ? length : backEnd);
                 float done = faceFrom;
-                (Cell cell, CellSide side) = EdgeOfPiece(along);
-                int identity = ((cell.X * 83492791) ^ (cell.Z * 73856093) ^ (front ? 5 : 9)) | 1;
                 void Skirt(float a, float b)
                 {
                     if (b - a > 0.02f)

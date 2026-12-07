@@ -95,7 +95,12 @@ casts shadows on everything else and stops whoever walks into it.
 - **Windows with frames and glass.** A window opening is tall - a low sill, a head two courses
   under the top of the wall, where the eaves come down to - and has a timber frame in it, a
   transom, fixed glass above and a sash below. Glass is seen through, mirrors the sky the more
-  the flatter it is looked along, lets the sun in and keeps people out.
+  the flatter it is looked along, lets the sun in and keeps people out. The timber is white
+  until it is painted, like a door's.
+- **Mouldings with their own curve.** A skirting along the foot of a wall has its top edge
+  rounded over, and a cornice along the top is a cove between the wall and the ceiling: each one
+  outline drawn out along the wall as a shape of its own, not shading on a box, so its curve
+  shows against what is behind it. Both are on the *Finishes* wheel, and take paint.
 
   ![A window](../../docs/buildings/images/window.jpg)
 - **Under a roof it is indoors.** A room with a slab over it is not lit by the open sky: it
@@ -334,8 +339,8 @@ Three things, each knowing nothing of the others' insides:
   window is cut into a wall, or a wall papered, by looking at the wall. A door that is pushed
   swings over half a second, its chunk made again each frame of that.
 - **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`,
-  `FloorLookedAt`), says what it is - a door, its frame, a skirting, a lined wall, the top of a
-  slab, a ceiling, bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
+  `FloorLookedAt`), says what it is - a door, its frame, a window, a skirting, a cornice, a lined wall, the top of
+  a slab, a ceiling, bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
 - **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
   mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
   does, so it does not care which keys they came from; `HandKeys` tells it what to call them.
@@ -421,10 +426,11 @@ piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096
   the eaves' gutters no downpipes, and where the tiles stop being drawn in the distance the roof
   goes flat. A roof can be walked on as steps a quarter of a metre high, not as a slope.
 - Windows are one size to a piece of wall (1.09 m wide, where the photograph's are 0.87) and
-  one design; the sash does not open, the sill is a flat course of brick where the photograph's
-  slopes, and the frame's brown cannot be repainted yet. Glass mirrors the sky and the ground
-  as plain colours, not what is actually there; there are no blinds or curtains.
-- No cornices. The light indoors is one even level for the whole room, set by eye and not measured: it
+  one design; the sash does not open, and the sill is a flat course of brick where the
+  photograph's slopes. Glass mirrors the sky and the ground as plain colours, not what is
+  actually there; there are no blinds or curtains.
+- Skirtings and cornices come in one outline each, and where two runs meet at an outside corner
+  they are not carried round it. The light indoors is one even level for the whole room, set by eye and not measured: it
   does not brighten towards a window or darken in a far corner, and the only light that comes in
   at an opening is the sun's. A wall beside the well of a stair is lit by the sky, as out of doors.
 - What holds a slab up is a wall under any part of the slabs it is joined to, however far away:

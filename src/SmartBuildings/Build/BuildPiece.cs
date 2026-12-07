@@ -397,11 +397,25 @@ public sealed class DoorBuild(string name, float height) : WallBuild(name, heigh
     }
 }
 
+/// <summary>What can be put on one face of a piece of wall.</summary>
+public enum WallFinish
+{
+    /// <summary>Its lining ("wallpaper"): the wall lined and painted.</summary>
+    Lining,
+
+    /// <summary>A skirting along its foot.</summary>
+    Skirting,
+
+    /// <summary>A cornice along its top, between the wall and the ceiling.</summary>
+    Cornice,
+}
+
 /// <summary>
 /// Something put on one face of a piece of wall that stands: its lining ("wallpaper" - the wall
-/// lined and painted), or a skirting along its foot. It goes on the face that is looked at.
+/// lined and painted), a skirting along its foot, or a cornice along its top. It goes on the face
+/// that is looked at.
 /// </summary>
-public sealed class FinishBuild(string name, bool skirting, int paint) : BuildPiece(name)
+public sealed class FinishBuild(string name, WallFinish finish, int paint) : BuildPiece(name)
 {
     public override bool OfBrick => false;
 
@@ -410,13 +424,26 @@ public sealed class FinishBuild(string name, bool skirting, int paint) : BuildPi
             ? new BuildSpot(hit.Face.Cell, hit.Face.Side, hit.Face.Outward)
             : null;
 
-    public override bool IsThere(GridPlan plan, BuildSpot spot) => (skirting ? plan.Skirtings : plan.Linings).ContainsKey(spot.Face);
+    private IReadOnlyDictionary<WallFace, int> Kept(GridPlan plan) =>
+        finish switch { WallFinish.Skirting => plan.Skirtings, WallFinish.Cornice => plan.Cornices, _ => plan.Linings };
+
+    public override bool IsThere(GridPlan plan, BuildSpot spot) => Kept(plan).ContainsKey(spot.Face);
 
     public override void Place(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) =>
-        _ = skirting ? plan.SetSkirting(spot.Face, paint) : plan.SetLining(spot.Face, paint);
+        _ = finish switch
+        {
+            WallFinish.Skirting => plan.SetSkirting(spot.Face, paint),
+            WallFinish.Cornice => plan.SetCornice(spot.Face, paint),
+            _ => plan.SetLining(spot.Face, paint),
+        };
 
     public override void Remove(GridPlan plan, BuildSpot spot) =>
-        _ = skirting ? plan.RemoveSkirting(spot.Face) : plan.RemoveLining(spot.Face);
+        _ = finish switch
+        {
+            WallFinish.Skirting => plan.RemoveSkirting(spot.Face),
+            WallFinish.Cornice => plan.RemoveCornice(spot.Face),
+            _ => plan.RemoveLining(spot.Face),
+        };
 
     public override IReadOnlyList<Part> Preview(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim)
     {
@@ -426,19 +453,24 @@ public sealed class FinishBuild(string name, bool skirting, int paint) : BuildPi
         }
 
         // The piece of wall as it would be with this on it: for a lining the wall itself, lined;
-        // for a skirting only the skirting.
+        // for a skirting or a cornice only the moulding.
         var fitted = new List<Part>();
-        GridWalls.Fitted with = skirting
-            ? new GridWalls.Fitted(SkirtedInward: spot.Outward ? -1 : paint, SkirtedOutward: spot.Outward ? paint : -1)
-            : new GridWalls.Fitted(LinedInward: spot.Outward ? -1 : paint, LinedOutward: spot.Outward ? paint : -1);
+        int inward = spot.Outward ? -1 : paint, outward = spot.Outward ? paint : -1;
+        GridWalls.Fitted with = finish switch
+        {
+            WallFinish.Skirting => new GridWalls.Fitted(SkirtedInward: inward, SkirtedOutward: outward),
+            WallFinish.Cornice => new GridWalls.Fitted(CornicedInward: inward, CornicedOutward: outward),
+            _ => new GridWalls.Fitted(LinedInward: inward, LinedOutward: outward),
+        };
         Wall lined = GridWalls.Preview(plan, spot.Cell, spot.Side, wall, with, fitted);
-        return skirting ? fitted : [lined];
+        return finish == WallFinish.Lining ? [lined] : fitted;
     }
 
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {
-        float height = skirting ? Finishes.Joinery.SkirtingHeight : plan.TryGetWall(spot.Cell, spot.Side, out WallPiece wall) ? wall.Height : 0f;
-        return RoomOfWall(plan, spot, height);
+        float tall = plan.TryGetWall(spot.Cell, spot.Side, out WallPiece wall) ? wall.Height : 0f;
+        (Vector3 min, Vector3 max) = RoomOfWall(plan, spot, finish == WallFinish.Skirting ? Finishes.Joinery.SkirtingHeight : tall);
+        return finish == WallFinish.Cornice ? (min with { Y = max.Y - MouldingRun.CorniceReach }, max) : (min, max);
     }
 }
 

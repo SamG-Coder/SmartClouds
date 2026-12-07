@@ -11,7 +11,7 @@
 #include "include/tile_shape.glsl"
 
 layout(location = 0) out vec3 outWorld;      // where the point is (world, m)
-layout(location = 1) out vec2 outOn;         // where on the piece: metres across it and along it from its corner
+layout(location = 1) out vec2 outOn;         // where on the piece: metres across it and along it from its corner (for a moulding: how far round its outline, 0 to 1, and metres along it)
 layout(location = 2) out float outEdge;      // 1 on the piece's lower end and the faces along its edges, 0 on its top
 layout(location = 3) flat out int outFace;   // which piece
 
@@ -35,7 +35,18 @@ void main()
 
     vec3 on;   // across, along, and out of the surface (m)
     float edge = row <= 1 ? 1.0 : 0.0;
-    if (face.bond == SHAPE_CAPPING)
+    float where = 0.0;   // for a moulding: how far round its outline, 0 to 1
+    if (face.bond >= SHAPE_SKIRTING)
+    {
+        // A moulding: its outline at its two ends and half way, and each end closed back to the wall.
+        where = float(column) / float(PIECE_ACROSS);
+        bool end = row == 0 || row == PIECE_ROWS;
+        vec2 outline = face.bond == SHAPE_SKIRTING ? skirtingOutline(where, face.along.w, face.pattern.z) : corniceOutline(where, face.along.w);
+        outline = !end ? outline : face.bond == SHAPE_SKIRTING ? vec2(outline.x, 0.0) : vec2(0.0);
+        on = vec3(outline.x, (row <= 1 ? 0.0 : row == 2 ? 0.5 : 1.0) * face.up.w, outline.y);
+        edge = end ? (row == 0 ? 1.0 : 2.0) : 0.0;
+    }
+    else if (face.bond == SHAPE_CAPPING)
     {
         // Across: from one edge to the other, with a skirt of bedding down from each edge to the tiles.
         int within = clamp(column, 1, PIECE_ACROSS - 1);
@@ -66,7 +77,7 @@ void main()
     vec3 world = face.origin.xyz + face.along.xyz * on.x + face.up.xyz * on.y + normal * on.z;
     gl_Position = frame.viewProjection * vec4(world, 1.0);
     outWorld = world;
-    outOn = on.xy;
+    outOn = face.bond >= SHAPE_SKIRTING ? vec2(where, on.y) : on.xy;
     outEdge = edge;
     outFace = gl_InstanceIndex;
 }
