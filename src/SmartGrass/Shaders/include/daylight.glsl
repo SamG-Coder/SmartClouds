@@ -2,6 +2,7 @@
 #define SMARTGRASS_DAYLIGHT_GLSL
 
 #include "frame.glsl"
+#include "common.glsl"
 
 // The sky over the lawn (set 3, fragment shaders only). The lawn does not know how the sky is
 // made; it is handed three pictures of it by whoever draws the sky:
@@ -14,6 +15,19 @@
 layout(set = 3, binding = 0) uniform sampler2D skyImage;
 layout(set = 3, binding = 1) uniform sampler2D sunOnGround;
 layout(set = 3, binding = 2) uniform sampler2D skyOnGround;
+
+// And the sky without its clouds, by direction: heading across, elevation down (squared, so that most
+// of it is near the horizon) - as the sky's own table (SmartClouds, include/sky_view.glsl). What far
+// land fades into through the air: its clouds are behind the land, not in front of it.
+layout(set = 3, binding = 3) uniform sampler2D clearSky;
+
+vec3 clearSkyIn(vec3 direction)
+{
+    float elevation = asin(clamp(direction.y, -1.0, 1.0));
+    float v = sign(elevation) * sqrt(abs(elevation) / (0.5 * PI));
+    float heading = atan(direction.x, -direction.z);
+    return textureLod(clearSky, vec2(fract(heading / (2.0 * PI)), v * 0.5 + 0.5), 0.0).rgb;
+}
 
 // The light at one spot on the lawn.
 struct Daylight

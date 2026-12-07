@@ -63,9 +63,17 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 capture;            // while a far tile's picture is drawn: x = 1, yz = how far off the middle of the view its middle is,
                              // to the right and up (tangents: the picture's view is off-centre), w = how much nearer than it is
                              // everything is drawn, for detail (its pixels are finer than the lawn near's are at that distance)
-    vec4 farTiles;           // x = distance (m) from which the ground is shown from the far tiles' pictures, y = side of the
-                             // smallest far tile (m), z = how many sizes there are, w = 1 if any is shown;
-                             // while a picture is drawn, x = the furthest anything in it counts as, for detail (m)
+    vec4 farTiles;           // x = where the lawn drawn every frame ends (m), and the far tiles' pictures are shown from;
+                             // y = side of the smallest far tile (m), z = how many sizes there are, w = how far the tiles reach (m),
+                             // 0 if none is shown. While a picture is drawn: x = its far distance along its view (m)
 } frame;
+
+// How far a spot (m away) counts as, for the detail it is drawn in - which blades are drawn and how
+// they are lit: its distance; but in a far tile's picture, as far as it looks on the screen (its
+// pixels may be finer than the lawn near's are at that distance).
+float distanceForDetail(float distance)
+{
+    return frame.capture.x > 0.5 ? distance * frame.capture.w : distance;
+}
 
 #endif

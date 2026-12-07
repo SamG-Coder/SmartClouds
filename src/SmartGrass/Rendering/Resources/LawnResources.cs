@@ -33,6 +33,7 @@ internal sealed class LawnResources : IDisposable
             new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
             new DescriptorBinding(DescriptorType.CombinedImageSampler, drawing),
             new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.FragmentBit),
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit),
             new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit));
 
         for (int slot = 0; slot < _sets.Length; slot++)
@@ -47,6 +48,7 @@ internal sealed class LawnResources : IDisposable
             Descriptors.WriteSampledImage(ctx, set, 6, swatches, ctx.Samplers.MipmappedRepeat);
             Descriptors.WriteStorageBuffer(ctx, set, 7, far.List(slot));
             Descriptors.WriteSampledImage(ctx, set, 8, far.Atlas, ctx.Samplers.LinearClamp);
+            Descriptors.WriteSampledImage(ctx, set, 9, far.DepthAtlas, ctx.Samplers.NearestClamp);
             _sets[slot] = set;
         }
     }

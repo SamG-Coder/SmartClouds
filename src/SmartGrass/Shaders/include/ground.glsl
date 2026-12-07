@@ -418,8 +418,7 @@ vec3 groundNear(vec3 position, float viewDistance, float steepness, vec3 up, Cov
     Daylight light = daylightAt(xz);
 
     // How far off the spot counts as for what is drawn and what stands in: in full detail, nothing stands in.
-    // (In a far tile's picture, as far as it looks on the screen: see frame.capture.w.)
-    float lodDistance = frame.capture.x > 0.5 ? min(viewDistance * frame.capture.w, frame.farTiles.x) : viewDistance;
+    float lodDistance = distanceForDetail(viewDistance);
     float detailDistance = frame.timing.y > 0.5 ? 0.0 : lodDistance;
     vec3 toSun = frame.sunDirection.xyz;
 

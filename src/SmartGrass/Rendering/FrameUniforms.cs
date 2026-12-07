@@ -139,8 +139,8 @@ internal struct FrameUniforms
     public Vector4 Capture;
 
     /// <summary>
-    /// x = distance (m) from which the ground is shown from the far tiles' pictures, y = side of the smallest far tile (m),
-    /// z = how many sizes there are, w = 1 if any is shown; while a picture is drawn, x = the furthest anything in it counts as, for detail (m).
+    /// x = where the lawn drawn every frame ends (m), and the far tiles' pictures are shown from; y = side of the smallest far tile (m),
+    /// z = how many sizes there are, w = how far the tiles reach (m), 0 if none is shown.
     /// </summary>
     public Vector4 FarTiles;
 }

@@ -102,10 +102,7 @@ BladeSlot bladeSlot(int instance)
     // it: there the ground takes over its colour (include/ground.glsl).
     GroundPlane ground = GroundPlane(vec2(tile.coordinate) * TILE_SIZE, tile.height, tile.slope);
     vec2 centre = (vec2(cell) + 0.5) * layer.cellSize;
-    // (In a far tile's picture, as far as it looks on the screen: see frame.capture.w.)
-    float away = distance(onGround(ground, centre), frame.cameraPosition.xyz);
-    away = frame.capture.x > 0.5 ? min(away * frame.capture.w, frame.farTiles.x) : away;
-    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, away);
+    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, distanceForDetail(distance(onGround(ground, centre), frame.cameraPosition.xyz)));
 
     return BladeSlot(cell, local % layer.slots, thinned * (1.0 - faded), pow(thinned, -WIDEN_POWER), ground, unpackCover(uvec4(tile.cover, tile.coverMore)));
 }

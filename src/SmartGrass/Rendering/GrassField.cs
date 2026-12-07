@@ -10,8 +10,12 @@ namespace SmartGrass.Rendering;
 /// <summary>A run of consecutive tiles in the tile list.</summary>
 internal readonly record struct TileRun(uint First, uint Count);
 
-/// <summary>Where the lists one far tile's picture is drawn from are: the tiles it sees and those that cast shadows into it, a run per group and level; and the box round the shadow casters (empty if none).</summary>
-internal readonly record struct FarTileLists(TileRun[] View, TileRun[] ShadowCasters, Vector3 ShadowBoundsMin, Vector3 ShadowBoundsMax)
+/// <summary>
+/// Where the lists one far tile's picture is drawn from are: the tiles it sees and those that cast shadows
+/// into it, a run per group and level; the box round the shadow casters (empty if none); and whether it
+/// has shadows from a shadow map at all (not while the sun is down).
+/// </summary>
+internal readonly record struct FarTileLists(TileRun[] View, TileRun[] ShadowCasters, Vector3 ShadowBoundsMin, Vector3 ShadowBoundsMax, bool Shadows)
 {
     /// <summary>About how many blades drawing them makes, once for the picture and once for its shadows: what they cost.</summary>
     public long Instances()
@@ -90,8 +94,8 @@ internal sealed class GrassField : IDisposable
     public static uint StrideAt(int level) => level >= FirstSparseLevel ? 2u : 1u;
 
     /// <summary>Distance from the camera (m) at which shadows start to fade, and at which there are none.</summary>
-    public const float ShadowFadeStart = 7f;
-    public const float ShadowEnd = 9f;
+    public const float ShadowFadeStart = DrawDistance - 2f;
+    public const float ShadowEnd = DrawDistance;
 
     /// <summary>Distance (m) at which the ground starts to take over the colour of the thinning blades.</summary>
     public const float ThinningStart = 12f;
@@ -336,9 +340,12 @@ internal sealed class GrassField : IDisposable
         float shadowLength = sunUp ? Math.Min(tallest * awayFromSun.Length() / toSun.Y, MaxShadowLength) : 0f;
         Vector2 shadowReach = awayFromSun.LengthSquared() > 1e-8f ? Vector2.Normalize(awayFromSun) * shadowLength : Vector2.Zero;
 
+        // Shadows from its own map all through, as the lawn near has them - while the sun is up.
+        bool shadows = sunUp;
+
         // What casts a shadow into the stretch stands up to a shadow's length sunwards of it.
-        Vector2 castersMin = Vector2.Min(regionMin, regionMin - shadowReach);
-        Vector2 castersMax = Vector2.Max(regionMax, regionMax - shadowReach);
+        Vector2 castersMin = shadows ? Vector2.Min(regionMin, regionMin - shadowReach) : regionMin;
+        Vector2 castersMax = shadows ? Vector2.Max(regionMax, regionMax - shadowReach) : regionMax;
         Vector3 boundsMin = new(float.MaxValue), boundsMax = new(float.MinValue);
 
         int x0 = (int)MathF.Floor(castersMin.X / TileSize), x1 = (int)MathF.Floor(castersMax.X / TileSize);
@@ -363,7 +370,7 @@ internal sealed class GrassField : IDisposable
                 }
 
                 // (As far as it looks on the screen: the picture's detail is the lawn near's at the same size of pixel.)
-                float distance = MathF.Min(detailScale * Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, middle, (z + 0.5f) * TileSize)), FarTiles.ThinnestAt);
+                float distance = detailScale * Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, middle, (z + 0.5f) * TileSize));
                 int level = LevelAt(distance);
                 Tile tile = new()
                 {
@@ -378,7 +385,7 @@ internal sealed class GrassField : IDisposable
                     AddTo(_view, tile, level, distance, FarGroupDistance);
                 }
 
-                if (sunUp)
+                if (shadows)
                 {
                     Vector3 sweptMin = min + new Vector3(Math.Min(shadowReach.X, 0f), 0f, Math.Min(shadowReach.Y, 0f));
                     Vector3 sweptMax = max + new Vector3(Math.Max(shadowReach.X, 0f), 0f, Math.Max(shadowReach.Y, 0f));
@@ -407,11 +414,12 @@ internal sealed class GrassField : IDisposable
 
         _farCount = Write(tiles, _farCount, _view, viewRuns);
         _farCount = Write(tiles, _farCount, _shadow, shadowRuns);
-        lists = new FarTileLists(viewRuns, shadowRuns, boundsMin, boundsMax);
+        lists = new FarTileLists(viewRuns, shadowRuns, boundsMin, boundsMax, shadows);
         return true;
     }
 
-    private static int LevelAt(float distance)
+    /// <summary>The level of detail a tile this far from the camera (m) is drawn at.</summary>
+    public static int LevelAt(float distance)
     {
         int level = 0;
         while (level < Levels - 1 && distance >= LevelEnd[level])

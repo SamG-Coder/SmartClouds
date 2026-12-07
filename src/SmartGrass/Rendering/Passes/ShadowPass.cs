@@ -43,7 +43,17 @@ internal sealed unsafe class ShadowPass : IDisposable
         MapSize = mapSize;
         Map = new GpuImage(
             ctx, new Extent3D(mapSize, mapSize, 1), DepthFormat,
-            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+
+        // Until shadows are first drawn into it, it is read as all lit (a far tile's picture may be
+        // drawn with none, and still has it bound).
+        CommandBuffer cmd = ctx.BeginImmediate();
+        Map.Transition(cmd, ImageLayout.TransferDstOptimal);
+        ClearDepthStencilValue far = new(1f, 0);
+        ImageSubresourceRange all = new(ImageAspectFlags.DepthBit, 0, 1, 0, 1);
+        ctx.Vk.CmdClearDepthStencilImage(cmd, Map.Handle, ImageLayout.TransferDstOptimal, &far, 1, &all);
+        Map.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        ctx.SubmitImmediate(cmd);
 
         _layout = PipelineFactory.CreateLayout(
             ctx, ShaderStageFlags.VertexBit, (uint)sizeof(LayerConstants), frameLayout, lawn.Layout);

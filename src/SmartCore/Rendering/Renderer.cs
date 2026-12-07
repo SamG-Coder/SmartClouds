@@ -167,6 +167,7 @@ internal sealed class Renderer : IDisposable
         if (_timer is not null && ++_timedFrames % 300 == 0)
         {
             Log.Info(_timer.Report());
+            Log.Info(_lawn.FarTilesReport());
         }
 
         if (_land is not null)
@@ -309,7 +310,7 @@ internal sealed class Renderer : IDisposable
     private SkyOverLawn SkyOverLawn()
     {
         GroundLight light = _sky.GroundLight;
-        return new SkyOverLawn(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size);
+        return new SkyOverLawn(_sky.Image, light.Sun, light.Sky, light.Centre, light.Size, _sky.ClearSky);
     }
 
     /// <summary>What the earth is told about the sky: the same three pictures.</summary>

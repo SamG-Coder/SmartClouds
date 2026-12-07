@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Silk.NET.Vulkan;
@@ -11,15 +13,22 @@ namespace SmartGrass.Rendering;
 /// The ground past where the lawn's blades are drawn every frame, drawn by the same passes, blade by
 /// blade, into pictures that are kept (include/far_tiles.glsl shows them).
 /// <para>
-/// The ground there is cut into square tiles, each the larger the further it is from the camera - a
-/// tile is cut in four while it is nearer than <see cref="Nearness"/> times its side - so that every one
-/// takes up about as much of the view. Each is drawn from where the camera is, into a picture of its own
-/// in one large image (the atlas): the lawn's own blades on it, with the lawn's own shadows and light, as
-/// they would be drawn near. A picture is kept while the camera sees its tile from nearly the same way -
-/// within <see cref="MostTurn"/> of the same direction, and nearly the same distance - and while the sun
-/// has hardly moved; only then is it drawn again. So a far tile is drawn seldom, and the further off the
-/// seldomer, and a frame draws only a few: those with no picture yet first, nearest first, then those
-/// whose pictures are furthest out of date.
+/// The ground there is cut into square tiles, each the larger the further it is from the camera, so
+/// that every one takes up about as much of the view (<see cref="MostPixelsAcross"/>). Each is drawn
+/// from where the camera is, into a picture of its own: the lawn's own blades on it, lit and shaded as
+/// the lawn near is at the same size on the screen. The picture is compressed and kept in one large
+/// image, the atlas, and shown warped to where the camera is now, until the camera sees its tile from
+/// a way that is no longer nearly the same - further round than <see cref="MostTurn"/>, nearer or
+/// further by <see cref="MostNearer"/> - or the sun has moved (<see cref="MostSunMove"/>); only then is
+/// it drawn again. So a far tile is drawn seldom, the further off the seldomer, and a frame draws only
+/// a few: those in view with no picture first, nearest first; then those whose pictures are furthest
+/// out of date; then, with time to spare, those just out of view, ready for the camera turning.
+/// </para>
+/// <para>
+/// A picture never takes another's place at once: it fades in over <see cref="FadeSeconds"/> from what
+/// was shown there before - its tile's last picture, or the picture of the larger tile it was cut from,
+/// or of the smaller ones it was made from, or the ground shaded without any (include/ground.glsl).
+/// While a larger tile's picture is not drawn yet, the smaller ones it is made from stay.
 /// </para>
 /// </summary>
 internal sealed unsafe class FarTiles : IDisposable
@@ -36,6 +45,12 @@ internal sealed unsafe class FarTiles : IDisposable
     /// <summary>Cells along a side of each size's table of tiles (include/far_tiles.glsl, FAR_TABLE).</summary>
     public const int TableSide = 64;
 
+    /// <summary>How far (m) the tiles reach; towards it they fade into the ground shaded without pictures.</summary>
+    public const float Farthest = 640f;
+
+    /// <summary>A picture's texels: fitted to its tile, so seldom square.</summary>
+    public const int PictureWidth = 256, PictureHeight = 128;
+
     /// <summary>
     /// A tile is cut in four while it would take up more than this many of the screen's pixels across
     /// (its side over its nearest distance, in pixels): so that a picture's texels are a little finer
@@ -43,16 +58,11 @@ internal sealed unsafe class FarTiles : IDisposable
     /// </summary>
     private const float MostPixelsAcross = PictureWidth / 1.25f;
 
-    /// <summary>How far (m) the tiles reach; past them the ground is shaded as it was before (include/ground.glsl, groundFromAfar).</summary>
-    public const float Farthest = 320f;
+    /// <summary>Pictures side by side in the atlas, and rows of them: 1024 compressed (32 MB), 512 if not.</summary>
+    private const int AtlasColumns = 16;
 
-    /// <summary>A picture's texels: fitted to its tile, so seldom square.</summary>
-    public const int PictureWidth = 256, PictureHeight = 128;
-
-    private const int AtlasColumns = 16, AtlasRows = 32;
-
-    /// <summary>How many pictures the atlas holds.</summary>
-    public const int MostPictures = AtlasColumns * AtlasRows;
+    /// <summary>The most pictures the atlas can hold (include/far_tiles.glsl: farPictures).</summary>
+    public const int MostPictures = AtlasColumns * 64;
 
     /// <summary>The most pictures drawn in one frame.</summary>
     public const int MostPerFrame = 24;
@@ -70,14 +80,20 @@ internal sealed unsafe class FarTiles : IDisposable
     /// <summary>... or once the sun has moved this far (radians).</summary>
     private const float MostSunMove = 1f * MathF.PI / 180f;
 
+    /// <summary>How long a picture takes to fade in over what was shown there before (s).</summary>
+    public const float FadeSeconds = 0.4f;
+
     /// <summary>
-    /// About how many blades a frame draws into pictures (once for each picture, once for its shadows):
-    /// a couple of milliseconds; and while tiles in view have no picture at all, more.
+    /// About how many blades a frame draws into pictures (<see cref="FarTileLists.Instances"/>): a
+    /// couple of milliseconds; and while tiles in view have no picture at all, more.
     /// </summary>
     private const long Budget = 1_500_000;
     private const long FillBudget = 5_000_000;
 
-    /// <summary>How far in front of a tile (m), for every metre of the tallest plants over the middle of the canopy, its plants are looked through to its ground, from low down.</summary>
+    /// <summary>The tallest anything grows on a far tile (m): GrassField's on land, with a little over.</summary>
+    public const float TallestPlants = 0.6f;
+
+    /// <summary>How far in front of a tile (m), for every metre the eye is above it, its plants are looked through to its ground: those in front stand in front of it.</summary>
     private const float SeenThrough = 0.3f;
 
     /// <summary>
@@ -87,32 +103,32 @@ internal sealed unsafe class FarTiles : IDisposable
     /// </summary>
     public const float ReferencePixel = 1.2451e-3f;
 
-    /// <summary>
-    /// The share of its distance a tile counts as at, for the detail it is drawn in, with pixels of this
-    /// angle. (The environment variable SMARTCORE_FAR_DETAIL sets it instead: a small share draws the far
-    /// tiles in nearly full detail, with their own lighting and shadows - a reference to measure the usual
-    /// detail against. Slow to fill.)
-    /// </summary>
-    public static float DetailScale(float pixel) => DetailOverride ?? Math.Clamp(pixel / ReferencePixel, 0.05f, 4f);
-
-    /// <summary>
-    /// The furthest anything in a picture counts as, for the detail it is drawn in (m): the pictures are
-    /// kept, so they are never thinned out further than the lawn near the camera is where it ends -
-    /// thinner, the blades left shade one another too little, and the ground comes out paler and greener
-    /// than it is (measured against pictures in full detail). (SMARTCORE_FAR_THINNEST sets it instead.)
-    /// </summary>
-    public static readonly float ThinnestAt =
-        float.TryParse(Environment.GetEnvironmentVariable("SMARTCORE_FAR_THINNEST"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float thinnest)
-            ? thinnest : GrassField.DrawDistance;
-
-    /// <summary>True (SMARTCORE_FAR_FULL_SHADOWS) to draw every picture with shadows from the map all through, as a reference does.</summary>
-    public static readonly bool FullShadows = Environment.GetEnvironmentVariable("SMARTCORE_FAR_FULL_SHADOWS") is { Length: > 0 };
-
-    private static readonly float? DetailOverride =
-        float.TryParse(Environment.GetEnvironmentVariable("SMARTCORE_FAR_DETAIL"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float given) ? given : null;
+    /// <summary>Samples per pixel a picture is drawn with: no more than four - its texels are already finer than the screen's pixels (measured: no different to the eye, and no cheaper with fewer).</summary>
+    public static SampleCountFlags Samples(SampleCountFlags scene) => (SampleCountFlags)Math.Min((int)scene, 4);
 
     /// <summary>The far tiles' shadow map's side (texels): it covers one tile at a time.</summary>
-    public const uint ShadowMapSize = 1024;
+    public const uint ShadowMapSize = 2048;
+
+    /// <summary>
+    /// The share of its distance a tile counts as at, for the detail it is drawn in - how thinned out its
+    /// blades are, and how they are lit and shaded - with pixels of this angle: a picture is drawn as the
+    /// lawn near would be drawn where it looks as far. (Thinned and lit so, far out, it matches pictures
+    /// drawn in nearly full detail to within 3 in 255, measured.) The environment variable
+    /// SMARTCORE_FAR_DETAIL sets the share instead: a small one draws them in nearly full detail - a
+    /// reference to measure them against. Slow to fill.
+    /// </summary>
+    public static float DetailScale(float pixel) => Reference ? 0.08f : DetailOverride ?? Math.Clamp(pixel / ReferencePixel, 0.05f, 4f);
+
+    /// <summary>
+    /// True (the environment variable SMARTCORE_FAR_REFERENCE) to draw every far tile as the lawn near
+    /// would be drawn live if it were there: every blade at nearly its full number, every shadow from
+    /// a shadow map - the reference the far tiles are measured against. Slow to fill.
+    /// </summary>
+    public static readonly bool Reference = Environment.GetEnvironmentVariable("SMARTCORE_FAR_REFERENCE") is { Length: > 0 };
+
+
+    private static readonly float? DetailOverride =
+        float.TryParse(Environment.GetEnvironmentVariable("SMARTCORE_FAR_DETAIL"), NumberStyles.Float, CultureInfo.InvariantCulture, out float given) ? given : null;
 
     // ---- The GPU's side: mirrors include/far_tiles.glsl ----
 
@@ -122,44 +138,26 @@ internal sealed unsafe class FarTiles : IDisposable
         public Matrix4x4 ViewProjection;
         public Vector4 Place;
         public int Size, X, Z, Spare;
+        public int From0, From1, From2, From3;
+        public Vector4 Fade;
+        public Vector4 Eye;       // xyz = where it was drawn from, w = its near distance along its view (m)
+        public Vector4 Forward;   // xyz = the way it looked, w = its far distance
     }
 
     private const int TableInts = Sizes * TableSide * TableSide;
 
-    private readonly VulkanContext _ctx;
-    private readonly GpuBuffer[] _lists = new GpuBuffer[FrameLoop.SlotCount];
-    private readonly SceneTargets _drawn;
-    private readonly GpuImage _flat;
-    private readonly GpuBuffer _blocks;
-    private readonly DescriptorSetLayout _setLayout, _compressLayout;
-    private readonly DescriptorSet _set, _compressSet;
-    private readonly PipelineLayout _layout, _compressPipelineLayout;
-    private readonly Pipeline _pipeline, _compressPipeline;
-
-    /// <summary>
-    /// All the pictures, side by side, compressed to BC6H (a sixth of the memory: 16 bytes for 16
-    /// texels) where the GPU can sample that, as every desktop GPU can - and can be told not to, with
-    /// the environment variable SMARTCORE_FAR_UNCOMPRESSED, to compare.
-    /// </summary>
-    public GpuImage Atlas { get; }
-
-    /// <summary>True if the atlas is compressed.</summary>
-    public bool Compressed { get; }
-
-    /// <summary>Where a picture is drawn before it goes into the atlas.</summary>
-    public SceneTargets Target => _drawn;
-
-    /// <summary>The list of tiles and pictures for a frame slot (include/far_tiles.glsl, FarTileList).</summary>
-    public GpuBuffer List(int frameSlot) => _lists[frameSlot];
-
     // ---- The tiles and their pictures ----
 
-    private readonly record struct Key(int Size, int X, int Z)
+    /// <summary>A tile: its size, and where it is in whole tiles of that size.</summary>
+    internal readonly record struct Key(int Size, int X, int Z)
     {
         public float Side => Smallest * (1 << Size);
         public Vector2 Min => new Vector2(X, Z) * Side;
         public Vector2 Max => new Vector2(X + 1, Z + 1) * Side;
         public Key Parent => new(Size + 1, X >> 1, Z >> 1);
+
+        /// <summary>One of the four it is cut into: 0 to 3, x first.</summary>
+        public Key Child(int n) => new(Size - 1, 2 * X + (n & 1), 2 * Z + (n >> 1));
     }
 
     private sealed class Picture
@@ -167,39 +165,101 @@ internal sealed unsafe class FarTiles : IDisposable
         public Key Key;
         public int Slot;
         public Vector3 Eye;
+        public Vector3 Forward;
+        public float Near, Far;
         public Vector3 ToSun;
         public Matrix4x4 ViewProjection;
         public int LastShown;
+
+        /// <summary>When it started fading in (s), and what it fades in from, a quarter of its tile at a time: a picture's slot, or -1 for the ground without one.</summary>
+        public double FadeStart;
+        public readonly int[] From = [-1, -1, -1, -1];
     }
 
     /// <summary>A tile's ground: how high it lies (m), lowest and highest; or not known.</summary>
     private readonly record struct Ground(float Low, float High, bool Known);
 
-    private readonly Dictionary<Key, Picture> _pictures = new();
-    private readonly Picture?[] _bySlot = new Picture?[MostPictures];
-    private readonly Stack<int> _freeSlots = new();
-    private readonly Dictionary<Key, Ground> _ground = new();
-    private readonly List<Key> _leaves = [];
-    private readonly List<(Key Key, float Order)> _wanted = [];
-    private int _frame;
-
-    /// <summary>One picture to draw this frame: its tile, the camera it is drawn with, and the stretch of ground whose plants it can see.</summary>
+    /// <summary>
+    /// One picture to draw this frame: its tile; the camera it is drawn with - where from, which way, how
+    /// far off its middle and how wide and high its view is (as tangents: x, y half the width and height,
+    /// z, w the middle, to the right and up), its near and far distance along its view (m); and the
+    /// stretch of ground whose plants it can see.
+    /// </summary>
     public readonly record struct Job(
-        object Tile, Vector3 Eye, Vector3 Right, Vector3 Up, Vector3 Forward, Vector4 Frustum, Matrix4x4 ViewProjection,
+        Key Tile, Vector3 Eye, Vector3 Right, Vector3 Up, Vector3 Forward, Vector4 Frustum, float Near, float Far, Matrix4x4 ViewProjection,
         Vector2 RegionMin, Vector2 RegionMax);
+
+    private readonly VulkanContext _ctx;
+    private readonly GpuBuffer[] _lists = new GpuBuffer[FrameLoop.SlotCount];
+    private readonly SceneTargets _drawn;
+    private readonly GpuImage _flat;
+    private readonly GpuBuffer _blocks, _depths;
+    private readonly DescriptorSetLayout _resolveLayout, _compressLayout;
+    private readonly DescriptorSet _resolveSet, _compressSet;
+    private readonly PipelineLayout _resolvePipelineLayout, _compressPipelineLayout;
+    private readonly Pipeline _resolvePipeline, _compressPipeline;
+
+    private readonly Dictionary<Key, Picture> _pictures = new();
+    private readonly Picture?[] _bySlot;
+    private readonly Stack<int> _freeSlots = new();
+    private readonly List<(int Slot, double Until)> _retiring = [];
+    private readonly List<Picture> _fading = [];
+    private readonly Dictionary<Key, Ground> _ground = new();
+    private readonly List<(Key Key, bool Quiet)> _leaves = [];
+    private readonly List<(Key Key, float Order)> _wanted = [];
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private float _nearness = 4f;
+    private int _frame;
+    private double _now;
+
+    /// <summary>All the pictures, side by side: compressed to BC6H (16 bytes for 16 texels) where the GPU can sample that, as every desktop GPU can.</summary>
+    public GpuImage Atlas { get; }
+
+    /// <summary>... and how far off the first thing each of their pixels shows is, as a share of each one's near to far distance (16 bits).</summary>
+    public GpuImage DepthAtlas { get; }
+
+    /// <summary>True if the atlas is compressed.</summary>
+    public bool Compressed { get; }
+
+    /// <summary>How many pictures the atlas holds.</summary>
+    public int Capacity { get; }
+
+    /// <summary>Where a picture is drawn before it goes into the atlas.</summary>
+    public SceneTargets Target => _drawn;
+
+    /// <summary>The list of tiles and pictures for a frame slot (include/far_tiles.glsl, FarTileList).</summary>
+    public GpuBuffer List(int frameSlot) => _lists[frameSlot];
+
+    /// <summary>True if any tile has a picture to show.</summary>
+    public bool AnyShown { get; private set; }
+
+    /// <summary>How many tiles there were round the camera this frame (in view or nearly), how many of them were in view, and how many pictures are kept.</summary>
+    public (int Tiles, int InView, int Kept) Counts => (_leaves.Count, _seenCount, _pictures.Count);
+
+    private int _seenCount;
+
+    /// <summary>About how many blades may be drawn into pictures this frame (<see cref="FarTileLists.Instances"/>).</summary>
+    public long BudgetNow { get; private set; }
 
     public FarTiles(VulkanContext ctx, SampleCountFlags samples)
     {
         _ctx = ctx;
-        Compressed = ctx.SupportsBlockCompression && Environment.GetEnvironmentVariable("SMARTCORE_FAR_UNCOMPRESSED") is not { Length: > 0 };
+        Compressed = ctx.SupportsBlockCompression;
+        int rows = Compressed ? MostPictures / AtlasColumns : MostPictures / AtlasColumns / 2;
+        Capacity = AtlasColumns * rows;
+        _bySlot = new Picture?[Capacity];
         Atlas = new GpuImage(
-            ctx, new Extent3D(AtlasColumns * PictureWidth, AtlasRows * PictureHeight, 1), Compressed ? Format.BC6HUfloatBlock : Format.R16G16B16A16Sfloat,
-            ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit | ImageUsageFlags.TransferSrcBit);
-        _drawn = new SceneTargets(ctx, new Extent2D(PictureWidth, PictureHeight), samples);
+            ctx, new Extent3D(AtlasColumns * PictureWidth, (uint)(rows * PictureHeight), 1), Compressed ? Format.BC6HUfloatBlock : Format.R16G16B16A16Sfloat,
+            ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+        DepthAtlas = new GpuImage(
+            ctx, new Extent3D(AtlasColumns * PictureWidth, (uint)(rows * PictureHeight), 1), Format.R16Unorm,
+            ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+        _drawn = new SceneTargets(ctx, new Extent2D(PictureWidth, PictureHeight), samples, sampledDepth: true);
         _flat = new GpuImage(
             ctx, new Extent3D(PictureWidth, PictureHeight, 1), Format.R16G16B16A16Sfloat,
             ImageUsageFlags.StorageBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferSrcBit);
         _blocks = new GpuBuffer(ctx, (ulong)(PictureWidth / 4 * (PictureHeight / 4) * 16), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, BufferMemory.GpuOnly);
+        _depths = new GpuBuffer(ctx, (ulong)(PictureWidth * PictureHeight * 2), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, BufferMemory.GpuOnly);
 
         ulong bytes = (ulong)(TableInts * sizeof(int) + MostPictures * sizeof(GpuPicture));
         for (int slot = 0; slot < _lists.Length; slot++)
@@ -208,7 +268,7 @@ internal sealed unsafe class FarTiles : IDisposable
             _lists[slot].Bytes.Clear();
         }
 
-        for (int slot = MostPictures - 1; slot >= 0; slot--)
+        for (int slot = Capacity - 1; slot >= 0; slot--)
         {
             _freeSlots.Push(slot);
         }
@@ -216,20 +276,26 @@ internal sealed unsafe class FarTiles : IDisposable
         // (Nothing in the atlas is looked at before its picture is put there.)
         CommandBuffer cmd = ctx.BeginImmediate();
         Atlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        DepthAtlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
         _drawn.Color.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        _drawn.Depth.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
         _flat.Transition(cmd, ImageLayout.General);
         ctx.SubmitImmediate(cmd);
 
-        // A picture drawn: its samples averaged into one colour a pixel ...
-        _setLayout = Descriptors.CreateLayout(
+        // A picture drawn: its samples averaged into one colour a pixel, and how far off each pixel's first thing is ...
+        _resolveLayout = Descriptors.CreateLayout(
             ctx,
             new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.ComputeBit),
-            new DescriptorBinding(DescriptorType.StorageImage, ShaderStageFlags.ComputeBit));
-        _set = Descriptors.Allocate(ctx, _setLayout);
-        Descriptors.WriteSampledImage(ctx, _set, 0, _drawn.Color, ctx.Samplers.NearestClamp);
-        Descriptors.WriteStorageImage(ctx, _set, 1, _flat);
-        _layout = PipelineFactory.CreateLayout(ctx, ShaderStageFlags.ComputeBit, 4 * sizeof(int), _setLayout);
-        _pipeline = PipelineFactory.CreateCompute(ctx, _layout, LawnShaders.Load("far_resolve.comp.spv"));
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.ComputeBit),
+            new DescriptorBinding(DescriptorType.StorageImage, ShaderStageFlags.ComputeBit),
+            new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.ComputeBit));
+        _resolveSet = Descriptors.Allocate(ctx, _resolveLayout);
+        Descriptors.WriteSampledImage(ctx, _resolveSet, 0, _drawn.Color, ctx.Samplers.NearestClamp);
+        Descriptors.WriteSampledImage(ctx, _resolveSet, 1, _drawn.Depth, ctx.Samplers.NearestClamp);
+        Descriptors.WriteStorageImage(ctx, _resolveSet, 2, _flat);
+        Descriptors.WriteStorageBuffer(ctx, _resolveSet, 3, _depths);
+        _resolvePipelineLayout = PipelineFactory.CreateLayout(ctx, ShaderStageFlags.ComputeBit, 4 * sizeof(int), _resolveLayout);
+        _resolvePipeline = PipelineFactory.CreateCompute(ctx, _resolvePipelineLayout, LawnShaders.Load("far_resolve.comp.spv"));
 
         // ... and those compressed, block by block.
         _compressLayout = Descriptors.CreateLayout(
@@ -243,27 +309,27 @@ internal sealed unsafe class FarTiles : IDisposable
         _compressPipeline = PipelineFactory.CreateCompute(ctx, _compressPipelineLayout, LawnShaders.Load("far_compress.comp.spv"));
     }
 
-    /// <summary>True if any tile has a picture to show.</summary>
-    public bool AnyShown { get; private set; }
+    // ---- Planning: which tiles there are, and which to draw ----
 
     /// <summary>
-    /// Works out this frame's tiles round the camera, and which of them are to be drawn again, the
-    /// most wanted first: those in view with no picture, nearest first; then those whose pictures
-    /// are the furthest out of date. The caller draws as many of <paramref name="jobs"/> as its budget
-    /// allows (<see cref="BudgetNow"/>), calling <see cref="Drawn"/> after each.
+    /// Works out this frame's tiles round the camera, and which of them are to be drawn, the most
+    /// wanted first. The caller draws as many of <paramref name="jobs"/> as <see cref="BudgetNow"/>
+    /// allows, calling <see cref="Drawn"/> after each, then <see cref="EndDrawing"/>.
     /// </summary>
+    /// <param name="aroundView">A wider view than the camera's: the tiles in it but out of view are drawn too, when there is time to spare.</param>
     /// <param name="pixel">The angle one pixel of the screen covers (radians).</param>
-    /// <param name="aroundView">A wider view than the camera's: the tiles in it but out of view are drawn too, when there is time to spare, ready for the camera turning.</param>
     public void Plan(Vector3 eye, in Matrix4x4 viewProjection, in Matrix4x4 aroundView, float pixel, Vector3 toSun, ILawnLand? land, List<Job> jobs)
     {
         _frame++;
+        _now = _clock.Elapsed.TotalSeconds;
         jobs.Clear();
         _leaves.Clear();
         _wanted.Clear();
+        Settle();
 
         // The tiles in view, or nearly: cut in four, from the largest down, while near.
         var inView = new Frustum(in viewProjection);
-        var frustum = new Frustum(in aroundView);
+        var around = new Frustum(in aroundView);
         _nearness = Math.Clamp(1f / (MostPixelsAcross * pixel), 2f, 64f);
         float top = Smallest * (1 << (Sizes - 1));
         Vector2 spot = new(eye.X, eye.Z);
@@ -273,28 +339,29 @@ internal sealed unsafe class FarTiles : IDisposable
         {
             for (int x = x0; x <= x1; x++)
             {
-                Visit(new Key(Sizes - 1, x, z), spot, in frustum, land);
+                Visit(new Key(Sizes - 1, x, z), spot, in around, land, quiet: false);
             }
         }
 
         bool anyMissing = false;
-        foreach (Key key in _leaves)
+        _seenCount = 0;
+        foreach ((Key key, bool quiet) in _leaves)
         {
             Ground ground = GroundOf(key, land);
-            if (!ground.Known)
-            {
-                continue;
-            }
-
             Vector2 min = key.Min, max = key.Max;
             Vector3 middle = new(0.5f * (min.X + max.X), 0.5f * (ground.Low + ground.High), 0.5f * (min.Y + max.Y));
             float distance = Vector3.Distance(eye, middle);
             bool seen = inView.Sees(new Vector3(min.X, ground.Low - 1f, min.Y), new Vector3(max.X, ground.High + 1f, max.Y));
+            _seenCount += seen ? 1 : 0;
             if (!_pictures.TryGetValue(key, out Picture? picture))
             {
-                // In view, nearest first; then those just out of it.
-                anyMissing |= seen;
-                _wanted.Add((key, (seen ? -2e6f : -1e6f) + distance));
+                // In view, nearest first; then those just out of it. (Not one the larger tile it is part of is being made from.)
+                if (!quiet)
+                {
+                    anyMissing |= seen;
+                    _wanted.Add((key, (seen ? -2e6f : -1e6f) + distance));
+                }
+
                 continue;
             }
 
@@ -330,16 +397,31 @@ internal sealed unsafe class FarTiles : IDisposable
         }
     }
 
-    /// <summary>About how many blades may be drawn into pictures this frame (<see cref="FarTileLists.Instances"/>).</summary>
-    public long BudgetNow { get; private set; }
+    /// <summary>Lets go of the places of pictures that have been faded out of, and forgets fades that are over.</summary>
+    private void Settle()
+    {
+        for (int n = _retiring.Count - 1; n >= 0; n--)
+        {
+            if (_retiring[n].Until <= _now)
+            {
+                _bySlot[_retiring[n].Slot] = null;
+                _freeSlots.Push(_retiring[n].Slot);
+                _retiring.RemoveAt(n);
+            }
+        }
 
-    private float _nearness = 4f;
+        _fading.RemoveAll(picture => _now - picture.FadeStart >= FadeSeconds || _bySlot[picture.Slot] != picture);
+    }
 
-    private void Visit(Key key, Vector2 spot, in Frustum frustum, ILawnLand? land)
+    /// <summary>
+    /// Adds a tile, or the tiles it is cut into, to this frame's: cut while near; and while a tile that
+    /// is no longer to be cut has no picture but the smaller ones do, those stay until it has one.
+    /// </summary>
+    /// <param name="quiet">True if it is one of those staying: it is shown, but no picture is drawn for it.</param>
+    private void Visit(Key key, Vector2 spot, in Frustum around, ILawnLand? land, bool quiet)
     {
         Vector2 min = key.Min, max = key.Max;
-        Vector2 nearestPoint = Vector2.Clamp(spot, min, max);
-        float nearest = Vector2.Distance(spot, nearestPoint);
+        float nearest = Vector2.Distance(spot, Vector2.Clamp(spot, min, max));
         if (nearest > Farthest)
         {
             return;
@@ -352,22 +434,42 @@ internal sealed unsafe class FarTiles : IDisposable
         }
 
         Ground ground = GroundOf(key, land);
-        if (!ground.Known || !frustum.Sees(new Vector3(min.X, ground.Low - 1f, min.Y), new Vector3(max.X, ground.High + 1f, max.Y)))
+        if (!ground.Known || !around.Sees(new Vector3(min.X, ground.Low - 1f, min.Y), new Vector3(max.X, ground.High + 1f, max.Y)))
         {
             return;   // out of view (or not known yet): nothing to draw
         }
 
-        if (key.Size > 0 && nearest < _nearness * key.Side)
+        bool cut = key.Size > 0 && nearest < _nearness * key.Side;
+        bool waiting = key.Size > 0 && !cut && !_pictures.ContainsKey(key) && AnyChildPicture(key);
+        if (!cut && !waiting)
         {
-            for (int n = 0; n < 4; n++)
-            {
-                Visit(new Key(key.Size - 1, 2 * key.X + (n & 1), 2 * key.Z + (n >> 1)), spot, in frustum, land);
-            }
-
+            _leaves.Add((key, quiet));
             return;
         }
 
-        _leaves.Add(key);
+        if (waiting && !quiet)
+        {
+            // It is wanted all the same, as if in view without a picture: its own replaces those it is made from.
+            _wanted.Add((key, -2e6f + nearest));
+        }
+
+        for (int n = 0; n < 4; n++)
+        {
+            Visit(key.Child(n), spot, in around, land, quiet || waiting);
+        }
+    }
+
+    private bool AnyChildPicture(Key key)
+    {
+        for (int n = 0; n < 4; n++)
+        {
+            if (_pictures.ContainsKey(key.Child(n)))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>How high a tile's ground lies, from a few samples of the land over it (kept: the land does not change).</summary>
@@ -425,13 +527,13 @@ internal sealed unsafe class FarTiles : IDisposable
         right = Vector3.Normalize(right);
         Vector3 up = Vector3.Cross(right, forward);
 
-        // What the picture must hold: the tile's ground, up to the middle of the tallest plants on it.
+        // What the picture must hold: the tile's ground, and the tallest plants on it.
         float left = float.MaxValue, rightmost = float.MinValue, bottom = float.MaxValue, topmost = float.MinValue;
         for (int corner = 0; corner < 8; corner++)
         {
             Vector3 point = new(
                 (corner & 1) == 0 ? min.X : max.X,
-                (corner & 2) == 0 ? ground.Low - 0.05f : ground.High + 0.3f,
+                (corner & 2) == 0 ? ground.Low - 0.05f : ground.High + TallestPlants,
                 (corner & 4) == 0 ? min.Y : max.Y);
             Vector3 offset = point - eye;
             float along = Vector3.Dot(offset, forward);
@@ -457,8 +559,7 @@ internal sealed unsafe class FarTiles : IDisposable
         // The plants in front of the tile stand in front of its ground: low down, those as far in front as
         // the tallest are seen over the slant from the eye.
         Vector2 flatEye = new(eye.X, eye.Z);
-        Vector2 nearestPoint = Vector2.Clamp(flatEye, min, max);
-        float flat = MathF.Max(Vector2.Distance(flatEye, nearestPoint), 0.5f);
+        float flat = MathF.Max(Vector2.Distance(flatEye, Vector2.Clamp(flatEye, min, max)), 0.5f);
         float slant = MathF.Max((eye.Y - ground.Low) / flat, 0.02f);
         float inFront = Math.Clamp(SeenThrough / slant, 0.5f, 1.5f * key.Side);
         Vector2 toEye = Vector2.Normalize(flatEye - 0.5f * (min + max));
@@ -486,7 +587,7 @@ internal sealed unsafe class FarTiles : IDisposable
         projection.M22 = -projection.M22;   // Vulkan's clip space has +Y pointing down
         projection.M32 = -projection.M32;
         Vector4 frustum = new(0.5f * (rightmost - left), 0.5f * (topmost - bottom), 0.5f * (left + rightmost), 0.5f * (bottom + topmost));
-        return new Job(key, eye, right, up, forward, frustum, view * projection, regionMin, regionMax);
+        return new Job(key, eye, right, up, forward, frustum, near, far, view * projection, regionMin, regionMax);
     }
 
     private static float Angle(Vector3 a, Vector3 b)
@@ -495,89 +596,179 @@ internal sealed unsafe class FarTiles : IDisposable
         return lengths > 1e-9f ? MathF.Acos(Math.Clamp(Vector3.Dot(a, b) / lengths, -1f, 1f)) : 0f;
     }
 
+    // ---- Keeping the pictures ----
+
     /// <summary>
     /// After a job's picture has been drawn into <see cref="Target"/>: makes it one colour a pixel,
-    /// compresses it, and puts it into the atlas, in the place its tile's last picture had, or a free
-    /// one (the longest unseen picture gives up its place).
+    /// compresses it, and puts it into a place of its own in the atlas, to fade in over whatever its
+    /// tile showed before (its last picture keeps its place until then).
     /// </summary>
     public void Drawn(CommandBuffer cmd, in Job job, Vector3 toSun)
     {
-        Key key = (Key)job.Tile;
-        if (!_pictures.TryGetValue(key, out Picture? picture))
+        Key key = job.Tile;
+        int slot = FreeSlot();
+        if (slot < 0)
         {
-            int slot = FreeSlot();
-            if (slot < 0)
-            {
-                return;
-            }
-
-            picture = new Picture { Key = key, Slot = slot };
-            _pictures[key] = picture;
-            _bySlot[slot] = picture;
+            return;
         }
 
-        picture.Eye = job.Eye;
-        picture.ToSun = toSun;
-        picture.ViewProjection = job.ViewProjection;
-        picture.LastShown = _frame;
+        var picture = new Picture
+        {
+            Key = key, Slot = slot, Eye = job.Eye, Forward = job.Forward, Near = job.Near, Far = job.Far, ToSun = toSun,
+            ViewProjection = job.ViewProjection, LastShown = _frame, FadeStart = _now,
+        };
+        ShownBefore(key, picture.From);
+        if (_pictures.TryGetValue(key, out Picture? last))
+        {
+            _retiring.Add((last.Slot, _now + FadeSeconds + 0.1));
+        }
 
+        _pictures[key] = picture;
+        _bySlot[slot] = picture;
+        _fading.Add(picture);
+        Store(cmd, slot, job.Near, job.Far);
+    }
+
+    /// <summary>What a tile showed, a quarter at a time: its own picture; else the larger tile's it was cut from; else the smaller ones' it is made from, where there are any.</summary>
+    private void ShownBefore(Key key, int[] from)
+    {
+        if (_pictures.TryGetValue(key, out Picture? own))
+        {
+            Array.Fill(from, own.Slot);
+            return;
+        }
+
+        for (Key larger = key.Parent; larger.Size < Sizes; larger = larger.Parent)
+        {
+            if (_pictures.TryGetValue(larger, out Picture? covering))
+            {
+                Array.Fill(from, covering.Slot);
+                return;
+            }
+        }
+
+        for (int n = 0; n < 4; n++)
+        {
+            from[n] = key.Size > 0 && _pictures.TryGetValue(key.Child(n), out Picture? part) ? part.Slot : -1;
+        }
+    }
+
+    /// <summary>A free place in the atlas: one never used or let go of, else the place of the picture unseen the longest (not one seen this frame, nor one faded from now).</summary>
+    private int FreeSlot()
+    {
+        if (_freeSlots.Count > 0)
+        {
+            return _freeSlots.Pop();
+        }
+
+        Picture? oldest = null;
+        foreach (Picture picture in _pictures.Values)
+        {
+            if (picture.LastShown < _frame && (oldest is null || picture.LastShown < oldest.LastShown) && !FadedFrom(picture.Slot))
+            {
+                oldest = picture;
+            }
+        }
+
+        if (oldest is null)
+        {
+            return -1;
+        }
+
+        _pictures.Remove(oldest.Key);
+        _bySlot[oldest.Slot] = null;
+        return oldest.Slot;
+    }
+
+    private bool FadedFrom(int slot)
+    {
+        foreach (Picture picture in _fading)
+        {
+            if (Array.IndexOf(picture.From, slot) >= 0)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Records putting the picture just drawn into its place in the atlases: averaged to one colour a
+    /// pixel, compressed, copied; and how far off each pixel's first thing is, copied beside it.
+    /// </summary>
+    private void Store(CommandBuffer cmd, int slot, float near, float far)
+    {
         Vk vk = _ctx.Vk;
-
-        // One colour a pixel.
         _drawn.Color.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        _drawn.Depth.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
         _flat.Transition(cmd, ImageLayout.General);
-        vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _pipeline);
-        DescriptorSet set = _set;
-        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _layout, 0, 1, &set, 0, (uint*)null);
-        int* constants = stackalloc int[4];
-        constants[0] = 0;
-        constants[1] = 0;
-        constants[2] = PictureWidth;
-        constants[3] = PictureHeight;
-        vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.ComputeBit, 0, 4 * sizeof(int), constants);
-        vk.CmdDispatch(cmd, PictureWidth / 8, PictureHeight / 8, 1);
 
-        Offset3D place = new(picture.Slot % AtlasColumns * PictureWidth, picture.Slot / AtlasColumns * PictureHeight, 0);
-        Extent3D size = new(PictureWidth, PictureHeight, 1);
-        if (!Compressed)
+        // (Once the last picture's depths and blocks have been copied out of their buffers.)
+        MemoryBarrier(cmd, PipelineStageFlags2.CopyBit, AccessFlags2.TransferReadBit, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderWriteBit);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _resolvePipeline);
+        DescriptorSet resolveSet = _resolveSet;
+        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _resolvePipelineLayout, 0, 1, &resolveSet, 0, (uint*)null);
+        int* constants = stackalloc int[4] { PictureWidth, PictureHeight, BitConverter.SingleToInt32Bits(near), BitConverter.SingleToInt32Bits(far) };
+        vk.CmdPushConstants(cmd, _resolvePipelineLayout, ShaderStageFlags.ComputeBit, 0, 4 * sizeof(int), constants);
+        vk.CmdDispatch(cmd, PictureWidth / 16, PictureHeight / 8, 1);
+
+        Offset3D place = new(slot % AtlasColumns * PictureWidth, slot / AtlasColumns * PictureHeight, 0);
+        Extent3D extent = new(PictureWidth, PictureHeight, 1);
+
+        // The depths, beside it.
+        MemoryBarrier(cmd, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderWriteBit, PipelineStageFlags2.CopyBit, AccessFlags2.TransferReadBit);
+        DepthAtlas.Transition(cmd, ImageLayout.TransferDstOptimal);
+        BufferImageCopy depthCopy = new()
+        {
+            ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+            ImageOffset = place,
+            ImageExtent = extent,
+        };
+        vk.CmdCopyBufferToImage(cmd, _depths.Handle, DepthAtlas.Handle, ImageLayout.TransferDstOptimal, 1, &depthCopy);
+        DepthAtlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        if (Compressed)
+        {
+            // The colours into blocks, in the buffer ...
+            _flat.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _compressPipeline);
+            DescriptorSet compressSet = _compressSet;
+            vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _compressPipelineLayout, 0, 1, &compressSet, 0, (uint*)null);
+            int* blocks = stackalloc int[2] { PictureWidth / 4, PictureHeight / 4 };
+            vk.CmdPushConstants(cmd, _compressPipelineLayout, ShaderStageFlags.ComputeBit, 0, 2 * sizeof(int), blocks);
+            vk.CmdDispatch(cmd, (uint)(PictureWidth / 4 + 7) / 8, (uint)(PictureHeight / 4 + 7) / 8, 1);
+            MemoryBarrier(cmd, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderWriteBit, PipelineStageFlags2.CopyBit, AccessFlags2.TransferReadBit);
+        }
+        else
         {
             _flat.Transition(cmd, ImageLayout.TransferSrcOptimal);
+        }
+
+        // ... and into the atlas - which the next picture's ground may look at as it is drawn, so it is
+        // ready to be read again straight after.
+        Atlas.Transition(cmd, ImageLayout.TransferDstOptimal);
+        if (Compressed)
+        {
+            BufferImageCopy copy = new()
+            {
+                ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                ImageOffset = place,
+                ImageExtent = extent,
+            };
+            vk.CmdCopyBufferToImage(cmd, _blocks.Handle, Atlas.Handle, ImageLayout.TransferDstOptimal, 1, &copy);
+        }
+        else
+        {
             ImageCopy copy = new()
             {
                 SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
                 DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
                 DstOffset = place,
-                Extent = size,
+                Extent = extent,
             };
-            Atlas.Transition(cmd, ImageLayout.TransferDstOptimal);
             vk.CmdCopyImage(cmd, _flat.Handle, ImageLayout.TransferSrcOptimal, Atlas.Handle, ImageLayout.TransferDstOptimal, 1, &copy);
-            Atlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
-            return;
         }
 
-        // Compressed, block by block, into the buffer (once the last picture's blocks have been copied out of it) ...
-        _flat.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
-        MemoryBarrier(cmd, PipelineStageFlags2.CopyBit, AccessFlags2.TransferReadBit, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderWriteBit);
-        vk.CmdBindPipeline(cmd, PipelineBindPoint.Compute, _compressPipeline);
-        DescriptorSet compressSet = _compressSet;
-        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Compute, _compressPipelineLayout, 0, 1, &compressSet, 0, (uint*)null);
-        int* blocks = stackalloc int[2];
-        blocks[0] = PictureWidth / 4;
-        blocks[1] = PictureHeight / 4;
-        vk.CmdPushConstants(cmd, _compressPipelineLayout, ShaderStageFlags.ComputeBit, 0, 2 * sizeof(int), blocks);
-        vk.CmdDispatch(cmd, (uint)(PictureWidth / 4 + 7) / 8, (uint)(PictureHeight / 4 + 7) / 8, 1);
-
-        // ... and from there into the atlas. (Which the next picture's ground may look at, as it is drawn:
-        // it is ready to be read again straight after.)
-        MemoryBarrier(cmd, PipelineStageFlags2.ComputeShaderBit, AccessFlags2.ShaderWriteBit, PipelineStageFlags2.CopyBit, AccessFlags2.TransferReadBit);
-        Atlas.Transition(cmd, ImageLayout.TransferDstOptimal);
-        BufferImageCopy toAtlas = new()
-        {
-            ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-            ImageOffset = place,
-            ImageExtent = size,
-        };
-        vk.CmdCopyBufferToImage(cmd, _blocks.Handle, Atlas.Handle, ImageLayout.TransferDstOptimal, 1, &toAtlas);
         Atlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
     }
 
@@ -595,73 +786,49 @@ internal sealed unsafe class FarTiles : IDisposable
         _ctx.Vk.CmdPipelineBarrier2(cmd, &dependency);
     }
 
-    private int FreeSlot()
-    {
-        if (_freeSlots.Count > 0)
-        {
-            return _freeSlots.Pop();
-        }
-
-        // The picture unseen the longest, unless it was seen this frame.
-        Picture? oldest = null;
-        foreach (Picture? picture in _bySlot)
-        {
-            if (picture is not null && picture.LastShown < _frame && (oldest is null || picture.LastShown < oldest.LastShown))
-            {
-                oldest = picture;
-            }
-        }
-
-        if (oldest is null)
-        {
-            return -1;
-        }
-
-        _pictures.Remove(oldest.Key);
-        _bySlot[oldest.Slot] = null;
-        return oldest.Slot;
-    }
+    // ---- Telling the GPU ----
 
     /// <summary>
-    /// After the frame's pictures: the atlas is ready to be read, and the frame slot's list says which
-    /// picture shows each tile - its own, or while it has none, that of the tile it was cut from or of
-    /// those cut from it.
+    /// After the frame's pictures: writes the frame slot's list - which picture shows each tile (its own;
+    /// while it has none, the larger tile's it was cut from, or the smaller ones' it is made from), and
+    /// for every picture where it is in the atlas and how far it has faded in, from what.
     /// </summary>
-    public void EndDrawing(CommandBuffer cmd, int frameSlot)
+    public void EndDrawing(int frameSlot)
     {
-
         Span<byte> bytes = _lists[frameSlot].Bytes;
         Span<int> table = MemoryMarshal.Cast<byte, int>(bytes[..(TableInts * sizeof(int))]);
         Span<GpuPicture> gpu = MemoryMarshal.Cast<byte, GpuPicture>(bytes[(TableInts * sizeof(int))..]);
         table.Clear();
         AnyShown = false;
-        foreach (Key key in _leaves)
+        foreach ((Key key, _) in _leaves)
         {
-            if (_pictures.TryGetValue(key, out Picture? picture))
+            if (_pictures.TryGetValue(key, out Picture? own))
             {
-                Put(table, picture);
+                Put(table, own);
                 continue;
             }
 
-            if (_pictures.TryGetValue(key.Parent, out Picture? parent))
+            bool covered = false;
+            for (Key larger = key.Parent; larger.Size < Sizes && !covered; larger = larger.Parent)
             {
-                Put(table, parent);
+                if (_pictures.TryGetValue(larger, out Picture? covering))
+                {
+                    Put(table, covering);
+                    covered = true;
+                }
             }
 
-            if (key.Size > 0)
+            for (int n = 0; n < 4 && !covered && key.Size > 0; n++)
             {
-                for (int n = 0; n < 4; n++)
+                if (_pictures.TryGetValue(key.Child(n), out Picture? part))
                 {
-                    if (_pictures.TryGetValue(new Key(key.Size - 1, 2 * key.X + (n & 1), 2 * key.Z + (n >> 1)), out Picture? child))
-                    {
-                        Put(table, child);
-                    }
+                    Put(table, part);
                 }
             }
         }
 
-        Vector2 atlas = new(AtlasColumns * PictureWidth, AtlasRows * PictureHeight);
-        for (int slot = 0; slot < MostPictures; slot++)
+        float atlasWidth = AtlasColumns * PictureWidth, atlasHeight = Capacity / AtlasColumns * PictureHeight;
+        for (int slot = 0; slot < Capacity; slot++)
         {
             Picture? picture = _bySlot[slot];
             if (picture is null)
@@ -670,12 +837,17 @@ internal sealed unsafe class FarTiles : IDisposable
                 continue;
             }
 
-            Vector2 first = new(slot % AtlasColumns * PictureWidth + 0.5f, slot / AtlasColumns * PictureHeight + 0.5f);
             gpu[slot] = new GpuPicture
             {
                 ViewProjection = picture.ViewProjection,
-                Place = new Vector4(first.X / atlas.X, first.Y / atlas.Y, (PictureWidth - 1) / atlas.X, (PictureHeight - 1) / atlas.Y),
+                Place = new Vector4(
+                    (slot % AtlasColumns * PictureWidth + 0.5f) / atlasWidth, (slot / AtlasColumns * PictureHeight + 0.5f) / atlasHeight,
+                    (PictureWidth - 1) / atlasWidth, (PictureHeight - 1) / atlasHeight),
                 Size = picture.Key.Size, X = picture.Key.X, Z = picture.Key.Z,
+                From0 = picture.From[0] + 1, From1 = picture.From[1] + 1, From2 = picture.From[2] + 1, From3 = picture.From[3] + 1,
+                Fade = new Vector4(Math.Clamp((float)((_now - picture.FadeStart) / FadeSeconds), 0f, 1f), 0f, 0f, 0f),
+                Eye = new Vector4(picture.Eye, picture.Near),
+                Forward = new Vector4(picture.Forward, picture.Far),
             };
         }
     }
@@ -691,64 +863,17 @@ internal sealed unsafe class FarTiles : IDisposable
         }
     }
 
-    /// <summary>
-    /// If the environment variable SMARTCORE_FAR_ATLAS names a file, writes the atlas there as a picture
-    /// (each picture as the light it sends back for each of the light on level ground, as kept), with
-    /// a list of which tile each is beside it - to look at what the far ground is shown from.
-    /// </summary>
-    public void WriteIfAsked()
-    {
-        if (Environment.GetEnvironmentVariable("SMARTCORE_FAR_ATLAS") is not { Length: > 0 } path || Compressed)
-        {
-            return;   // (only an uncompressed atlas: SMARTCORE_FAR_UNCOMPRESSED)
-        }
-
-        int width = AtlasColumns * PictureWidth, height = AtlasRows * PictureHeight;
-        using var buffer = new GpuBuffer(_ctx, (ulong)(width * height * 8), BufferUsageFlags.TransferDstBit);
-        CommandBuffer cmd = _ctx.BeginImmediate();
-        Atlas.Transition(cmd, ImageLayout.TransferSrcOptimal);
-        BufferImageCopy copy = new()
-        {
-            ImageSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
-            ImageExtent = new Extent3D((uint)width, (uint)height, 1),
-        };
-        _ctx.Vk.CmdCopyImageToBuffer(cmd, Atlas.Handle, ImageLayout.TransferSrcOptimal, buffer.Handle, 1, &copy);
-        Atlas.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
-        _ctx.SubmitImmediate(cmd);
-
-        ReadOnlySpan<Half> texels = MemoryMarshal.Cast<byte, Half>(buffer.Bytes);
-        byte[] rgba = new byte[width * height * 4];
-        for (int n = 0; n < width * height; n++)
-        {
-            for (int c = 0; c < 3; c++)
-            {
-                rgba[4 * n + c] = (byte)Math.Clamp((int)(255f * MathF.Pow(Math.Max((float)texels[4 * n + c], 0f), 1f / 2.2f)), 0, 255);
-            }
-
-            rgba[4 * n + 3] = 255;
-        }
-
-        SmartEngine.PngWriter.WriteRgba(path, rgba, width, height);
-        using var list = new StreamWriter(Path.ChangeExtension(path, ".txt"));
-        foreach (Picture? picture in _bySlot)
-        {
-            if (picture is not null)
-            {
-                list.WriteLine($"{picture.Slot} size {picture.Key.Size} tile {picture.Key.X},{picture.Key.Z} eye {picture.Eye}");
-            }
-        }
-    }
-
     public void Dispose()
     {
-        WriteIfAsked();
-        _ctx.Vk.DestroyPipeline(_ctx.Device, _pipeline, null);
-        _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _layout, null);
-        _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _setLayout, null);
-        _ctx.Vk.DestroyPipeline(_ctx.Device, _compressPipeline, null);
-        _ctx.Vk.DestroyPipelineLayout(_ctx.Device, _compressPipelineLayout, null);
-        _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, _compressLayout, null);
+        Vk vk = _ctx.Vk;
+        vk.DestroyPipeline(_ctx.Device, _resolvePipeline, null);
+        vk.DestroyPipelineLayout(_ctx.Device, _resolvePipelineLayout, null);
+        vk.DestroyDescriptorSetLayout(_ctx.Device, _resolveLayout, null);
+        vk.DestroyPipeline(_ctx.Device, _compressPipeline, null);
+        vk.DestroyPipelineLayout(_ctx.Device, _compressPipelineLayout, null);
+        vk.DestroyDescriptorSetLayout(_ctx.Device, _compressLayout, null);
         _blocks.Dispose();
+        _depths.Dispose();
         _flat.Dispose();
         foreach (GpuBuffer list in _lists)
         {
@@ -756,6 +881,7 @@ internal sealed unsafe class FarTiles : IDisposable
         }
 
         _drawn.Dispose();
+        DepthAtlas.Dispose();
         Atlas.Dispose();
     }
 }

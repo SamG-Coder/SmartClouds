@@ -21,9 +21,13 @@ public sealed class SceneTargets : IDisposable
     public GpuImage Color { get; private set; }
     public GpuImage Depth { get; private set; }
 
-    public SceneTargets(VulkanContext ctx, Extent2D extent, SampleCountFlags samples)
+    private readonly bool _sampledDepth;
+
+    /// <param name="sampledDepth">True if shaders read the depth afterwards (it must then be kept: see <see cref="SceneTarget.Begin"/>).</param>
+    public SceneTargets(VulkanContext ctx, Extent2D extent, SampleCountFlags samples, bool sampledDepth = false)
     {
         _ctx = ctx;
+        _sampledDepth = sampledDepth;
         Samples = samples;
         Extent = extent;
         (Color, Depth) = Create(extent);
@@ -43,7 +47,7 @@ public sealed class SceneTargets : IDisposable
         Extent3D size = new(extent.Width, extent.Height, 1);
         return (
             new GpuImage(_ctx, size, ColorFormat, ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.SampledBit, Samples),
-            new GpuImage(_ctx, size, DepthFormat, ImageUsageFlags.DepthStencilAttachmentBit, Samples));
+            new GpuImage(_ctx, size, DepthFormat, ImageUsageFlags.DepthStencilAttachmentBit | (_sampledDepth ? ImageUsageFlags.SampledBit : 0), Samples));
     }
 
     public void Dispose()

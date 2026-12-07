@@ -23,6 +23,7 @@ const float HAZE_DISTANCE = 6000.0;
 
 // On land the far hills and mountains are seen through more air than the flat lawn ever is: on a
 // clear day a range 20 km off is still a range, bluer and paler, not the sky. (Judged, not measured.)
+// What they fade into is the sky without its clouds (daylight.glsl, clearSkyIn): the clouds are behind them.
 const float LAND_HAZE_DISTANCE = 16000.0;
 
 // ---- Following a ray over the land ----
@@ -45,11 +46,18 @@ float surfaceAt(vec2 xz)
     return land.x + land.y;
 }
 
-// How far along a ray (from 'eye', 'direction' of length 1) it first meets the land's surface.
-bool followRay(vec3 eye, vec3 direction, out float along)
+// How far the plants on the far tiles may stand over the ground (m): a ray passing nearer than this
+// over a far ridge may meet them (FarTiles.TallestPlants).
+const float FAR_PLANTS = 0.6;
+
+// How far along a ray (from 'eye', 'direction' of length 1) it first meets the land's surface; and,
+// past where the far tiles start, how near it passes over the land (m), and where.
+bool followRay(vec3 eye, vec3 direction, out float along, out float nearestAlong, out float nearestGap)
 {
     float highest = frame.land.w + 1.0;
     along = 0.0;
+    nearestAlong = 0.0;
+    nearestGap = 1e9;
     float gap = eye.y - surfaceAt(eye.xz);
     if (gap < 0.0)
     {
@@ -102,6 +110,12 @@ bool followRay(vec3 eye, vec3 direction, out float along)
 
         along = next;
         gap = nextGap;
+        if (gap < nearestGap && along >= frame.farTiles.x)
+        {
+            nearestGap = gap;
+            nearestAlong = along;
+        }
+
         if (along > FARTHEST || (there.y > highest && direction.y >= 0.0))
         {
             return false;
@@ -203,10 +217,17 @@ void main()
 
     bool lawnDrawn = frame.groundLight.w > 0.5;
     float viewDistance;
+    float nearestAlong = 0.0, nearestGap = 1e9;
     bool found;
     if (landShaped())
     {
-        found = lawnDrawn && followRay(eye, direction, viewDistance);
+        found = lawnDrawn && followRay(eye, direction, viewDistance, nearestAlong, nearestGap);
+
+        // (A far tile's picture holds its tile and what stands in front of it: no further than its far distance.)
+        if (found && picture && viewDistance * dot(direction, frame.cameraForward.xyz) > frame.farTiles.x)
+        {
+            found = false;
+        }
     }
     else
     {
@@ -220,16 +241,30 @@ void main()
     swatchDx = dFdx(probe.xz);
     swatchDy = dFdy(probe.xz);
 
+    bool farTiles = !picture && frame.farTiles.w > 0.0;
     if (!found)
     {
+        // Passing just over a far ridge, the ray may meet the plants standing on it, against the sky.
+        vec3 plants;
+        float t = nearestAlong;
+        float shown = farTiles && landShaped() && nearestGap < FAR_PLANTS ? farGroundAt(eye, direction, false, t, plants) : 0.0;
+        if (shown > 0.0)
+        {
+            float clear = exp(-t / LAND_HAZE_DISTANCE);
+            outColour = vec4(mix(sky, mix(clearSkyIn(direction), plants, clear), shown), 1.0);
+            vec4 at = frame.viewProjection * vec4(eye + direction * t, 1.0);
+            gl_FragDepth = clamp(at.z / at.w, 0.0, 1.0);
+            return;
+        }
+
         outColour = vec4(sky, 1.0);
         gl_FragDepth = 1.0;
         return;
     }
 
     vec3 position = eye + direction * viewDistance;
-    vec3 colour;
-    bool farTile = !picture && frame.farTiles.w > 0.5 && viewDistance >= frame.farTiles.x;
+    vec3 colour = vec3(0.0);
+    bool farTile = farTiles && viewDistance >= frame.farTiles.x;
     if (landShaped())
     {
         vec2 land = landAt(position.xz);
@@ -242,10 +277,19 @@ void main()
         {
             vec3 up = groundNormal(position.xz);
             float steepness = max(dot(-direction, up), 0.02);
-            vec3 seen = position - direction * (0.5 * cover.grass.height / steepness);
-            if (!(farTile && farGroundAt(seen, colour)))
+            float t = viewDistance;
+            float shown = farTile ? farGroundAt(eye, direction, true, t, colour) : 0.0;
+            if (shown < 1.0)
             {
-                colour = shadeGround(position, viewDistance, steepness, up, cover);
+                vec3 own = shadeGround(position, viewDistance, steepness, up, cover);
+                colour = shown > 0.0 ? mix(own, colour, shown) : own;
+            }
+
+            // (Where the ray meets the plants, in front of the ground.)
+            if (shown > 0.0)
+            {
+                viewDistance = t;
+                position = eye + direction * t;
             }
         }
     }
@@ -253,17 +297,25 @@ void main()
     {
         position.y = 0.0;
         Cover cover = settingsCover();
-        float steepness = max(-direction.y, 0.02);
-        vec3 seen = position - direction * (0.5 * cover.grass.height / steepness);
-        if (!(farTile && farGroundAt(seen, colour)))
+        float t = viewDistance;
+        float shown = farTile ? farGroundAt(eye, direction, true, t, colour) : 0.0;
+        if (shown < 1.0)
         {
-            colour = shadeGround(position, viewDistance, -direction.y, vec3(0.0, 1.0, 0.0), cover);
+            vec3 own = shadeGround(position, viewDistance, -direction.y, vec3(0.0, 1.0, 0.0), cover);
+            colour = shown > 0.0 ? mix(own, colour, shown) : own;
+        }
+
+        if (shown > 0.0)
+        {
+            viewDistance = t;
+            position = eye + direction * t;
         }
     }
 
     // (A far tile's picture is drawn without the air: it is put on where the picture is shown.)
     float clear = picture ? 1.0 : exp(-viewDistance / (landShaped() ? LAND_HAZE_DISTANCE : HAZE_DISTANCE));
-    outColour = vec4(mix(sky, colour, clear), 1.0);
+    vec3 air = landShaped() ? clearSkyIn(direction) : sky;
+    outColour = vec4(mix(air, colour, clear), 1.0);
 
     // The blades are depth tested against the ground they stand on. On the paved strip the
     // lawn's ground is drawn as far away as can be, so that whatever lies there - below the

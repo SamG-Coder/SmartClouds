@@ -10,7 +10,7 @@ using SmartGrass.Rendering.Resources;
 namespace SmartGrass;
 
 /// <summary>
-/// The sky as the lawn needs it: three images that whoever draws the sky hands over each frame
+/// The sky as the lawn needs it: four images that whoever draws the sky hands over each frame
 /// (described in <c>Shaders/include/daylight.glsl</c>). The lawn knows nothing else about the sky.
 /// </summary>
 /// <param name="Image">The sky as the camera sees it: radiance for every pixel of the screen.</param>
@@ -18,8 +18,9 @@ namespace SmartGrass;
 /// <param name="SkyOnGround">Top-down map of the light arriving on the ground from the rest of the sky.</param>
 /// <param name="LightCentre">World position (x, z) of the middle of the two maps, in metres.</param>
 /// <param name="LightSize">Length of the maps' side in metres.</param>
+/// <param name="ClearSky">The sky without its clouds, by direction (daylight.glsl, clearSkyIn): what far land fades into through the air.</param>
 public readonly record struct SkyOverLawn(
-    GpuImage Image, GpuImage SunOnGround, GpuImage SkyOnGround, Vector2 LightCentre, float LightSize);
+    GpuImage Image, GpuImage SunOnGround, GpuImage SkyOnGround, Vector2 LightCentre, float LightSize, GpuImage ClearSky);
 
 /// <summary>
 /// The lawn as a module: starts the scene with the ground and everything growing on it, in front
@@ -61,6 +62,7 @@ public sealed class LawnRenderer : IDisposable
     private readonly SkyInputs _sky;
     private readonly ShadowPass _shadowPass;
     private readonly ScenePass _scenePass;
+    private readonly ScenePass _farScenePass;
 
     /// <param name="samples">Samples per pixel of the scene the lawn will be drawn into.</param>
     /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>): what keeps the sun off the lawn besides the lawn itself.</param>
@@ -96,7 +98,7 @@ public sealed class LawnRenderer : IDisposable
         _lawnMapPass = new LawnMapPass(ctx, frameLayout, _noise);
         _field = new GrassField(ctx, fullDetail, fullReach);
         _swatches = new GroundSwatches(ctx, samples);
-        _far = new FarTiles(ctx, samples);
+        _far = new FarTiles(ctx, FarTiles.Samples(samples));
         _farOn = farTiles && !fullDetail;
         _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field, workedGround, landHeights, landCovers, _swatches.Image, _far);
 
@@ -117,6 +119,7 @@ public sealed class LawnRenderer : IDisposable
         }
 
         _farShadowPass = new ShadowPass(ctx, frameLayout, _farLawn, shadeMap, FarTiles.ShadowMapSize);
+        _farScenePass = new ScenePass(ctx, frameLayout, _farLawn, _farShadowPass.SampleLayout, _sky.Layout, FarTiles.Samples(samples));
     }
 
     /// <summary>Points the lawn at the sky's images again after they were recreated (a resize). The device must be idle.</summary>
@@ -237,7 +240,7 @@ public sealed class LawnRenderer : IDisposable
         {
             DrawFarTiles(in frame, in uniforms, camera, toSun, paved, patches, LawnCover.Of(lawn), time);
             timer?.Mark(cmd, "far tiles");
-            uniforms.FarTiles = new Vector4(FarTiles.Start, FarTiles.Smallest, FarTiles.Sizes, _far.AnyShown ? 1f : 0f);
+            uniforms.FarTiles = new Vector4(FarTiles.Start, FarTiles.Smallest, FarTiles.Sizes, _far.AnyShown ? FarTiles.Farthest : 0f);
             frameSet = _uniforms.Write(frame.Slot, in uniforms);
         }
 
@@ -247,19 +250,22 @@ public sealed class LawnRenderer : IDisposable
 
     /// <summary>
     /// Draws the far tiles' pictures that are due this frame (FarTiles.Plan), as many as the budget
-    /// allows: each with the lawn's own passes - its shadows, then its ground and blades - from the eye,
-    /// its view fitted round the tile, and puts it into the atlas.
+    /// allows: each with the lawn's own passes - its shadows where it has any, then its ground and blades -
+    /// from the eye, its view fitted round the tile, lit and shaded as the lawn near is where it looks as
+    /// far; and puts it into the atlas.
     /// </summary>
     private void DrawFarTiles(
         in Frame frame, in FrameUniforms live, Camera camera, Vector3 toSun, ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches,
         PackedCover flatCover, float time)
     {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
         CommandBuffer cmd = frame.CommandBuffer;
         Matrix4x4 viewProjection = live.ViewProjection;
 
-        // A wider view round the camera's, whose tiles are drawn when there is time, before they are turned to.
+        // A wider view round the camera's, half as wide again each way, whose tiles are drawn when there
+        // is time, before they are turned to.
         float aspect = live.CameraRight.W / live.CameraUp.W;
-        Matrix4x4 aroundProjection = Matrix4x4.CreatePerspectiveFieldOfView(MathF.Min(camera.FovY * 1.4f, 2.8f), aspect * 1.4f, Camera.NearPlane, Camera.FarPlane);
+        Matrix4x4 aroundProjection = Matrix4x4.CreatePerspectiveFieldOfView(MathF.Min(camera.FovY * 1.4f, 2.8f), aspect * 2f, Camera.NearPlane, Camera.FarPlane);
         aroundProjection.M22 = -aroundProjection.M22;
         Matrix4x4 aroundView = Matrix4x4.CreateLookAt(camera.Position, camera.Position + camera.Forward, camera.Up) * aroundProjection;
         _far.Plan(camera.Position, in viewProjection, in aroundView, live.Timing.Z, toSun, _land, _farJobs);
@@ -293,27 +299,43 @@ public sealed class LawnRenderer : IDisposable
             uniforms.CameraForward = new Vector4(job.Forward, 0f);
             uniforms.Resolution = new Vector4(FarTiles.PictureWidth, FarTiles.PictureHeight, 1f / FarTiles.PictureWidth, 1f / FarTiles.PictureHeight);
             uniforms.Timing = new Vector4(time, 0f, 2f * job.Frustum.X / FarTiles.PictureWidth, live.Timing.W);
-            // Lit as the lawn near is where it looks as far: shadows from the map near, past it what they come to on average.
-            uniforms.Shadow = FarTiles.FullShadows
-                ? new Vector4(1f / FarTiles.ShadowMapSize, 1e9f, 2e9f, 0f)
-                : new Vector4(1f / FarTiles.ShadowMapSize, GrassField.ShadowFadeStart, GrassField.ShadowEnd, 0f);
+            // Shadows from the picture's own map all through, as the lawn near has them.
+            uniforms.Shadow = new Vector4(1f / FarTiles.ShadowMapSize, 1e9f, 2e9f, 0f);
             uniforms.Detail = new Vector4(1e9f, 2e9f, GrassLayer.Thatch.FadeStart, GrassLayer.Thatch.FadeEnd);
             uniforms.Capture = new Vector4(1f, job.Frustum.Z, job.Frustum.W, detailScale);
-            uniforms.FarTiles = new Vector4(FarTiles.ThinnestAt, 0f, 0f, 0f);
+            uniforms.FarTiles = new Vector4(job.Far, 0f, 0f, 0f);
 
             DescriptorSet frameSet = _farUniforms[drawn].Write(frame.Slot, in uniforms);
-            _farShadowPass.Record(cmd, frameSet, lawnSet, lists.ShadowCasters, Fades.GrassToTheEnd, shadowTexel);
-            _scenePass.Record(cmd, frameSet, lawnSet, _farShadowPass.SampleSet, _sky.Set, _far.Target, lists.View, Fades.GrassToTheEnd, othersFollow: false);
+            if (lists.Shadows)
+            {
+                _farShadowPass.Record(cmd, frameSet, lawnSet, lists.ShadowCasters, Fades.GrassToTheEnd, shadowTexel);
+            }
+
+            // (Its depth is kept: the picture is kept in three dimensions.)
+            _farScenePass.Record(cmd, frameSet, lawnSet, _farShadowPass.SampleSet, _sky.Set, _far.Target, lists.View, Fades.GrassToTheEnd, othersFollow: true);
             _far.Drawn(cmd, in job, toSun);
             drawn++;
         }
 
-        FarDrawnLastFrame = drawn;
-        _far.EndDrawing(cmd, frame.Slot);
+        _far.EndDrawing(frame.Slot);
+        _farDrawn += drawn;
+        _farFrames++;
+        _farCpu += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    /// <summary>How many far tiles' pictures were drawn in the last frame.</summary>
-    public int FarDrawnLastFrame { get; private set; }
+    private long _farDrawn, _farFrames;
+    private double _farCpu;
+
+    /// <summary>The far tiles since the last report: how many pictures were drawn a frame, and the processor's time on them; then starts again.</summary>
+    public string FarTilesReport()
+    {
+        string report = _farFrames == 0
+            ? "far tiles: none"
+            : $"far tiles: {(double)_farDrawn / _farFrames:0.00} pictures a frame, CPU {_farCpu / _farFrames:0.00} ms a frame; tiles {_far.Counts.Tiles}, in view {_far.Counts.InView}, pictures kept {_far.Counts.Kept} of {_far.Capacity}";
+        _farDrawn = _farFrames = 0;
+        _farCpu = 0;
+        return report;
+    }
 
     /// <summary>
     /// Makes the next of the ground swatches (GroundSwatches), until all are made: draws a square of one
@@ -401,6 +423,7 @@ public sealed class LawnRenderer : IDisposable
         _bakeLawn.Dispose();
         _bakeField.Dispose();
         _swatches.Dispose();
+        _farScenePass.Dispose();
         _scenePass.Dispose();
         _shadowPass.Dispose();
         _sky.Dispose();

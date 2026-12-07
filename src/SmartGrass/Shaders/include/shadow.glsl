@@ -36,10 +36,7 @@ float sunVisibility(vec3 position, float heightInCanopy)
     lit *= 0.25;
 
     // The map only reaches so far; beyond it, fade to what a point at this height gets on average.
-    // (In a far tile's picture, where it looks that far on the screen: see frame.capture.w.)
-    float away = distance(position, frame.cameraPosition.xyz);
-    away = frame.capture.x > 0.5 ? min(away * frame.capture.w, frame.farTiles.x) : away;
-    float fade = smoothstep(frame.shadow.y, frame.shadow.z, away);
+    float fade = smoothstep(frame.shadow.y, frame.shadow.z, distanceForDetail(distance(position, frame.cameraPosition.xyz)));
     float low = FAR_SUN_LOW * smoothstep(0.0, 0.7, frame.sunDirection.y);
     float pastPlants = mix(lit, mix(low, 1.0, saturate(heightInCanopy)), fade);
 
