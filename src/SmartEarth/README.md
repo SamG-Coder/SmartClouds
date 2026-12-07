@@ -51,16 +51,29 @@ ground and the pack are kept in files beside the plan's and are there again next
 ## How it is made
 
 **The ground** ([Ground/Earth.cs](Ground/Earth.cs)) is kept as what differs from level lawn, on a
-grid of points 5 cm apart: how far the surface has gone up or down, how much lawn is left, how
-loose the earth lies and which earth shows. The grid is in squares of 64 by 64 points and a square
-exists only once something in it has changed. Every tool takes a patch of the grid out, works on
-it and puts it back: `Dig` takes a smooth hollow and lets the sides fall in, `Drop` puts down a
-mound and lets it run out, `Rake` passes earth from each point to its neighbours and takes the
-lawn off. A spadeful costs about 0.1 ms, tipping one out about 1 ms.
+grid of points 5 cm apart: how far the surface has gone up or down (to a tenth of a millimetre),
+how much lawn is left, how loose the earth lies and which earth shows. The grid is in squares of
+64 by 64 points - 20 KB each - and a square exists only once something in it has changed. Every
+tool takes a patch of the grid out, works on it and puts it back: `Dig` takes a smooth hollow and
+lets the sides fall in, `Drop` puts down a mound and lets it run out, `Rake` passes earth from each
+point to its neighbours and takes the lawn off.
+
+It is built to be worked every frame and to grow large:
+
+- **A tool costs the same however much ground has been worked, and makes no garbage.** There is
+  one patch, used over and over; the squares it lies over are looked up once, not once a point;
+  earth is only followed where it is on the move; and whether ground is paved is only asked of the
+  points a tool comes to. A spadeful dug is about 0.05 ms, one tipped out 0.1 to 0.3 ms, a frame
+  of raking 0.02 ms.
+- **Writing it out costs what changed.** Each square is packed on its own and its packing kept
+  until the square changes, so writing the ground again after a spadeful packs one or two squares;
+  the file itself is written by another thread, beside the old one and then in its place. Reading
+  unpacks the squares on all the processors there are: 6,000 squares - a town's worth - in 70 ms.
 
 **The picture of the ground** ([Rendering/EarthMap.cs](Rendering/EarthMap.cs)) is the same grid on
 the GPU for 50 m round the camera: a texture that wraps, so nothing in it moves as the camera
-walks, into which only the squares that changed or came into reach are copied. The lawn is handed
+walks, into which only the squares that changed or came into reach are copied - a frame in which
+neither happened costs nothing there. The lawn is handed
 this picture and nothing else (`WorkedGround` in Smart Grass): where it says the lawn is not whole,
 blades go one by one and the lawn's own ground is left out.
 

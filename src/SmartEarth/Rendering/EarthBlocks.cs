@@ -61,13 +61,12 @@ internal sealed class EarthBlocks : IDisposable
     }
 
     private readonly GpuBuffer[] _buffers = new GpuBuffer[FrameLoop.SlotCount];
-    private readonly List<Block> _view = [];
+    private readonly List<Block>[] _view = [[], [], [], [], []];   // the blocks the camera sees, a list to each size
     private readonly List<Block> _shade = [];
+    private readonly (uint First, uint Count)[] _sized = new (uint, uint)[Levels];
 
     /// <summary>The blocks the camera sees: the first of them in the list, and how many. They are in order of size, the smallest first.</summary>
     public (uint First, uint Count) View { get; private set; }
-
-    private readonly (uint First, uint Count)[] _sized = new (uint, uint)[Levels];
 
     /// <summary>Those of the blocks the camera sees that are of one size (0 for the smallest).</summary>
     public (uint First, uint Count) Sized(int level) => _sized[level];
@@ -95,50 +94,43 @@ internal sealed class EarthBlocks : IDisposable
     }
 
     /// <summary>Lists the blocks for a camera and writes them to the frame slot's buffer.</summary>
-    /// <param name="map">The picture of the ground as the GPU has it: only what is in it is drawn.</param>
-    public void Select(int frameSlot, Earth earth, EarthMap map, Vector3 eye, in Matrix4x4 viewProjection)
+    /// <param name="map">The picture of the ground as the GPU has it: only the squares in it are drawn.</param>
+    public void Select(int frameSlot, EarthMap map, Vector3 eye, in Matrix4x4 viewProjection)
     {
-        _view.Clear();
-        _shade.Clear();
-        if (map.Any)
+        foreach (List<Block> blocks in _view)
         {
-            var frustum = new Frustum(in viewProjection);
-            Vector2 spot = new(eye.X, eye.Z);
-            (int firstX, int firstZ) = EarthMap.FirstChunk(spot);
-            for (int z = firstZ; z < firstZ + EarthMap.ChunksAcross; z++)
-            {
-                for (int x = firstX; x < firstX + EarthMap.ChunksAcross; x++)
-                {
-                    if (!earth.TryGetChunk((x, z), out Earth.Chunk chunk) || !map.Holds((x, z), out float low, out float high))
-                    {
-                        continue;
-                    }
+            blocks.Clear();
+        }
 
-                    var node = new Node(chunk.Worked, x * Earth.BlocksAcross, z * Earth.BlocksAcross, low - 0.05f, high + 0.08f);
-                    Visit(in node, 0, 0, Levels - 1, eye, in frustum);
-                    if (high - low > ShadeRelief)
-                    {
-                        CastShade(in node, spot);
-                    }
-                }
+        _shade.Clear();
+        var frustum = new Frustum(in viewProjection);
+        Vector2 spot = new(eye.X, eye.Z);
+        foreach (EarthMap.Square square in map.Squares)
+        {
+            var node = new Node(
+                square.Chunk.Worked, square.Chunk.X * Earth.BlocksAcross, square.Chunk.Z * Earth.BlocksAcross, square.Low - 0.05f, square.High + 0.08f);
+            Visit(in node, 0, 0, Levels - 1, eye, in frustum);
+            if (square.High - square.Low > ShadeRelief)
+            {
+                CastShade(in node, spot);
             }
         }
 
-        // In order of size, so that whoever draws something on blocks of one size only finds them together.
-        _view.Sort(static (one, other) => one.Level.CompareTo(other.Level));
-        int view = Math.Min(_view.Count, Capacity), shade = Math.Min(_shade.Count, Capacity - view);
-        Array.Clear(_sized);
-        for (int n = 0; n < view; n++)
+        // Into the buffer in order of size, so that whoever draws something on blocks of one size only finds them together.
+        Span<Block> list = MemoryMarshal.Cast<byte, Block>(_buffers[frameSlot].Bytes);
+        int written = 0;
+        for (int level = 0; level < Levels; level++)
         {
-            int level = (int)_view[n].Level;
-            _sized[level] = (_sized[level].Count == 0 ? (uint)n : _sized[level].First, _sized[level].Count + 1);
+            int count = Math.Min(_view[level].Count, Capacity - written);
+            CollectionsMarshal.AsSpan(_view[level])[..count].CopyTo(list[written..]);
+            _sized[level] = ((uint)written, (uint)count);
+            written += count;
         }
 
-        Span<Block> list = MemoryMarshal.Cast<byte, Block>(_buffers[frameSlot].Bytes);
-        CollectionsMarshal.AsSpan(_view)[..view].CopyTo(list);
-        CollectionsMarshal.AsSpan(_shade)[..shade].CopyTo(list[view..]);
-        View = (0, (uint)view);
-        Shade = ((uint)view, (uint)shade);
+        int shade = Math.Min(_shade.Count, Capacity - written);
+        CollectionsMarshal.AsSpan(_shade)[..shade].CopyTo(list[written..]);
+        View = (0, (uint)written);
+        Shade = ((uint)written, (uint)shade);
     }
 
     /// <summary>A square of the ground's grid while it is being cut into blocks.</summary>
@@ -199,7 +191,7 @@ internal sealed class EarthBlocks : IDisposable
             return;
         }
 
-        _view.Add(new Block { X = corner.X, Z = corner.Y, Size = size, Level = level });
+        _view[level].Add(new Block { X = corner.X, Z = corner.Y, Size = size, Level = level });
     }
 
     /// <summary>Lists what of a square casts shade: its parts of one size, wherever the camera looks.</summary>

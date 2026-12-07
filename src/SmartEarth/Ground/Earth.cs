@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Numerics;
+using System.Runtime.InteropServices;
 
 namespace SmartEarth.Ground;
 
@@ -40,6 +41,11 @@ public readonly record struct EarthSample(float Height, float Cover, float Loose
 /// only moves it (<see cref="Rake"/>). Heaps and the sides of holes settle to the slope loose
 /// earth will stand at, which is what makes them look like earth and not like a drawing of it.
 /// </para>
+/// <para>
+/// It is meant to be worked every frame and to grow large: a tool makes no garbage and costs the
+/// same however much ground has been worked, a square is 20 KB, and writing the ground out again
+/// costs only what has changed since it was last written (<see cref="Record"/>).
+/// </para>
 /// </summary>
 public sealed class Earth
 {
@@ -67,12 +73,20 @@ public sealed class Earth
     /// <summary>How loose a rake leaves the top of the earth, however often it goes over it.</summary>
     private const float RakedLoose = 0.28f;
 
-    internal sealed class Chunk
+    /// <summary>What one step of a kept height is worth (m): heights are kept to a tenth of a millimetre.</summary>
+    internal const float HeightUnit = 0.0001f;
+
+    /// <summary>One square of the grid: what differs from level lawn at each of its points. 20 KB.</summary>
+    internal sealed class Chunk(int x, int z)
     {
-        public readonly float[] Height = new float[ChunkSamples * ChunkSamples];
-        public readonly byte[] Cover = new byte[ChunkSamples * ChunkSamples];
-        public readonly byte[] Loose = new byte[ChunkSamples * ChunkSamples];
-        public readonly byte[] Gravel = new byte[ChunkSamples * ChunkSamples];
+        /// <summary>Which square it is.</summary>
+        public readonly int X = x, Z = z;
+
+        /// <summary>How far the surface is above the ground as it was, in steps of <see cref="HeightUnit"/>.</summary>
+        public readonly short[] Height = new short[ChunkSamples * ChunkSamples];
+
+        /// <summary>How much lawn is left, how loose the earth lies and how gravelly it is: each 0 to 255.</summary>
+        public readonly byte[] Cover = Filled(255), Loose = new byte[ChunkSamples * ChunkSamples], Gravel = new byte[ChunkSamples * ChunkSamples];
 
         /// <summary>
         /// Which parts of the square have anything to draw: a bit for each <see cref="BlockSamples"/> by
@@ -80,14 +94,30 @@ public sealed class Earth
         /// </summary>
         public readonly ushort[] Worked = new ushort[BlocksAcross];
 
-        public Chunk() => Array.Fill(Cover, (byte)255);
+        /// <summary>The square as it is written out, kept for as long as the square does not change.</summary>
+        public byte[]? Packed;
+
+        /// <summary>True while the square is on the list of those that have changed.</summary>
+        public bool Listed;
+
+        private static byte[] Filled(byte with)
+        {
+            byte[] bytes = new byte[ChunkSamples * ChunkSamples];
+            Array.Fill(bytes, with);
+            return bytes;
+        }
     }
 
     /// <summary>Points along the side of the smallest part of a square that is drawn or left out as a whole, and how many such parts a square is across.</summary>
     internal const int BlockSamples = 4, BlocksAcross = ChunkSamples / BlockSamples;
 
     private readonly Dictionary<(int X, int Z), Chunk> _chunks = [];
-    private readonly HashSet<(int X, int Z)> _changed = [];
+    private List<Chunk> _changed = [], _taken = [];
+    private readonly Patch _patch = new();
+
+    // The square asked for last, and what was found: nearly every question is about the same square as the one before.
+    private (int X, int Z) _lastKey = (int.MinValue, int.MinValue);
+    private Chunk? _last;
 
     /// <summary>Goes up every time the ground changes.</summary>
     public int Version { get; private set; }
@@ -97,22 +127,62 @@ public sealed class Earth
 
     /// <summary>
     /// Says of a spot whether the ground there cannot be worked: under a road, a path, the slab of
-    /// a house. Nothing is dug out of such ground, and nothing settles onto it.
+    /// a house. Nothing is dug out of such ground, and nothing settles onto it. (It is asked of
+    /// every point a tool reaches, a thousand or so at a time: it should be quick.)
     /// </summary>
     public Func<Vector2, bool>? Fixed { get; set; }
 
-    /// <summary>The squares in which something has changed since this was last asked, and forgets them.</summary>
-    public (int X, int Z)[] TakeChanged()
+    /// <summary>The squares in which something has changed since this was last asked. The list is good until it is asked again.</summary>
+    internal ReadOnlySpan<Chunk> TakeChanged()
     {
-        (int, int)[] changed = [.. _changed];
+        (_changed, _taken) = (_taken, _changed);
         _changed.Clear();
-        return changed;
+        foreach (Chunk chunk in _taken)
+        {
+            chunk.Listed = false;
+        }
+
+        return CollectionsMarshal.AsSpan(_taken);
     }
 
     /// <summary>Every square that has anything in it.</summary>
     public IEnumerable<(int X, int Z)> Chunks => _chunks.Keys;
 
     internal bool TryGetChunk((int X, int Z) at, out Chunk chunk) => _chunks.TryGetValue(at, out chunk!);
+
+    /// <summary>The square with these numbers, or null if nothing in it has changed.</summary>
+    private Chunk? Find(int x, int z)
+    {
+        if (_lastKey != (x, z))
+        {
+            _lastKey = (x, z);
+            _chunks.TryGetValue(_lastKey, out _last);
+        }
+
+        return _last;
+    }
+
+    /// <summary>The square with these numbers, made if it was not there.</summary>
+    private Chunk Need(int x, int z)
+    {
+        if (Find(x, z) is not { } chunk)
+        {
+            _chunks[(x, z)] = _last = chunk = new Chunk(x, z);
+        }
+
+        return chunk;
+    }
+
+    /// <summary>Notes that a square is not as it was: for whoever draws it, and for whoever writes it out.</summary>
+    private void Touch(Chunk chunk)
+    {
+        chunk.Packed = null;
+        if (!chunk.Listed)
+        {
+            chunk.Listed = true;
+            _changed.Add(chunk);
+        }
+    }
 
     // ---- Asking ----
 
@@ -124,85 +194,167 @@ public sealed class Earth
             return 0f;
         }
 
-        float x = spot.X / Spacing, z = spot.Y / Spacing;
+        float x = spot.X * (1f / Spacing), z = spot.Y * (1f / Spacing);
         int i = (int)MathF.Floor(x), j = (int)MathF.Floor(z);
         float u = x - i, v = z - j;
-        float low = HeightOf(i, j) + (HeightOf(i + 1, j) - HeightOf(i, j)) * u;
-        float high = HeightOf(i, j + 1) + (HeightOf(i + 1, j + 1) - HeightOf(i, j + 1)) * u;
-        return low + (high - low) * v;
+        int a = i & (ChunkSamples - 1), b = j & (ChunkSamples - 1);
+        float h00, h10, h01, h11;
+        if (a != ChunkSamples - 1 && b != ChunkSamples - 1)
+        {
+            // All four in one square: the usual case.
+            if (Find(i >> 6, j >> 6) is not { } chunk)
+            {
+                return 0f;
+            }
+
+            int at = a + b * ChunkSamples;
+            (h00, h10, h01, h11) = (chunk.Height[at], chunk.Height[at + 1], chunk.Height[at + ChunkSamples], chunk.Height[at + ChunkSamples + 1]);
+        }
+        else
+        {
+            (h00, h10, h01, h11) = (HeightOf(i, j), HeightOf(i + 1, j), HeightOf(i, j + 1), HeightOf(i + 1, j + 1));
+        }
+
+        float low = h00 + (h10 - h00) * u, high = h01 + (h11 - h01) * u;
+        return (low + (high - low) * v) * HeightUnit;
     }
 
     /// <summary>What the ground is like at the point nearest a spot.</summary>
     public EarthSample At(Vector2 spot)
     {
         int i = (int)MathF.Round(spot.X / Spacing), j = (int)MathF.Round(spot.Y / Spacing);
-        return _chunks.TryGetValue(ChunkOf(i, j), out Chunk? chunk)
-            ? Sample(chunk, Local(i, j))
-            : new EarthSample(0f, 1f, 0f, 0f);
+        if (Find(i >> 6, j >> 6) is not { } chunk)
+        {
+            return new EarthSample(0f, 1f, 0f, 0f);
+        }
+
+        int at = Local(i, j);
+        return new EarthSample(chunk.Height[at] * HeightUnit, chunk.Cover[at] / 255f, chunk.Loose[at] / 255f, chunk.Gravel[at] / 255f);
     }
 
-    private static EarthSample Sample(Chunk chunk, int at) =>
-        new(chunk.Height[at], chunk.Cover[at] / 255f, chunk.Loose[at] / 255f, chunk.Gravel[at] / 255f);
-
-    private float HeightOf(int i, int j) => _chunks.TryGetValue(ChunkOf(i, j), out Chunk? chunk) ? chunk.Height[Local(i, j)] : 0f;
-
-    private static (int X, int Z) ChunkOf(int i, int j) => (i >> 6, j >> 6);   // (ChunkSamples is 64)
+    /// <summary>The height kept at a point, in steps.</summary>
+    private float HeightOf(int i, int j) => Find(i >> 6, j >> 6) is { } chunk ? chunk.Height[Local(i, j)] : 0f;   // (ChunkSamples is 64)
 
     private static int Local(int i, int j) => (i & (ChunkSamples - 1)) + (j & (ChunkSamples - 1)) * ChunkSamples;
 
     // ---- Working the ground ----
-    // Every tool works on a patch of the grid taken out of the squares, changed, and put back.
+    // Every tool works on a patch of the grid taken out of the squares, changed, and put back. There
+    // is one patch, used over and over: working the ground makes no garbage.
 
     /// <summary>A patch of the grid, taken out to be worked on.</summary>
     private sealed class Patch
     {
-        public readonly int I, J, Wide, Deep;
-        public readonly float[] Height;
-        public readonly float[] Cover, Loose, Gravel;
-        public readonly bool[] Fixed;
-        public readonly float[] Was;   // the heights as they were taken out
+        /// <summary>The grid numbers of its first point, and how many points it is wide and deep.</summary>
+        public int I, J, Wide, Deep;
 
-        public Patch(Earth earth, int i, int j, int wide, int deep)
+        /// <summary>What each point is like. (The arrays are as long as the largest patch there has been: only the first <see cref="Count"/> of each count.)</summary>
+        public float[] Height = [], Cover = [], Loose = [], Gravel = [];
+
+        /// <summary>The heights as they were taken out.</summary>
+        public float[] Was = [];
+
+        /// <summary>Whether the ground at each point can be worked: not yet asked, cannot, or can. Asked only of the points a tool comes to.</summary>
+        private byte[] _fixed = [];
+        private Func<Vector2, bool>? _isFixed;
+
+        /// <summary>How well the earth at each point holds a slope; 0 until it is first asked.</summary>
+        public float[] Holds = [];
+
+        /// <summary>Room for a tool's own sums: how much of its work each point gets, and the heights as they stood before a pass.</summary>
+        public float[] Share = [], Level = [];
+
+        /// <summary>The squares the patch lies over, looked up once: the first of them, how many across, and the squares (null where there is none).</summary>
+        public int FirstX, FirstZ, SquaresWide;
+        public Chunk?[] Squares = [];
+
+        public int Count => Wide * Deep;
+
+        /// <summary>True if the ground at a point cannot be worked.</summary>
+        public bool IsFixed(int at)
         {
-            (I, J, Wide, Deep) = (i, j, wide, deep);
-            int count = wide * deep;
-            Height = new float[count];
-            Cover = new float[count];
-            Loose = new float[count];
-            Gravel = new float[count];
-            Fixed = new bool[count];
-            for (int b = 0; b < deep; b++)
+            if (_isFixed is null)
             {
-                for (int a = 0; a < wide; a++)
-                {
-                    int at = a + b * wide;
-                    if (earth._chunks.TryGetValue(ChunkOf(i + a, j + b), out Chunk? chunk))
-                    {
-                        EarthSample sample = Sample(chunk, Local(i + a, j + b));
-                        (Height[at], Cover[at], Loose[at], Gravel[at]) = (sample.Height, sample.Cover, sample.Loose, sample.Gravel);
-                    }
-                    else
-                    {
-                        Cover[at] = 1f;
-                    }
-
-                    Fixed[at] = earth.Fixed?.Invoke(new Vector2((i + a) * Spacing, (j + b) * Spacing)) == true;
-                }
+                return false;
             }
 
-            Was = (float[])Height.Clone();
+            if (_fixed[at] == 0)
+            {
+                _fixed[at] = _isFixed(Spot(at % Wide, at / Wide)) ? (byte)1 : (byte)2;
+            }
+
+            return _fixed[at] == 1;
         }
 
         public int At(int a, int b) => a + b * Wide;
 
         public Vector2 Spot(int a, int b) => new((I + a) * Spacing, (J + b) * Spacing);
+
+        /// <summary>Where in <see cref="Squares"/> the square of a point is.</summary>
+        public int SquareOf(int a, int b) => (((I + a) >> 6) - FirstX) + (((J + b) >> 6) - FirstZ) * SquaresWide;
+
+        /// <summary>Makes it a patch of this place and size. Returns how many squares it lies over.</summary>
+        /// <param name="isFixed">Says of a spot whether its ground cannot be worked, or null if all of it can.</param>
+        public int Shape(int i, int j, int wide, int deep, Func<Vector2, bool>? isFixed)
+        {
+            (I, J, Wide, Deep) = (i, j, wide, deep);
+            _isFixed = isFixed;
+            if (Height.Length < Count)
+            {
+                int room = Math.Max(Count, 2 * Height.Length);
+                (Height, Cover, Loose, Gravel, Was) = (new float[room], new float[room], new float[room], new float[room], new float[room]);
+                (Holds, Share, Level, _fixed) = (new float[room], new float[room], new float[room], new byte[room]);
+            }
+
+            Array.Clear(_fixed, 0, Count);
+
+            (FirstX, FirstZ) = (i >> 6, j >> 6);
+            SquaresWide = ((i + wide - 1) >> 6) - FirstX + 1;
+            int squares = SquaresWide * (((j + deep - 1) >> 6) - FirstZ + 1);
+            if (Squares.Length < squares)
+            {
+                Squares = new Chunk?[squares];
+            }
+
+            return squares;
+        }
     }
 
     private Patch Take(Vector2 spot, float reach)
     {
         int i0 = (int)MathF.Floor((spot.X - reach) / Spacing), i1 = (int)MathF.Ceiling((spot.X + reach) / Spacing);
         int j0 = (int)MathF.Floor((spot.Y - reach) / Spacing), j1 = (int)MathF.Ceiling((spot.Y + reach) / Spacing);
-        return new Patch(this, i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+        Patch patch = _patch;
+        int squares = patch.Shape(i0, j0, i1 - i0 + 1, j1 - j0 + 1, Fixed);
+
+        // The squares it lies over, each looked up once and not once a point.
+        for (int n = 0; n < squares; n++)
+        {
+            _chunks.TryGetValue((patch.FirstX + n % patch.SquaresWide, patch.FirstZ + n / patch.SquaresWide), out patch.Squares[n]);
+        }
+
+        for (int b = 0; b < patch.Deep; b++)
+        {
+            for (int a = 0; a < patch.Wide; a++)
+            {
+                int at = patch.At(a, b);
+                if (patch.Squares[patch.SquareOf(a, b)] is { } chunk)
+                {
+                    int local = Local(patch.I + a, patch.J + b);
+                    patch.Height[at] = chunk.Height[local] * HeightUnit;
+                    patch.Cover[at] = chunk.Cover[local] * (1f / 255f);
+                    patch.Loose[at] = chunk.Loose[local] * (1f / 255f);
+                    patch.Gravel[at] = chunk.Gravel[local] * (1f / 255f);
+                }
+                else
+                {
+                    (patch.Height[at], patch.Cover[at], patch.Loose[at], patch.Gravel[at]) = (0f, 1f, 0f, 0f);
+                }
+            }
+        }
+
+        Array.Copy(patch.Height, patch.Was, patch.Count);
+        Array.Clear(patch.Holds, 0, patch.Count);
+        return patch;
     }
 
     /// <summary>Puts a patch back. Where the surface is not where the lawn was, there is no lawn - nor on the points round such a point.</summary>
@@ -233,26 +385,27 @@ public sealed class Earth
             for (int a = 0; a < patch.Wide; a++)
             {
                 int at = patch.At(a, b), i = patch.I + a, j = patch.J + b;
-                float height = MathF.Abs(patch.Height[at]) < 0.0002f ? 0f : patch.Height[at];
+                short height = MathF.Abs(patch.Height[at]) < 0.0002f ? (short)0 : ToSteps(patch.Height[at]);
                 byte cover = ToByte(patch.Cover[at]), loose = ToByte(patch.Loose[at]), gravel = ToByte(patch.Gravel[at]);
-                (int, int) key = ChunkOf(i, j);
-                if (!_chunks.TryGetValue(key, out Chunk? chunk))
+                int square = patch.SquareOf(a, b);
+                Chunk? chunk = patch.Squares[square];
+                if (chunk is null)
                 {
-                    if (height == 0f && cover == 255 && loose == 0 && gravel == 0)
+                    if (height == 0 && cover == 255 && loose == 0 && gravel == 0)
                     {
                         continue;   // as the ground was: nothing to keep
                     }
 
-                    _chunks[key] = chunk = new Chunk();
+                    patch.Squares[square] = chunk = Need(i >> 6, j >> 6);
                 }
 
                 int local = Local(i, j);
                 if (chunk.Height[local] != height || chunk.Cover[local] != cover || chunk.Loose[local] != loose || chunk.Gravel[local] != gravel)
                 {
                     (chunk.Height[local], chunk.Cover[local], chunk.Loose[local], chunk.Gravel[local]) = (height, cover, loose, gravel);
-                    _changed.Add(key);
+                    Touch(chunk);
                     any = true;
-                    if (cover < 255 || height != 0f)
+                    if (cover < 255 || height != 0)
                     {
                         MarkWorked(i, j);
                     }
@@ -270,22 +423,18 @@ public sealed class Earth
     /// </summary>
     private void MarkWorked(int i, int j)
     {
-        for (int spanZ = j - 1; spanZ <= j; spanZ++)
+        // The parts the ground on either side of the point lies in: one each way, unless the point is on the line between two.
+        int firstX = (i - 1) >> 2, lastX = i >> 2, firstZ = (j - 1) >> 2, lastZ = j >> 2;   // (BlockSamples is 4)
+        for (int blockZ = firstZ; blockZ <= lastZ; blockZ++)
         {
-            for (int spanX = i - 1; spanX <= i; spanX++)
+            for (int blockX = firstX; blockX <= lastX; blockX++)
             {
-                int blockX = spanX >> 2, blockZ = spanZ >> 2;   // (BlockSamples is 4)
-                (int, int) key = (blockX >> 4, blockZ >> 4);     // (BlocksAcross is 16)
-                if (!_chunks.TryGetValue(key, out Chunk? chunk))
-                {
-                    _chunks[key] = chunk = new Chunk();
-                }
-
+                Chunk chunk = Need(blockX >> 4, blockZ >> 4);   // (BlocksAcross is 16)
                 ushort bit = (ushort)(1 << (blockX & (BlocksAcross - 1)));
                 if ((chunk.Worked[blockZ & (BlocksAcross - 1)] & bit) == 0)
                 {
                     chunk.Worked[blockZ & (BlocksAcross - 1)] |= bit;
-                    _changed.Add(key);
+                    Touch(chunk);
                 }
             }
         }
@@ -293,12 +442,21 @@ public sealed class Earth
 
     private static byte ToByte(float share) => (byte)Math.Clamp((int)MathF.Round(share * 255f), 0, 255);
 
+    private static short ToSteps(float height) => (short)Math.Clamp((int)MathF.Round(height * (1f / HeightUnit)), short.MinValue, short.MaxValue);
+
     /// <summary>How much of a tool's work a point gets, so far from its middle: all of it in the middle, none at its edge, and smoothly between.</summary>
     private static float Share(float away, float radius)
     {
         float t = away / radius;
         return t >= 1f ? 0f : (1f - t * t) * (1f - t * t);
     }
+
+    /// <summary>The part of a patch a tool so wide reaches, as the first and last point each way.</summary>
+    private static (int A0, int B0, int A1, int B1) Reached(Patch patch, Vector2 spot, float radius) => (
+        Math.Max((int)MathF.Floor((spot.X - radius) / Spacing) - patch.I, 0),
+        Math.Max((int)MathF.Floor((spot.Y - radius) / Spacing) - patch.J, 0),
+        Math.Min((int)MathF.Ceiling((spot.X + radius) / Spacing) - patch.I, patch.Wide - 1),
+        Math.Min((int)MathF.Ceiling((spot.Y + radius) / Spacing) - patch.J, patch.Deep - 1));
 
     /// <summary>
     /// Takes a spadeful out of the ground: a hollow so wide and so deep in the middle. The sides of
@@ -309,14 +467,15 @@ public sealed class Earth
     {
         const float Margin = 0.5f;
         Patch patch = Take(spot, radius + Margin);
+        (int a0, int b0, int a1, int b1) = Reached(patch, spot, radius);
         float topsoil = 0f, gravel = 0f;
-        for (int b = 0; b < patch.Deep; b++)
+        for (int b = b0; b <= b1; b++)
         {
-            for (int a = 0; a < patch.Wide; a++)
+            for (int a = a0; a <= a1; a++)
             {
                 int at = patch.At(a, b);
                 float share = Share(Vector2.Distance(patch.Spot(a, b), spot), radius);
-                if (share <= 0f || patch.Fixed[at])
+                if (share <= 0f || patch.IsFixed(at))
                 {
                     continue;
                 }
@@ -336,7 +495,7 @@ public sealed class Earth
             }
         }
 
-        Settle(patch, CutSlope, 10);
+        Settle(patch, CutSlope, 10, (a0, b0, a1, b1));
         ShowWhatLies(patch);
         PutBack(patch);
         float litres = Spacing * Spacing * 1000f;
@@ -357,14 +516,17 @@ public sealed class Earth
 
         const float Radius = 0.20f, Margin = 0.75f;
         Patch patch = Take(spot, Radius + Margin);
+        (int a0, int b0, int a1, int b1) = Reached(patch, spot, Radius);
 
         // As a smooth mound of the right volume; the settling does the rest.
         float shares = 0f;
-        for (int b = 0; b < patch.Deep; b++)
+        for (int b = b0; b <= b1; b++)
         {
-            for (int a = 0; a < patch.Wide; a++)
+            for (int a = a0; a <= a1; a++)
             {
-                shares += patch.Fixed[patch.At(a, b)] ? 0f : Share(Vector2.Distance(patch.Spot(a, b), spot), Radius);
+                int at = patch.At(a, b);
+                patch.Share[at] = patch.IsFixed(at) ? 0f : Share(Vector2.Distance(patch.Spot(a, b), spot), Radius);
+                shares += patch.Share[at];
             }
         }
 
@@ -375,24 +537,21 @@ public sealed class Earth
 
         float perShare = litres / 1000f / (Spacing * Spacing) / shares;
         float kind = soil == Soil.Gravel ? 1f : 0f;
-        for (int b = 0; b < patch.Deep; b++)
+        for (int b = b0; b <= b1; b++)
         {
-            for (int a = 0; a < patch.Wide; a++)
+            for (int a = a0; a <= a1; a++)
             {
                 int at = patch.At(a, b);
-                float share = patch.Fixed[at] ? 0f : Share(Vector2.Distance(patch.Spot(a, b), spot), Radius);
-                if (share <= 0f)
+                if (patch.Share[at] > 0f)
                 {
-                    continue;
+                    patch.Height[at] = MathF.Min(patch.Height[at] + perShare * patch.Share[at], Highest);
+                    patch.Gravel[at] = kind;
+                    patch.Loose[at] = 1f;
                 }
-
-                patch.Height[at] = MathF.Min(patch.Height[at] + perShare * share, Highest);
-                patch.Gravel[at] = kind;
-                patch.Loose[at] = 1f;
             }
         }
 
-        Settle(patch, Repose, 24, kind);
+        Settle(patch, Repose, 24, (a0, b0, a1, b1), kind);
         Round(patch, 2);
         PutBack(patch);
         return litres;
@@ -409,44 +568,54 @@ public sealed class Earth
     {
         Patch patch = Take(spot, radius + 2f * Spacing);
         int before = Version;
-        float[] level = new float[patch.Height.Length];
+        (int a0, int b0, int a1, int b1) = Reached(patch, spot, radius);
+        (a0, b0, a1, b1) = (Math.Max(a0, 1), Math.Max(b0, 1), Math.Min(a1, patch.Wide - 2), Math.Min(b1, patch.Deep - 2));
+
+        // How much of the rake each point gets; none where the ground cannot be worked.
+        Array.Clear(patch.Share, 0, patch.Count);
+        for (int b = b0; b <= b1; b++)
+        {
+            for (int a = a0; a <= a1; a++)
+            {
+                int at = patch.At(a, b);
+                patch.Share[at] = patch.IsFixed(at) ? 0f : Share(Vector2.Distance(patch.Spot(a, b), spot), radius);
+            }
+        }
+
+        float hard = MathF.Min(strength, 1f);
+        ReadOnlySpan<int> beside = [-1, 1, -patch.Wide, patch.Wide];
         for (int pass = 0; pass < 10; pass++)
         {
             // Each point towards the mean of the four round it, which moves earth and loses none: what one point gives, its neighbours get.
-            Array.Copy(patch.Height, level, level.Length);
-            for (int b = 1; b < patch.Deep - 1; b++)
+            Array.Copy(patch.Height, patch.Level, patch.Count);
+            for (int b = b0; b <= b1; b++)
             {
-                for (int a = 1; a < patch.Wide - 1; a++)
+                for (int a = a0; a <= a1; a++)
                 {
                     int at = patch.At(a, b);
-                    float share = Share(Vector2.Distance(patch.Spot(a, b), spot), radius) * MathF.Min(strength, 1f);
-                    if (share <= 0f || patch.Fixed[at])
+                    float share = patch.Share[at];
+                    if (share <= 0f)
                     {
                         continue;
                     }
 
-                    foreach (int beside in (ReadOnlySpan<int>)[at - 1, at + 1, at - patch.Wide, at + patch.Wide])
+                    foreach (int step in beside)
                     {
-                        if (patch.Fixed[beside])
-                        {
-                            continue;
-                        }
-
                         // Only between points the rake reaches both of, so that the two halves of an exchange agree.
-                        float other = Share(Vector2.Distance(patch.Spot(beside % patch.Wide, beside / patch.Wide), spot), radius) * MathF.Min(strength, 1f);
-                        patch.Height[at] += 0.24f * MathF.Min(share, other) * (level[beside] - level[at]);
+                        float both = MathF.Min(share, patch.Share[at + step]);
+                        patch.Height[at] += 0.24f * hard * both * (patch.Level[at + step] - patch.Level[at]);
                     }
                 }
             }
         }
 
-        for (int b = 0; b < patch.Deep; b++)
+        for (int b = b0; b <= b1; b++)
         {
-            for (int a = 0; a < patch.Wide; a++)
+            for (int a = a0; a <= a1; a++)
             {
                 int at = patch.At(a, b);
-                float share = Share(Vector2.Distance(patch.Spot(a, b), spot), radius) * strength;
-                if (share <= 0f || patch.Fixed[at])
+                float share = patch.Share[at] * strength;
+                if (share <= 0f)
                 {
                     continue;
                 }
@@ -463,33 +632,43 @@ public sealed class Earth
 
     /// <summary>
     /// Lets earth run downhill wherever it lies steeper than it will stand: from each point to any
-    /// lower one beside it, half of what is too much at a time. Nothing is made or lost.
+    /// lower one beside it, a quarter of what is too much at a time. Nothing is made or lost.
+    /// Only the part of the patch where earth is on the move is gone over, and that part follows the earth.
     /// </summary>
     /// <param name="steepest">The slope it will stand at, as rise over run.</param>
+    /// <param name="disturbed">The part of the patch that has just been changed: the first and last point each way.</param>
     /// <param name="arriving">The kind of earth that is on the move, to mark where it comes to rest; or negative to leave that alone.</param>
-    private static void Settle(Patch patch, float steepest, int passes, float arriving = -1f)
+    private static void Settle(Patch patch, float steepest, int passes, (int A0, int B0, int A1, int B1) disturbed, float arriving = -1f)
     {
+        const float HoldsLeast = 0.74f;
         float most = steepest * Spacing;
-        ReadOnlySpan<(int A, int B, bool Across)> ways = [(1, 0, false), (0, 1, false), (1, 1, true), (1, -1, true)];
+        ReadOnlySpan<(int A, int B, float Longer)> ways = [(1, 0, 1f), (0, 1, 1f), (1, 1, 1.41421f), (1, -1, 1.41421f)];
+        (int a0, int b0, int a1, int b1) = disturbed;
         for (int pass = 0; pass < passes; pass++)
         {
-            bool moved = false;
-            foreach ((int da, int db, bool across) in ways)
+            // One point further out than anything moved last time: that is as far as this pass can reach.
+            (a0, b0, a1, b1) = (Math.Max(a0 - 1, 0), Math.Max(b0 - 1, 0), Math.Min(a1 + 1, patch.Wide - 1), Math.Min(b1 + 1, patch.Deep - 1));
+            (int movedA0, int movedB0, int movedA1, int movedB1) = (int.MaxValue, int.MaxValue, int.MinValue, int.MinValue);
+            foreach ((int da, int db, float longer) in ways)
             {
-                for (int b = Math.Max(0, -db); b < patch.Deep - Math.Max(0, db); b++)
+                for (int b = Math.Max(b0, -db); b <= Math.Min(b1, patch.Deep - 1 - Math.Max(db, 0)); b++)
                 {
-                    for (int a = 0; a < patch.Wide - da; a++)
+                    for (int a = a0; a <= Math.Min(a1, patch.Wide - 1 - da); a++)
                     {
                         int one = patch.At(a, b), other = patch.At(a + da, b + db);
-                        if (patch.Fixed[one] || patch.Fixed[other])
+                        float difference = patch.Height[one] - patch.Height[other];
+                        if (MathF.Abs(difference) <= most * longer * HoldsLeast || patch.IsFixed(one) || patch.IsFixed(other))
                         {
-                            continue;
+                            continue;   // (less than earth holds anywhere: no need to ask how well it holds here)
                         }
 
                         // No two handfuls of earth stand at quite the same slope: a little steeper here, a little flatter there.
-                        float limit = most * (across ? 1.41421f : 1f) * Holds(patch.I + a, patch.J + b);
-                        float difference = patch.Height[one] - patch.Height[other];
-                        float over = MathF.Abs(difference) - limit;
+                        if (patch.Holds[one] == 0f)
+                        {
+                            patch.Holds[one] = Holds(patch.I + a, patch.J + b);
+                        }
+
+                        float over = MathF.Abs(difference) - most * longer * patch.Holds[one];
                         if (over <= 0f)
                         {
                             continue;
@@ -505,23 +684,26 @@ public sealed class Earth
                             patch.Gravel[gains] = arriving;
                         }
 
-                        moved = true;
+                        (movedA0, movedB0) = (Math.Min(movedA0, a), Math.Min(movedB0, Math.Min(b, b + db)));
+                        (movedA1, movedB1) = (Math.Max(movedA1, a + da), Math.Max(movedB1, Math.Max(b, b + db)));
                     }
                 }
             }
 
-            if (!moved)
+            if (movedA1 < movedA0)
             {
                 break;
             }
+
+            (a0, b0, a1, b1) = (movedA0, movedB0, movedA1, movedB1);
         }
     }
 
-    /// <summary>How well the earth at a point holds a slope, round about 1: the same whenever it is asked, and much the same for points near one another.</summary>
+    /// <summary>How well the earth at a point holds a slope, from 0.74 to 1.26: the same whenever it is asked, and much the same for points near one another.</summary>
     private static float Holds(int i, int j)
     {
-        const int Patch = 4;   // points along the side of a patch of earth that holds alike
-        float x = (float)i / Patch, z = (float)j / Patch;
+        const int Alike = 4;   // points along the side of a patch of earth that holds alike
+        float x = (float)i / Alike, z = (float)j / Alike;
         int cellX = (int)MathF.Floor(x), cellZ = (int)MathF.Floor(z);
         float u = x - cellX, v = z - cellZ;
         u = u * u * (3f - 2f * u);
@@ -550,22 +732,27 @@ public sealed class Earth
     /// </summary>
     private static void Round(Patch patch, int passes)
     {
-        float[] level = new float[patch.Height.Length];
+        ReadOnlySpan<int> beside = [-1, 1, -patch.Wide, patch.Wide];
         for (int pass = 0; pass < passes; pass++)
         {
-            Array.Copy(patch.Height, level, level.Length);
+            Array.Copy(patch.Height, patch.Level, patch.Count);
             for (int b = 1; b < patch.Deep - 1; b++)
             {
                 for (int a = 1; a < patch.Wide - 1; a++)
                 {
                     int at = patch.At(a, b);
-                    foreach (int beside in (ReadOnlySpan<int>)[at - 1, at + 1, at - patch.Wide, at + patch.Wide])
+                    if (patch.Loose[at] <= 0f || patch.Level[at] <= 0.004f || patch.IsFixed(at))
+                    {
+                        continue;
+                    }
+
+                    foreach (int step in beside)
                     {
                         // Only between points that are both loose earth, and above the ground: a heap does not spread by this.
-                        float share = MathF.Min(MathF.Min(patch.Loose[at], patch.Loose[beside]), MathF.Min(level[at], level[beside]) > 0.004f ? 1f : 0f);
-                        if (share > 0f && !patch.Fixed[at] && !patch.Fixed[beside])
+                        int next = at + step;
+                        if (patch.Level[next] > 0.004f && !patch.IsFixed(next))
                         {
-                            patch.Height[at] += 0.2f * share * (level[beside] - level[at]);
+                            patch.Height[at] += 0.2f * MathF.Min(patch.Loose[at], patch.Loose[next]) * (patch.Level[next] - patch.Level[at]);
                         }
                     }
                 }
@@ -576,7 +763,7 @@ public sealed class Earth
     /// <summary>After digging: what shows at the bottom of a hole is whatever lies at that depth.</summary>
     private static void ShowWhatLies(Patch patch)
     {
-        for (int at = 0; at < patch.Height.Length; at++)
+        for (int at = 0; at < patch.Count; at++)
         {
             if (patch.Height[at] < patch.Was[at] - 0.0005f && patch.Height[at] < 0f)
             {
@@ -600,58 +787,142 @@ public sealed class Earth
             return;
         }
 
-        Vector2 middle = 0.5f * (min + max);
-        Patch patch = Take(middle, 0.5f * MathF.Max(max.X - min.X, max.Y - min.Y));
-        bool any = false;
-        for (int b = 0; b < patch.Deep; b++)
+        // A square at a time, and only the squares there are: the ground looked over may be large.
+        for (int z = (int)MathF.Floor(min.Y / ChunkSize); z <= (int)MathF.Floor(max.Y / ChunkSize); z++)
         {
-            for (int a = 0; a < patch.Wide; a++)
+            for (int x = (int)MathF.Floor(min.X / ChunkSize); x <= (int)MathF.Floor(max.X / ChunkSize); x++)
             {
-                int at = patch.At(a, b);
-                if (patch.Height[at] != 0f && where(patch.Spot(a, b)))
+                if (!_chunks.TryGetValue((x, z), out Chunk? chunk))
                 {
-                    (patch.Height[at], patch.Loose[at]) = (0f, 0f);
-                    any = true;
+                    continue;
+                }
+
+                bool any = false;
+                for (int at = 0; at < chunk.Height.Length; at++)
+                {
+                    if (chunk.Height[at] != 0
+                        && where(new Vector2((x * ChunkSamples + (at & (ChunkSamples - 1))) * Spacing, (z * ChunkSamples + at / ChunkSamples) * Spacing)))
+                    {
+                        (chunk.Height[at], chunk.Loose[at]) = (0, 0);
+                        any = true;
+                    }
+                }
+
+                if (any)
+                {
+                    Touch(chunk);
+                    Version++;
                 }
             }
-        }
-
-        if (any)
-        {
-            PutBack(patch);
         }
     }
 
     // ---- Keeping it ----
+    // Written out a square at a time, each packed on its own, and a square's packing is kept until
+    // the square changes: writing the ground out again after a spadeful packs one or two squares,
+    // not the whole ground. A record of the ground (EarthRecord) is taken at once and can then be
+    // written by another thread, while the ground goes on being worked.
 
     private const uint Mark = 0x48545245;   // "ERTH"
 
-    /// <summary>Writes the ground out, to be read back by <see cref="Load"/>.</summary>
-    public void Save(Stream into)
-    {
-        using var packed = new GZipStream(into, CompressionLevel.Fastest, leaveOpen: true);
-        using var writer = new BinaryWriter(packed);
-        writer.Write(Mark);
-        writer.Write(1);
-        writer.Write(_chunks.Count);
-        foreach (((int x, int z), Chunk chunk) in _chunks.OrderBy(pair => (pair.Key.Z, pair.Key.X)))
-        {
-            writer.Write(x);
-            writer.Write(z);
-            foreach (float height in chunk.Height)
-            {
-                writer.Write((short)Math.Clamp((int)MathF.Round(height * 10000f), short.MinValue, short.MaxValue));   // tenths of a millimetre
-            }
+    /// <summary>What a square comes to unpacked (bytes): its heights, lawn, looseness, gravel, and which parts have anything to draw.</summary>
+    private const int Unpacked = ChunkSamples * ChunkSamples * (sizeof(short) + 3) + BlocksAcross * sizeof(ushort);
 
-            writer.Write(chunk.Cover);
-            writer.Write(chunk.Loose);
-            writer.Write(chunk.Gravel);
+    /// <summary>
+    /// Takes a record of the ground as it is now, to be written out (<see cref="EarthRecord.Write"/>)
+    /// now or later, here or on another thread. Only the squares that changed since the last record are packed.
+    /// </summary>
+    public EarthRecord Record()
+    {
+        var squares = new (int X, int Z, byte[] Packed)[_chunks.Count];
+        int n = 0;
+        foreach (Chunk chunk in _chunks.Values)
+        {
+            squares[n++] = (chunk.X, chunk.Z, chunk.Packed ??= Pack(chunk));
         }
+
+        return new EarthRecord(squares);
     }
 
-    /// <summary>Reads ground written by <see cref="Save"/>.</summary>
+    /// <summary>Writes the ground out, to be read back by <see cref="Load"/>.</summary>
+    public void Save(Stream into) => Record().Write(into);
+
+    private static byte[] Pack(Chunk chunk)
+    {
+        using var packed = new MemoryStream(2048);
+        using (var squeezed = new DeflateStream(packed, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            squeezed.Write(MemoryMarshal.AsBytes(chunk.Height.AsSpan()));
+            squeezed.Write(chunk.Cover);
+            squeezed.Write(chunk.Loose);
+            squeezed.Write(chunk.Gravel);
+            squeezed.Write(MemoryMarshal.AsBytes(chunk.Worked.AsSpan()));
+        }
+
+        return packed.ToArray();
+    }
+
+    private static Chunk Unpack(int x, int z, byte[] packed)
+    {
+        var chunk = new Chunk(x, z) { Packed = packed };
+        using var squeezed = new DeflateStream(new MemoryStream(packed), CompressionMode.Decompress);
+        squeezed.ReadExactly(MemoryMarshal.AsBytes(chunk.Height.AsSpan()));
+        squeezed.ReadExactly(chunk.Cover);
+        squeezed.ReadExactly(chunk.Loose);
+        squeezed.ReadExactly(chunk.Gravel);
+        squeezed.ReadExactly(MemoryMarshal.AsBytes(chunk.Worked.AsSpan()));
+        return chunk;
+    }
+
+    /// <summary>Reads ground written by <see cref="Save"/> or <see cref="EarthRecord.Write"/>.</summary>
+    /// <param name="from">A stream that can be gone back in: its first few bytes say how the rest is to be read.</param>
     /// <exception cref="InvalidDataException">The stream does not hold ground.</exception>
     public static Earth Load(Stream from)
+    {
+        long start = from.Position;
+        Span<byte> first = stackalloc byte[8];
+        if (from.ReadAtLeast(first, first.Length, throwOnEndOfStream: false) < first.Length || BitConverter.ToUInt32(first) != Mark)
+        {
+            // Not marked in the clear: ground written before squares were packed one by one.
+            from.Position = start;
+            return LoadWhole(from);
+        }
+
+        if (BitConverter.ToInt32(first[4..]) != 2)
+        {
+            throw new InvalidDataException("This ground was written by a newer version.");
+        }
+
+        using var reader = new BinaryReader(from, System.Text.Encoding.UTF8, leaveOpen: true);
+        var squares = new (int X, int Z, byte[] Packed)[reader.ReadInt32()];
+        for (int n = 0; n < squares.Length; n++)
+        {
+            (int x, int z, int length) = (reader.ReadInt32(), reader.ReadInt32(), reader.ReadInt32());
+            if (length <= 0 || length > 2 * Unpacked)
+            {
+                throw new InvalidDataException("This is not ground that was written out here.");
+            }
+
+            squares[n] = (x, z, reader.ReadBytes(length));
+        }
+
+        // Unpacking is most of the work, and every square's is its own: on all the processors there are.
+        var chunks = new Chunk[squares.Length];
+        Parallel.For(0, squares.Length, n => chunks[n] = Unpack(squares[n].X, squares[n].Z, squares[n].Packed));
+
+        var earth = new Earth();
+        foreach (Chunk chunk in chunks)
+        {
+            earth._chunks[(chunk.X, chunk.Z)] = chunk;
+            chunk.Listed = true;
+            earth._changed.Add(chunk);
+        }
+
+        return earth;
+    }
+
+    /// <summary>Reads ground as it was first written: all of it packed as one, and without which parts have anything to draw.</summary>
+    private static Earth LoadWhole(Stream from)
     {
         using var packed = new GZipStream(from, CompressionMode.Decompress, leaveOpen: true);
         using var reader = new BinaryReader(packed);
@@ -664,32 +935,59 @@ public sealed class Earth
         int count = reader.ReadInt32();
         for (int n = 0; n < count; n++)
         {
-            (int, int) key = (reader.ReadInt32(), reader.ReadInt32());
-            var chunk = new Chunk();
-            for (int at = 0; at < chunk.Height.Length; at++)
-            {
-                chunk.Height[at] = reader.ReadInt16() / 10000f;
-            }
-
+            Chunk chunk = earth.Need(reader.ReadInt32(), reader.ReadInt32());
+            reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(chunk.Height.AsSpan()));   // tenths of a millimetre, as they are kept
             reader.BaseStream.ReadExactly(chunk.Cover);
             reader.BaseStream.ReadExactly(chunk.Loose);
             reader.BaseStream.ReadExactly(chunk.Gravel);
-            earth._chunks[key] = chunk;
-            earth._changed.Add(key);
         }
 
-        // Which parts there is anything to draw in is not written out: it follows from the rest.
-        foreach (((int x, int z), Chunk chunk) in earth._chunks.ToArray())
+        // Which parts there is anything to draw in was not written then: it follows from the rest.
+        foreach (Chunk chunk in earth._chunks.Values.ToArray())
         {
+            earth.Touch(chunk);
             for (int at = 0; at < chunk.Height.Length; at++)
             {
-                if (chunk.Cover[at] < 255 || chunk.Height[at] != 0f)
+                if (chunk.Cover[at] < 255 || chunk.Height[at] != 0)
                 {
-                    earth.MarkWorked(x * ChunkSamples + (at & (ChunkSamples - 1)), z * ChunkSamples + at / ChunkSamples);
+                    earth.MarkWorked(chunk.X * ChunkSamples + (at & (ChunkSamples - 1)), chunk.Z * ChunkSamples + at / ChunkSamples);
                 }
             }
         }
 
         return earth;
+    }
+}
+
+/// <summary>
+/// The ground as it was at one moment, packed and ready to be written out (<see cref="Earth.Record"/>).
+/// It shares nothing that changes with the ground it was taken from, so it can be written by
+/// another thread while the ground goes on being worked.
+/// </summary>
+public sealed class EarthRecord
+{
+    private const uint Mark = 0x48545245;   // "ERTH", as Earth has it
+
+    private readonly (int X, int Z, byte[] Packed)[] _squares;
+
+    internal EarthRecord((int X, int Z, byte[] Packed)[] squares) => _squares = squares;
+
+    /// <summary>How many squares of ground it holds.</summary>
+    public int Squares => _squares.Length;
+
+    /// <summary>Writes it out, to be read back by <see cref="Earth.Load"/>.</summary>
+    public void Write(Stream into)
+    {
+        using var writer = new BinaryWriter(into, System.Text.Encoding.UTF8, leaveOpen: true);
+        writer.Write(Mark);
+        writer.Write(2);
+        writer.Write(_squares.Length);
+        foreach ((int x, int z, byte[] packed) in _squares)
+        {
+            writer.Write(x);
+            writer.Write(z);
+            writer.Write(packed.Length);
+            writer.Write(packed);
+        }
     }
 }

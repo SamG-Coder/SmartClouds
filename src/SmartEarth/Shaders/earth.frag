@@ -109,8 +109,9 @@ void main()
     float shadowed = toSun.y > 0.02 ? (luminance(light.sun) > 0.0 ? 0.72 : 0.2) : 0.0;
     if (footprint < 0.004)
     {
-        colour *= 1.0 - shadowed * strandAt(wandered + sunwards * ROOT_LIFT, roots, footprint).cover;
-        Strand root = strandAt(wandered, roots, footprint);
+        float shade;
+        Strand root = strandAt(wandered, wandered + sunwards * ROOT_LIFT, roots, footprint, shade);
+        colour *= 1.0 - shadowed * shade;
         if (root.cover > 0.0)
         {
             vec3 rounded = normalize(smoothNormal + vec3(root.side.x, 0.0, root.side.y) * root.across * 0.8);
@@ -123,8 +124,9 @@ void main()
     {
         // Dead blades of grass, flat on the earth: wide, and streaked along their length.
         vec2 straighter = mix(xz, wandered, 0.35);
-        colour *= 1.0 - shadowed * strandAt(straighter + sunwards * BLADE_LIFT, blades, footprint).cover;
-        Strand blade = strandAt(straighter, blades, footprint);
+        float shade;
+        Strand blade = strandAt(straighter, straighter + sunwards * BLADE_LIFT, blades, footprint, shade);
+        colour *= 1.0 - shadowed * shade;
         if (blade.cover > 0.0)
         {
             vec3 cupped = normalize(smoothNormal + vec3(blade.side.x, 0.0, blade.side.y) * blade.across * 0.35);
@@ -134,8 +136,8 @@ void main()
             colour = mix(colour, lit, blade.cover);
         }
 
-        colour *= 1.0 - shadowed * strandAt(straighter + sunwards * STEM_LIFT, stems, footprint).cover;
-        Strand stem = strandAt(straighter, stems, footprint);
+        Strand stem = strandAt(straighter, straighter + sunwards * STEM_LIFT, stems, footprint, shade);
+        colour *= 1.0 - shadowed * shade;
         if (stem.cover > 0.0)
         {
             vec3 rounded = normalize(smoothNormal + vec3(stem.side.x, 0.0, stem.side.y) * stem.across * 0.8);

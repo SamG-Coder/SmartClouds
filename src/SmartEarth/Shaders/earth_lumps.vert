@@ -64,8 +64,15 @@ void main()
     float size = block.size / float(across);   // the side of a cell of the lumps' grid
     ivec2 cell = ivec2(round(block.origin / size)) + ivec2(within % across, within / across);
 
+    // Most cells hold no lump whatever the ground is like: those are left before anything is looked up.
+    GrainLayer anywhere = big ? bigLumps(1.0, 0.0) : lumps(1.0, 0.0);
+    if (grainChance(cell, anywhere) >= (big ? MOST_BIG_LUMPS : MOST_LUMPS))
+    {
+        return;
+    }
+
     // Where the grain of this cell lies - which does not depend on what the ground is like - and what the ground is like there.
-    vec2 xz = grainIn(cell, big ? bigLumps(1.0, 0.0) : lumps(1.0, 0.0)).site * size;
+    vec2 xz = grainIn(cell, anywhere).site * size;
     float reach = big ? BIG_LUMPS_TO : LUMPS_TO;
     float shown = 1.0 - smoothstep(0.75 * reach, reach, length(vec3(xz - frame.camera.xz, frame.camera.y)));
     if (shown <= 0.0)

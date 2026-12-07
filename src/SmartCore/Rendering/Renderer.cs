@@ -63,6 +63,12 @@ internal sealed class Renderer : IDisposable
     /// <summary>Whether <see cref="RenderQuality.PathTraced"/> is available on this GPU.</summary>
     public bool SupportsPathTracing => _sky.SupportsPathTracing;
 
+    /// <summary>How long the processor spent getting the worked ground ready in the last frame, and how many blocks of it were drawn.</summary>
+    public TimeSpan EarthPrepareTime => _earth.PrepareTime;
+
+    /// <inheritdoc cref="EarthPrepareTime"/>
+    public int EarthBlocks => _earth.BlocksDrawn;
+
     /// <summary>Samples per pixel actually in use (the GPU may support fewer than were asked for).</summary>
     public int Samples => (int)_scene.Samples;
 

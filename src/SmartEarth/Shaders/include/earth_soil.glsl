@@ -47,16 +47,20 @@ const float SAND = 0.0016;       // in coarse sand
 
 const vec3 SAND_COLOUR = vec3(0.385, 0.275, 0.168);
 
+// The largest share of their cells that hold a lump, and a big lump, in any earth.
+const float MOST_LUMPS = 0.34;
+const float MOST_BIG_LUMPS = 0.035;
+
 // The layers of earth that lies so loose (0 = firm, raked down; 1 = just dug) and is so gravelly (0 topsoil, 1 gravelly).
 GrainLayer bigLumps(float loose, float gravelly)
 {
-    return GrainLayer(BIG_LUMP, mix(0.035 * loose * loose, 0.035, gravelly), mix(0.95, 0.75, gravelly), 0.0, mix(1.0, 0.5, gravelly), 0.0, 21u);
+    return GrainLayer(BIG_LUMP, MOST_BIG_LUMPS * mix(loose * loose, 1.0, gravelly), mix(0.95, 0.75, gravelly), 0.0, mix(1.0, 0.5, gravelly), 0.0, 21u);
 }
 
 GrainLayer lumps(float loose, float gravelly)
 {
     return GrainLayer(
-        LUMP, mix(mix(0.05, 0.26, loose), 0.34, gravelly), mix(mix(0.70, 1.15, loose), 0.80, gravelly), 0.0, mix(1.0, 0.72, gravelly), 0.0, 22u);
+        LUMP, mix(mix(0.05, 0.26, loose), MOST_LUMPS, gravelly), mix(mix(0.70, 1.15, loose), 0.80, gravelly), 0.0, mix(1.0, 0.72, gravelly), 0.0, 22u);
 }
 
 GrainLayer crumbs(float loose)

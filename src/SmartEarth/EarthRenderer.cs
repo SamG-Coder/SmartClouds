@@ -74,6 +74,9 @@ public sealed unsafe class EarthRenderer : IDisposable
     /// </summary>
     public float MapReach { get; private set; }
 
+    /// <summary>How long the processor spent in the last <see cref="Prepare"/>: bringing the picture up to date and listing the blocks.</summary>
+    public TimeSpan PrepareTime { get; private set; }
+
     /// <summary>How many blocks of ground were drawn for the camera in the last frame.</summary>
     public int BlocksDrawn => (int)_blocks.View.Count;
 
@@ -137,14 +140,17 @@ public sealed unsafe class EarthRenderer : IDisposable
         if (earth is null || earth.ChunkCount == 0)
         {
             MapReach = 0f;
+            PrepareTime = default;
             _blocks.Clear();
             return;
         }
 
+        long began = System.Diagnostics.Stopwatch.GetTimestamp();
         _map.Update(in frame, earth, new Vector2(camera.Position.X, camera.Position.Z));
-        MapReach = _map.Any ? EarthMap.Reach : 0f;
+        MapReach = _map.Squares.Length > 0 ? EarthMap.Reach : 0f;
         Matrix4x4 viewProjection = camera.ViewProjection(aspect);
-        _blocks.Select(frame.Slot, earth, _map, camera.Position, in viewProjection);
+        _blocks.Select(frame.Slot, _map, camera.Position, in viewProjection);
+        PrepareTime = System.Diagnostics.Stopwatch.GetElapsedTime(began);
 
         // What the shade pass needs of the uniforms; Record writes them all.
         EarthUniforms uniforms = new()

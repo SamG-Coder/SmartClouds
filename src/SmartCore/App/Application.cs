@@ -90,6 +90,10 @@ internal sealed class Application : IDisposable
     private readonly List<GroundRectangle> _pavedNear = [];   // the paved ground near the camera: earth is not dug from under it
     private int _earthSaved, _earthSeen;                      // the ground and the pack are written like the plan: once left alone a while
     private long _earthChangedAt;
+    private Task? _earthWriting;                              // the ground is written by another thread: it can be large
+    private readonly (Vector2 Point, float HalfWidth)[] _roadStrips;   // the road's paved strips, each by a point on its middle line
+    private readonly Vector2 _acrossRoad;
+    private double _earthPrepared;                            // seconds the earth's renderer has spent getting ready, over all frames
     private int _packSaved, _packSeen;
     private long _packChangedAt;
     private int _planSaved;
@@ -110,6 +114,9 @@ internal sealed class Application : IDisposable
         _lawn = new LawnSystem(options.LawnState);
         _road = new RoadSystem(options.RoadState);
         _drawLawn = options.Lawn;
+        RoadLayout street = RoadLayout.Street;
+        _acrossRoad = new Vector2(-street.Along.Y, street.Along.X);
+        _roadStrips = options.Road ? [.. street.Paved().Select(strip => (street.PointBeside(strip.Offset), strip.HalfWidth + 0.03f))] : [];
         _earth = LoadEarth(options);
         _earth.Fixed = IsPaved;
         _earthSaved = _earthSeen = _earth.Version;
@@ -249,6 +256,7 @@ internal sealed class Application : IDisposable
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
                 _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
                 _drawBuildings ? _build.Estate : null, _build.Ghost, _earth, _drawLawn, _hud ? _ui.Draw : null, screenshot);
+            _earthPrepared += _renderer.EarthPrepareTime.TotalSeconds;
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -256,6 +264,13 @@ internal sealed class Application : IDisposable
                 titleFrames++;
                 if (lastFrame)
                 {
+                    if (_earth.ChunkCount > 0)
+                    {
+                        Log.Info(
+                            $"Earth:   {_earth.ChunkCount} squares of worked ground; {_renderer.EarthBlocks} blocks of it drawn; "
+                            + $"{_earthPrepared / renderedFrames * 1e6:0} us a frame to keep its picture and list them");
+                    }
+
                     _window.Close();
                 }
             }
@@ -610,7 +625,11 @@ internal sealed class Application : IDisposable
         return new Earth();
     }
 
-    /// <summary>Writes the ground to its file beside the plan's, once it has been left alone a moment, or at once if that is asked for.</summary>
+    /// <summary>
+    /// Writes the ground to its file beside the plan's, once it has been left alone a moment, or at
+    /// once if that is asked for. Only what changed is packed again, and the writing itself is
+    /// left to another thread: however much ground has been worked, the game does not wait for it.
+    /// </summary>
     private void SaveEarth(bool now = false)
     {
         if (_earth.Version != _earthSeen)
@@ -622,21 +641,48 @@ internal sealed class Application : IDisposable
         if (Beside(".earth") is { } path && _options.EarthPath is null && _earth.Version != _earthSaved
             && (now || Environment.TickCount64 - _earthChangedAt >= SaveAfterQuiet))
         {
-            _earthSaved = _earth.Version;
-            try
+            if (_earthWriting is { IsCompleted: false })
             {
-                if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } folder)
+                if (!now)
                 {
-                    Directory.CreateDirectory(folder);
+                    return;   // the last writing is still going: this one takes its turn after it
                 }
 
-                using FileStream file = File.Create(path);
-                _earth.Save(file);
+                _earthWriting.Wait();
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+            _earthSaved = _earth.Version;
+            EarthRecord record = _earth.Record();
+            _earthWriting = Task.Run(() => WriteEarth(record, path));
+        }
+
+        if (now)
+        {
+            _earthWriting?.Wait();
+        }
+    }
+
+    /// <summary>Writes a record of the ground to a file: beside it first and then in its place, so that the file is never half written.</summary>
+    private static void WriteEarth(EarthRecord record, string path)
+    {
+        try
+        {
+            if (Path.GetDirectoryName(Path.GetFullPath(path)) is { Length: > 0 } folder)
             {
-                Log.Warn($"The ground could not be written to {path}: {ex.Message}");
+                Directory.CreateDirectory(folder);
             }
+
+            string partly = path + ".part";
+            using (var file = new FileStream(partly, FileMode.Create, FileAccess.Write, FileShare.None, 1 << 16))
+            {
+                record.Write(file);
+            }
+
+            File.Move(partly, path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warn($"The ground could not be written to {path}: {ex.Message}");
         }
     }
 
@@ -751,16 +797,12 @@ internal sealed class Application : IDisposable
     /// <summary>True if a spot of the ground has something laid on it - the road, a path, a slab: earth is not dug there, nor tipped out.</summary>
     private bool IsPaved(Vector2 spot)
     {
-        if (_options.Road)
+        // (Asked of every point a tool reaches: nothing here is worked out afresh.)
+        foreach ((Vector2 point, float halfWidth) in _roadStrips)
         {
-            RoadLayout road = RoadLayout.Street;
-            Vector2 across = new(-road.Along.Y, road.Along.X);
-            foreach ((float offset, float halfWidth) in road.Paved())
+            if (MathF.Abs(Vector2.Dot(spot - point, _acrossRoad)) < halfWidth)
             {
-                if (MathF.Abs(Vector2.Dot(spot - road.PointBeside(offset), across)) < halfWidth + 0.03f)
-                {
-                    return true;
-                }
+                return true;
             }
         }
 

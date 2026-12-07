@@ -80,6 +80,14 @@ Grain grainIn(ivec2 cell, GrainLayer layer)
     return grain;
 }
 
+// The number a cell of a layer drew, 0 to 1: the cell holds a grain where the layer's share is
+// more than this. Asked on its own it says cheaply that a cell holds none, whatever the ground is like.
+float grainChance(ivec2 cell, GrainLayer layer)
+{
+    uint state = cellSeed(cell, layer.salt);
+    return nextRandom(state);
+}
+
 // How near the ray from a point to the sun passes the middle of the ball a grain is the cap of:
 // 0 through the middle, 1 grazing it, more than 1 clear of it; and very far if the grain is not
 // on the sun's side. (p and above in cells; toSun the same way round as p.)
