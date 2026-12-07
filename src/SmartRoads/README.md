@@ -20,7 +20,11 @@ strip of ground the lawn leaves bare, lit by whatever light it is told reaches t
 - **Kerb and channel.** Weathered concrete with its joints, the dirty line where the rain runs,
   and old chewing gum.
 - **Footpaths and edging.** Concrete laid a slab at a time, with tooled grooves, the float's arcs
-  and the odd hairline crack; and rows of clay bricks set in the soil, no two quite in line.
+  and the odd hairline crack; and rows of clay bricks set in the soil, no two quite in line. The
+  slabs are 1.2 m long, cut a whole number of them from where the road starts: in the application
+  that is the grid buildings are set out on, so a path built up to a footpath carries its
+  grooves on, stands as high and - the concrete and what it mirrors being shared code - looks
+  the same.
 - **Endless and repeatable.** A chip depends only on where it lies, so the same road is there
   whenever you come back, and it runs to the horizon.
 - **Lit from outside.** The road has no sun or sky of its own. Cloud shadows cross it; through

@@ -4,6 +4,18 @@ using SmartEngine.Scene.Collision;
 
 namespace SmartBuildings.Structure;
 
+/// <summary>The edges of a slab's top, as seen from its front: for saying what lies beyond each.</summary>
+[Flags]
+public enum SlabEdges
+{
+    None = 0,
+    Left = 1,
+    Right = 2,
+    Front = 4,
+    Back = 8,
+    All = Left | Right | Front | Back,
+}
+
 /// <summary>
 /// A flat slab lying on the ground: a floor, a path, a drive. Its top is what is seen; its edges
 /// show only as far as it stands above the ground.
@@ -28,14 +40,24 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
 
     internal override int Piece => Pour;
 
-    /// <summary>True if the ground comes up to its edges (a path across a lawn): they are then tooled smooth, and dirty. False for a floor between walls.</summary>
-    public bool MeetsGround { get; init; } = true;
+    /// <summary>
+    /// The edges the ground comes up to (a path across a lawn has it on every side): they are
+    /// tooled smooth, and dirty. None for a floor between walls.
+    /// </summary>
+    public SlabEdges GroundAt { get; init; } = SlabEdges.All;
+
+    /// <summary>
+    /// The edges past which more of the same concrete goes on, in another slab of the pour or in
+    /// something laid by someone else: a groove runs along each, as between any two slabs.
+    /// </summary>
+    public SlabEdges JoinedAt { get; init; }
 
     public override Part Placed(in Matrix3x2 onto) =>
         new Slab(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Length, Width, Height, Material)
         {
             PatternStart = PatternStart,
-            MeetsGround = MeetsGround,
+            GroundAt = GroundAt,
+            JoinedAt = JoinedAt,
             Pour = Pour,
         };
 
@@ -63,7 +85,7 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
 
         // The top: for a slab the pattern runs along the front and from front to back.
         faces.Add(
-            Material, Laying.Beds, corner + up * Height, along, Length, back, Width, PatternStart, extra: MeetsGround ? 1f : 0f);
+            Material, Laying.Beds, corner + up * Height, along, Length, back, Width, PatternStart, extra: (int)GroundAt + 16 * (int)JoinedAt);
 
         // The four edges, as far as they stand out of the ground.
         ReadOnlySpan<(Vector3 Origin, Vector3 Along, float Length)> sides =

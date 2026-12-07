@@ -191,7 +191,8 @@ SmartCore/
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
-      ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, sampling the shade
+      ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, what a hard surface
+      │                          mirrors, sampling the shade
       ├─ Ui/                     The user interface: a list of shapes drawn in one call, a baked font, and an
       │                          interface declared afresh each frame, one small function to a widget
       ├─ Items/                  What the player carries: a hand of eight slots, and what an item has to be

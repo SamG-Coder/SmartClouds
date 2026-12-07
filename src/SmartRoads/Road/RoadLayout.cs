@@ -70,11 +70,15 @@ public sealed record RoadLayout(
         ? KerbHeight
         : throw new ArgumentOutOfRangeException(nameof(KerbHeight), "A kerb has to stand above the channel.");
 
-    /// <summary>Length of one slab of footpath, from joint to joint (m).</summary>
-    public const float SlabLength = 1.5f;
+    /// <summary>
+    /// Length of one slab of footpath, from joint to joint (m): the grooves fall on multiples of it
+    /// from where the road starts. It is the step of the grid buildings are set out on, so the
+    /// street's footpaths are cut where a path built up to them is.
+    /// </summary>
+    public const float SlabLength = 1.2f;
 
-    /// <summary>How far a footpath stands above the lawn's soil (m).</summary>
-    public const float PathHeight = 0.012f;
+    /// <summary>How far a footpath stands above the lawn's soil (m): as far as a path that is built does, so the two meet level.</summary>
+    public const float PathHeight = 0.02f;
 
     /// <summary>Length and width of an edging brick as it lies, on its side (m).</summary>
     public const float BrickLength = 0.230f;

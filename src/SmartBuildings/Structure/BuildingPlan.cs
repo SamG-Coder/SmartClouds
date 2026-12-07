@@ -215,7 +215,7 @@ public sealed class BuildingPlan
                 _others.Add(new Slab(corner, Vector2.UnitX, crossings[i + 1] - crossings[i], cuts[band + 1] - cuts[band], height, material)
                 {
                     PatternStart = new Vector2(corner.X - west, south - corner.Y),
-                    MeetsGround = false,
+                    GroundAt = SlabEdges.None,
                     Pour = pour,
                 });
             }

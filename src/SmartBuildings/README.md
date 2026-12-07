@@ -49,7 +49,9 @@ casts shadows on everything else and stops whoever walks into it.
 - **A house stands on its slab.** `Floor` pours one slab under an outline, in one piece however
   many corners it has, and lifts the walls onto it: the slab's edge shows under the brickwork all
   round, and its top is the floor inside. Paths and drives are slabs too, grooved like the street's
-  footpaths - it is the same concrete, from one shader file both modules include.
+  footpaths - it is the same concrete, from one shader file both modules include, lit by the
+  same rule and standing as high, so that a path that is built and the footpath it runs into
+  cannot be told apart.
 - **Solid.** Every part is also a box to run into (`Estate.Obstacles`): walls stop the camera,
   doorways let it through, a slab is a step up, a low garden wall can be jumped onto. And every
   face is drawn once more as the sun sees it, into the engine's shade map: buildings shade the
@@ -153,7 +155,9 @@ The brick itself is in four files under `Shaders/include`:
 
 Concrete is one more file, `concrete_slab.glsl`, which divides a face into its slabs and hands
 each point to `SmartEngine/Shaders/shared/concrete_surface.glsl` - the concrete of the street's
-footpaths, moved there so that both modules draw the same.
+footpaths, moved there so that both modules draw the same. What it mirrors of the sun and the
+sky is shared as well (`shared/mirrored_light.glsl`). A slab says what lies beyond each of its
+edges (`Slab.GroundAt`, `Slab.JoinedAt`); concrete poured in one piece has no grooves at all.
 
 `Brickwork` (C#) holds what differs from one kind of brickwork to the next: the size of the
 bricks and joints and the bond, the colours of clay and mortar, how deep the joints are tooled,
@@ -181,7 +185,10 @@ Three things, each knowing nothing of the others' insides:
 - **`GridPlan`** is what has been built: floors, pieces of wall and piers on a grid of cells 1.2 m
   square (five bricks), put down and taken up one at a time, and written to a few lines of text
   to be kept. `ToBuilding` turns it into real parts. Floors in a row become one slab and all of
-  a height one pour. Pieces of wall along a side of their cells become one `Wall` with an opening
+  a height one pour. A piece of path is one slab of paving the size of its cell, its grooves on
+  the lines of the grid, and every edge of it is finished for what lies beyond: tooled smooth
+  and dirty where the ground comes up to it, grooved where more path goes on - or the street's
+  footpath, which the plan is told of (`alsoPaved`). Pieces of wall along a side of their cells become one `Wall` with an opening
   for every door and window among them, standing on the floor if there is one. Where two walls
   meet they are joined - a corner that sticks out, or one that goes in - and because a cell is a
   whole number of bricks and every wall counts its bricks from the same grid, walls running

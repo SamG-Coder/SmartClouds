@@ -149,6 +149,17 @@ internal sealed record Neighbourhood(string Name, IReadOnlyList<Building> Standi
     /// <summary>The line of the grid nearest a distance (m): its number.</summary>
     private static int Line(float metres) => (int)MathF.Round(metres / GridPlan.CellSize);
 
+    /// <summary>
+    /// True for a cell one of the street's own footpaths lies on: paved already, though not by
+    /// anything on the grid. A path built up to such a cell meets the footpath as it would more path.
+    /// </summary>
+    public static bool UnderFootpath(Cell cell)
+    {
+        RoadLayout street = RoadLayout.Street;
+        return street.HasPaths
+            && (cell.Z == Line(street.Point.Y - street.PathStart - street.PathWidth) || cell.Z == Line(street.Point.Y + street.PathStart));
+    }
+
     /// <summary>The cells of a rectangle: so many east from a cell and so many south.</summary>
     private static HashSet<Cell> Cells(int west, int north, int wide, int deep)
     {

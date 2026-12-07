@@ -54,7 +54,13 @@ void main()
 
     WallLight light = wallLightAt(world, normal);
     vec3 allRound = lightFromAllRound(normal, light);
-    vec3 colour = (surface.inSun * light.sun + surface.inSky * allRound) * LIGHT_CORRECTION + allRound * MIRRORED;
+
+    // What the surface mirrors besides. Concrete does it as the street's concrete does, by the
+    // same rule (shared/mirrored_light.glsl): a path that is built is lit like the footpath it meets.
+    vec3 mirrored = face.kind == KIND_CONCRETE
+        ? mirroredBy(normal, toCamera, frame.sun.xyz, SHINE_CONCRETE, light.sun, allRound)
+        : allRound * MIRRORED;
+    vec3 colour = (surface.inSun * light.sun + surface.inSky * allRound) * LIGHT_CORRECTION + mirrored;
 
     vec3 sky = texelFetch(skyImage, ivec2(gl_FragCoord.xy), 0).rgb;
     outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), frame.cover.x);

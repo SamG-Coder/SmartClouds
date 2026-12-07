@@ -4,6 +4,7 @@
 #include "road_frame.glsl"
 #include "road_common.glsl"
 #include "shared/solid_shade.glsl"
+#include "shared/mirrored_light.glsl"
 
 // The sky over the road (set 1, with the grain texture). The road does not know how the sky is
 // made; it is handed three pictures of it by whoever draws the sky:
@@ -63,27 +64,15 @@ float skyFacing(vec3 normal)
 }
 
 // ---- What a surface mirrors ----
-const float REFLECTANCE = 0.04;         // share of light mirrored at head-on incidence: much the same for rock, bitumen and concrete
-const float SKY_MIRRORED_ROUGH = 0.75;  // a rough surface mirrors the sky too, in all directions at once: this much of what a smooth one does
-const float SHINE_ROUGH = 8.0;          // a highlight this broad or broader counts as rough ...
-const float SHINE_SMOOTH = 200.0;       // ... and one this tight as smooth
-const float GRAZING_LIMIT = 0.25;       // highlights do not grow without bound as the view flattens: this stands in for the roughness that hides them
-
-// The light a surface mirrors towards the camera: the sun as a highlight, and the sky.
+// The light a surface mirrors towards the camera: the sun as a highlight, and the sky
+// (shared/mirrored_light.glsl, which every module that draws anything hard uses).
 // normal, view  in the road's frame
 // shine         how tight a highlight the surface makes (Blinn-Phong exponent)
 // sunlit        share of the sun's beam that reaches the point
 // skySeen       share of the sky the point sees
 vec3 mirroredLight(vec3 normal, vec3 view, float shine, RoadLight light, float sunlit, float skySeen)
 {
-    // The tiny offset keeps the halfway vector defined when the camera looks straight down the sun's ray.
-    vec3 halfway = normalize(frame.sun.xyz + view + vec3(0.0, 1e-4, 0.0));
-    float towardsCamera = max(dot(normal, view), 0.0);
-    float highlight = (shine + 2.0) / 8.0 * pow(max(dot(normal, halfway), 0.0), shine);
-    float mirrored = REFLECTANCE + (1.0 - REFLECTANCE) * pow(1.0 - towardsCamera, 5.0);
-    float smoothness = smoothstep(SHINE_ROUGH, SHINE_SMOOTH, shine);
-    return light.sun * sunlit * REFLECTANCE * highlight / max(towardsCamera, GRAZING_LIMIT)
-         + light.sky * skySeen * mirrored * mix(SKY_MIRRORED_ROUGH, 1.0, smoothness);
+    return mirroredBy(normal, view, frame.sun.xyz, shine, light.sun * sunlit, light.sky * skySeen);
 }
 
 #endif

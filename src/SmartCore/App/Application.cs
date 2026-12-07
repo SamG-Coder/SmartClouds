@@ -128,7 +128,8 @@ internal sealed class Application : IDisposable
         // What is built: whatever stands round the street, and what build mode adds to it by hand.
         // Building is done with the hammer, the first thing the hand carries.
         _build = new BuildMode(
-            options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan());
+            options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan(),
+            options.Road ? Neighbourhood.UnderFootpath : null);
         _hammer = new Hammer(_build);
         _hand.Put(0, _hammer);
         _planSaved = _build.Plan.Version;

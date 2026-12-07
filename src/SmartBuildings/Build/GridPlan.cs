@@ -129,7 +129,11 @@ public sealed class GridPlan
     // ---- From the plan to a building ----
 
     /// <summary>The plan as a building. Null if nothing has been built.</summary>
-    public Building? ToBuilding(string name = "Built by hand")
+    /// <param name="alsoPaved">
+    /// Says of a cell whether it is paved by someone else - a footpath of the street's, say. A path
+    /// built up to such a cell meets it as it would meet more path: with a groove, not with an edge.
+    /// </param>
+    public Building? ToBuilding(string name = "Built by hand", Func<Cell, bool>? alsoPaved = null)
     {
         if (Count == 0)
         {
@@ -138,21 +142,41 @@ public sealed class GridPlan
 
         var parts = new List<Part>();
 
-        // Every row of floors that touch is one slab; all slabs of a height are one pour.
+        // Every row of floors that touch is one slab; all slabs of a height are one pour. (A row
+        // of path goes on only as far as the same lies beyond both its sides: see RowGoesOn.)
         foreach ((Cell cell, FloorPiece floor) in _floors)
         {
-            if (_floors.TryGetValue(cell with { X = cell.X - 1 }, out FloorPiece west) && west == floor)
+            if (RowGoesOn(cell with { X = cell.X - 1 }, floor, alsoPaved))
             {
                 continue;   // not the first of its row
             }
 
             int cells = 1;
-            while (_floors.TryGetValue(cell with { X = cell.X + cells }, out FloorPiece east) && east == floor)
+            while (RowGoesOn(cell with { X = cell.X + cells - 1 }, floor, alsoPaved))
             {
                 cells++;
             }
 
-            parts.Add(FloorPart(cell, cells, floor));
+            // What lies beyond each edge of the row: its front is its south side, its left its west end.
+            Cell last = cell with { X = cell.X + cells - 1 };
+            SlabEdges ground = SlabEdges.None, joined = SlabEdges.None;
+            if (floor.Path)
+            {
+                ReadOnlySpan<(SlabEdges Edge, Beyond What)> edges =
+                [
+                    (SlabEdges.Left, BeyondFloor(cell, -1, 0, floor, alsoPaved)),
+                    (SlabEdges.Right, BeyondFloor(last, 1, 0, floor, alsoPaved)),
+                    (SlabEdges.Front, BeyondFloor(cell, 0, 1, floor, alsoPaved)),
+                    (SlabEdges.Back, BeyondFloor(cell, 0, -1, floor, alsoPaved)),
+                ];
+                foreach ((SlabEdges edge, Beyond what) in edges)
+                {
+                    ground |= what == Beyond.Ground ? edge : SlabEdges.None;
+                    joined |= what == Beyond.More ? edge : SlabEdges.None;
+                }
+            }
+
+            parts.Add(FloorPart(cell, cells, floor, ground, joined));
         }
 
         // Every line of wall pieces that follow one another is one wall, joined at its ends to the walls it meets.
@@ -186,7 +210,8 @@ public sealed class GridPlan
     }
 
     /// <summary>What one floor would be, by itself: for showing it before it is put down.</summary>
-    public Part Preview(Cell cell, FloorPiece floor) => FloorPart(cell, 1, floor);
+    public Part Preview(Cell cell, FloorPiece floor) =>
+        FloorPart(cell, 1, floor, floor.Path ? SlabEdges.All : SlabEdges.None, SlabEdges.None);
 
     /// <summary>What one piece of wall would be, by itself, standing where it would stand.</summary>
     public Part Preview(Cell cell, CellSide side, WallPiece wall) =>
@@ -195,15 +220,67 @@ public sealed class GridPlan
     /// <summary>What one pier would be.</summary>
     public Part Preview(Cell cell, PierPiece pier) => PierPart(cell, pier);
 
+    /// <summary>
+    /// The concrete of a path: slabs the size of a cell, their grooves on the lines of the grid,
+    /// so that every piece of path that is put down is one slab of it.
+    /// </summary>
+    private static readonly Concrete PathConcrete = new(CellSize, CellSize);
+
+    /// <summary>What lies beyond one side of a floor.</summary>
+    private enum Beyond
+    {
+        /// <summary>Nothing built: the ground.</summary>
+        Ground,
+
+        /// <summary>More of the same floor, or paving of someone else's.</summary>
+        More,
+
+        /// <summary>A floor of another kind, or at another height.</summary>
+        Other,
+    }
+
+    private Beyond BeyondFloor(Cell cell, int east, int south, FloorPiece floor, Func<Cell, bool>? alsoPaved)
+    {
+        Cell beyond = new(cell.X + east, cell.Z + south);
+        if (_floors.TryGetValue(beyond, out FloorPiece there))
+        {
+            return there == floor ? Beyond.More : Beyond.Other;
+        }
+
+        return alsoPaved?.Invoke(beyond) == true ? Beyond.More : Beyond.Ground;
+    }
+
+    /// <summary>
+    /// True if a cell's floor and the floor east of it are one slab: the same floor, and - for a
+    /// path, whose edges show - with the same lying beyond both to the north and to the south, so
+    /// that the slab's long edges are the same from end to end.
+    /// </summary>
+    private bool RowGoesOn(Cell cell, FloorPiece floor, Func<Cell, bool>? alsoPaved)
+    {
+        Cell east = cell with { X = cell.X + 1 };
+        if (!_floors.TryGetValue(cell, out FloorPiece here) || here != floor
+            || !_floors.TryGetValue(east, out FloorPiece next) || next != floor)
+        {
+            return false;
+        }
+
+        return !floor.Path
+            || (BeyondFloor(cell, 0, -1, floor, alsoPaved) == BeyondFloor(east, 0, -1, floor, alsoPaved)
+                && BeyondFloor(cell, 0, 1, floor, alsoPaved) == BeyondFloor(east, 0, 1, floor, alsoPaved));
+    }
+
     /// <summary>A row of floors, so many cells east from one, as a slab.</summary>
-    private static Slab FloorPart(Cell first, int cells, FloorPiece floor)
+    /// <param name="ground">The edges of the row the ground comes up to.</param>
+    /// <param name="joined">The edges past which the same concrete goes on.</param>
+    private static Slab FloorPart(Cell first, int cells, FloorPiece floor, SlabEdges ground, SlabEdges joined)
     {
         // A slab's corner is its front's left one, and its front faces south.
         Vector2 corner = new Vector2(first.X, first.Z + 1) * CellSize;
-        return new Slab(corner, Vector2.UnitX, cells * CellSize, CellSize, floor.Height, floor.Path ? Concrete.Paving : Concrete.InOnePiece)
+        return new Slab(corner, Vector2.UnitX, cells * CellSize, CellSize, floor.Height, floor.Path ? PathConcrete : Concrete.InOnePiece)
         {
             PatternStart = new Vector2(corner.X, -corner.Y),
-            MeetsGround = false,
+            GroundAt = ground,
+            JoinedAt = joined,
             Pour = 1 + (int)MathF.Round(floor.Height * 1000f) * 2 + (floor.Path ? 1 : 0),
         };
     }

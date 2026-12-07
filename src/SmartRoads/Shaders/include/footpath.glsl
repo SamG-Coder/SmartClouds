@@ -15,8 +15,9 @@ vec3 pathRadiance(float across, float along, float side, vec3 view, RoadLight li
     float slabLength = frame.path.w;
     vec2 spot = vec2(across + (side < 0.0 ? 0.0 : 57.3), along);
 
-    // Which slab, and where on it. The two paths' grooves do not line up.
-    float slabs = along / slabLength + (side < 0.0 ? 0.0 : 0.37);
+    // Which slab, and where on it. The grooves of both paths fall a whole number of slabs from
+    // where the road starts, so that whatever is laid up to a path can carry them on.
+    float slabs = along / slabLength;
     uint seed = cellSeed(ivec2(int(floor(slabs)), side < 0.0 ? 2 : 3), 71u);
     vec2 onSlab = vec2(across, fract(slabs) * slabLength);
     float fromJoint = (fract(slabs + 0.5) - 0.5) * slabLength;

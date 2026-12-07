@@ -2,6 +2,7 @@
 #define SMARTBUILDINGS_SURFACE_GLSL
 
 #include "building_common.glsl"
+#include "shared/mirrored_light.glsl"   // REFLECTANCE and GRAZING_LIMIT: clay and mortar mirror as other hard things do
 
 // ---- What a material is, at one point ----
 // A material describes each point of a face as a little piece of surface with a shape of its
@@ -27,10 +28,8 @@ struct Surface
     vec3 inSky;  // share of the light from all round sent back: the colour, times how open the point lies to it
 };
 
-const float REFLECTANCE = 0.04;   // share of light a smooth surface of clay or mortar mirrors, seen square on
 const float SKY_TILT = 0.35;      // a surface leaning up towards the sky takes this much more light from all round, one leaning down as much less
 const float SUN_GRAZES = 0.05;    // the sun has to stand this far in front of a face (as the cosine of its angle to it) to light its relief fully
-const float GRAZING_LIMIT = 0.25; // highlights do not grow without bound as the view flattens: this stands in for the roughness that hides them
 
 // The light a piece of relief sends back.
 // sun, view  unit vectors towards the sun and the camera, in the face's frame

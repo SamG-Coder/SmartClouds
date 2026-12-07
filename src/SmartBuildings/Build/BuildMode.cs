@@ -35,6 +35,7 @@ public sealed class BuildMode
     }
 
     private readonly Building[] _standing;
+    private readonly Func<Cell, bool>? _alsoPaved;
     private readonly BuildPiece[] _pieces;
     private readonly string[] _pieceNames;     // the pieces, and last "Brickwork": what the build wheel offers
     private readonly string[] _brickNames;
@@ -56,10 +57,12 @@ public sealed class BuildMode
 
     /// <param name="standing">The buildings that are there already, and stay.</param>
     /// <param name="plan">What has been built by hand so far; nothing, if none is given.</param>
+    /// <param name="alsoPaved">Says of a cell whether someone else has paved it - a footpath of the street's - so that a path built up to it meets it as it would more path (<see cref="GridPlan.ToBuilding"/>).</param>
     /// <param name="pieces">The pieces to build with; every kind there is, if none are given.</param>
-    public BuildMode(IEnumerable<Building> standing, GridPlan? plan = null, params BuildPiece[] pieces)
+    public BuildMode(IEnumerable<Building> standing, GridPlan? plan = null, Func<Cell, bool>? alsoPaved = null, params BuildPiece[] pieces)
     {
         _standing = [.. standing];
+        _alsoPaved = alsoPaved;
         Plan = plan ?? new GridPlan();
         _pieces = pieces.Length > 0 ? pieces : EveryPiece();
         _pieceNames = [.. _pieces.Select(piece => piece.Name), "Brickwork"];
@@ -277,7 +280,7 @@ public sealed class BuildMode
         }
 
         _builtVersion = Plan.Version;
-        Building? built = Plan.ToBuilding();
+        Building? built = Plan.ToBuilding(alsoPaved: _alsoPaved);
         Estate = new Estate(built is null ? _standing : [.. _standing, built]);
         Version++;
     }
