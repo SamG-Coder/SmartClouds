@@ -10,7 +10,9 @@ namespace SmartBuildings.Finishes;
 /// <param name="Open">How far open the doors stand: 0 shut, 1 as far as they go.</param>
 /// <param name="HingedAtEnd">For a single door: true to hang it on the far side of the opening instead of the near one.</param>
 /// <param name="Identity">A number of the doorway's own, by which the brush marks on its timber are told from another's.</param>
-public readonly record struct DoorFit(int Leaves, Paint Leaf, Paint Trim, float Open = 0f, bool HingedAtEnd = false, int Identity = 0);
+/// <param name="AgainstWall">True if a wall stands beside the doorway on the side the doors open to: they then stop short of it instead of swinging past square.</param>
+public readonly record struct DoorFit(
+    int Leaves, Paint Leaf, Paint Trim, float Open = 0f, bool HingedAtEnd = false, int Identity = 0, bool AgainstWall = false);
 
 /// <summary>
 /// The joinery of a house, as the boards it is made of: a door in its frame with architraves
@@ -34,8 +36,14 @@ public static class Joinery
     private const float Clearance = 0.003f;
     private const float UnderDoor = 0.005f;
 
-    /// <summary>How far an open door swings (radians): a little past square to the wall.</summary>
+    /// <summary>How far an open door swings (radians): a little past square to the wall it is in.</summary>
     private const float FullyOpen = 1.66f;
+
+    /// <summary>
+    /// ... and how far beside a wall that stands square to its own: just short of that wall, where
+    /// the handle on its far face comes to rest against the brick.
+    /// </summary>
+    private const float OpenAgainstWall = 1.535f;
 
     /// <summary>How far an architrave reaches past the opening it frames (m): what a skirting has to stop short of.</summary>
     public static float ArchitraveReach => ArchitraveWidth - JambThickness + Quirk;
@@ -89,7 +97,7 @@ public static class Joinery
         float clear = width - 2f * JambThickness;
         float leafWidth = (clear - (leaves + 1) * Clearance) / leaves;
         float leafHeight = height - JambThickness - Clearance - UnderDoor;
-        float angle = Math.Clamp(fit.Open, 0f, 1f) * FullyOpen;
+        float angle = Math.Clamp(fit.Open, 0f, 1f) * (fit.AgainstWall ? OpenAgainstWall : FullyOpen);
         for (int leaf = 0; leaf < leaves; leaf++)
         {
             bool atEnd = leaves == 2 ? leaf == 1 : fit.HingedAtEnd;

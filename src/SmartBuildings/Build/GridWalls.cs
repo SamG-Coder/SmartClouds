@@ -603,9 +603,26 @@ internal static class GridWalls
                     (Cell cell, CellSide side) = EdgeOfPiece(along);
                     bool frontIsFront = frontIsOutward != door.OpensOutward;
                     Vector2 foot = frontIsFront ? start + heading * from : start + heading * (from + width) - outward * thickness;
+
+                    // A wall that stands square to this one at either side of the doorway, on the side
+                    // the door opens to: the door is hung on that side, to fold back against it, and
+                    // stops short of it. (The doorway's sides as the door has them: its own left and right.)
+                    Vector2 opensTo = frontIsFront ? -outward : outward;
+                    bool WallBeside(int corner)
+                    {
+                        int n = run.Forward ? corner : run.Pieces - corner;
+                        (int i, int j) = run.Horizontal ? (run.I + n, run.J) : (run.I, run.J + n);
+                        Arm arm = opensTo.X > 0.5f ? Arm.East : opensTo.X < -0.5f ? Arm.West : opensTo.Y > 0.5f ? Arm.South : Arm.North;
+                        (bool horizontal, int ei, int ej) = EdgeOfArm(i, j, arm);
+                        return TryPiece(plan, horizontal, ei, ej, out _);
+                    }
+
+                    bool wallAtStart = WallBeside(frontIsFront ? along : along + pieces);
+                    bool wallAtEnd = WallBeside(frontIsFront ? along + pieces : along);
                     var fit = new DoorFit(
                         pieces, Paint.Colours[door.Paint], Paint.Colours[door.Trim], shown is null ? plan.DoorOpenness((cell, side)) : 0f,
-                        HingedAtEnd: true, Identity: ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (int)side) | 1);
+                        HingedAtEnd: wallAtEnd || !wallAtStart, Identity: ((cell.X * 73856093) ^ (cell.Z * 19349663) ^ (int)side) | 1,
+                        AgainstWall: wallAtStart || wallAtEnd);
                     fitted.AddRange(Joinery.Door(
                         new Vector3(foot.X, run.Kind.Base, foot.Y), frontIsFront ? heading : -heading, width, head, thickness, fit));
                 }
