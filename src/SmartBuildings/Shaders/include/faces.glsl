@@ -1,11 +1,13 @@
 #ifndef SMARTBUILDINGS_FACES_GLSL
 #define SMARTBUILDINGS_FACES_GLSL
 
-// Everything that is drawn of a building is a flat, four-cornered face out of this list.
+// Everything that is drawn of a building is a flat face out of this list: four-cornered, or -
+// with one corner cut off - three-cornered.
 // Mirrors Structure/Face.cs - keep them in sync, field for field (std430, 96 bytes).
 struct Face
 {
-    vec4 origin;   // xyz = the face's lower left corner as seen from outside (world, m)
+    vec4 origin;   // xyz = the face's lower left corner as seen from outside (world, m); w = 0 for a face with all four of its
+                   // corners, or 1 + the number of the one that is cut off (0 lower left, 1 lower right, 2 upper left, 3 upper right)
     vec4 along;    // xyz = unit vector to the right along the face, w = the face's width (m)
     vec4 up;       // xyz = unit vector up the face, w = its height (m); the face looks out along cross(along, up)
     vec4 pattern;  // where the face lies in the pattern its units are laid in: xy = the pattern's coordinates at the lower
@@ -27,5 +29,13 @@ layout(set = 1, binding = 0, std430) readonly buffer FaceList
 {
     Face faces[];
 };
+
+// Which corner of a face one of its four corners is drawn at: itself - or, if it is the one cut
+// off, the corner beside it, which leaves the three-cornered face the other three make.
+int cornerOf(Face face, int corner)
+{
+    int cut = int(face.origin.w + 0.5) - 1;
+    return corner == cut ? corner ^ 1 : corner;
+}
 
 #endif

@@ -17,8 +17,9 @@ public enum SlabEdges
 }
 
 /// <summary>
-/// A flat slab lying on the ground: a floor, a path, a drive. Its top is what is seen; its edges
-/// show only as far as it stands above the ground.
+/// A flat slab: lying on the ground - a floor, a path, a drive - or, with a <see cref="Base"/>,
+/// up on something: across the tops of walls, or as a step of a stair. Its top is what is mostly
+/// seen; its edges show as far as it is thick; raised, its underside shows as well.
 /// </summary>
 /// <param name="Corner">The front's left corner as seen from the front (x, z), in metres.</param>
 /// <param name="Along">Direction of the front, from that corner to the right; it is made a unit vector. The slab lies behind its front.</param>
@@ -52,6 +53,15 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
     /// </summary>
     public SlabEdges JoinedAt { get; init; }
 
+    /// <summary>Height of its underside above the ground (m): 0 for a slab that lies on the ground. <see cref="Height"/> is its thickness above that.</summary>
+    public float Base { get; init; }
+
+    /// <summary>What its top is painted with, or null for bare concrete.</summary>
+    public Finishes.Paint? TopPaint { get; init; }
+
+    /// <summary>What its underside is painted with, if it is raised: the ceiling of what is below it. Null for bare concrete.</summary>
+    public Finishes.Paint? UnderPaint { get; init; }
+
     public override Part Placed(in Matrix3x2 onto) =>
         new Slab(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Length, Width, Height, Material)
         {
@@ -59,16 +69,25 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
             GroundAt = GroundAt,
             JoinedAt = JoinedAt,
             Pour = Pour,
+            Base = Base,
+            TopPaint = TopPaint,
+            UnderPaint = UnderPaint,
         };
 
     /// <summary>The middle of the slab on the ground.</summary>
     private Vector2 Middle => Corner + Along * (0.5f * Length) + new Vector2(Along.Y, -Along.X) * (0.5f * Width);
 
-    internal override void AddPaving(List<GroundRectangle> paving) =>
-        paving.Add(new GroundRectangle(Middle, Along, 0.5f * Length, 0.5f * Width));
+    internal override void AddPaving(List<GroundRectangle> paving)
+    {
+        // Only a slab that lies on the ground keeps anything from growing.
+        if (Base < 0.01f)
+        {
+            paving.Add(new GroundRectangle(Middle, Along, 0.5f * Length, 0.5f * Width));
+        }
+    }
 
     internal override void AddObstacles(List<Obstacle> obstacles) =>
-        obstacles.Add(new Obstacle(Middle, Along, 0.5f * Length, 0.5f * Width, 0f, Height));
+        obstacles.Add(new Obstacle(Middle, Along, 0.5f * Length, 0.5f * Width, Base, Base + Height));
 
     internal override void AddFaces(FaceList faces)
     {
@@ -81,11 +100,32 @@ public sealed record Slab(Vector2 Corner, Vector2 Along, float Length, float Wid
         Vector3 up = Vector3.UnitY;
         Vector3 outward = new(-along.Z, 0f, along.X);
         Vector3 back = -outward;
-        Vector3 corner = new(Corner.X, 0f, Corner.Y);
+        Vector3 corner = new(Corner.X, Base, Corner.Y);
 
         // The top: for a slab the pattern runs along the front and from front to back.
-        faces.Add(
-            Material, Laying.Beds, corner + up * Height, along, Length, back, Width, PatternStart, extra: (int)GroundAt + 16 * (int)JoinedAt);
+        if (TopPaint is not null)
+        {
+            faces.AddFinished(TopPaint, Finishes.Moulding.Lining, 0u, corner + up * Height, along, Length, back, Width, PatternStart);
+        }
+        else
+        {
+            faces.Add(
+                Material, Laying.Beds, corner + up * Height, along, Length, back, Width, PatternStart, extra: (int)GroundAt + 16 * (int)JoinedAt);
+        }
+
+        // Raised, its underside: painted as a ceiling, or the bare concrete the formwork left.
+        if (Base > 0.01f)
+        {
+            if (UnderPaint is not null)
+            {
+                faces.AddFinished(UnderPaint, Finishes.Moulding.Lining, 0u, corner + back * Width, along, Length, outward, Width, PatternStart);
+            }
+            else
+            {
+                faces.Add(Material, Laying.Courses, corner + back * Width, along, Length, outward, Width, Vector2.Zero);
+            }
+        }
+
 
         // The four edges, as far as they stand out of the ground.
         ReadOnlySpan<(Vector3 Origin, Vector3 Along, float Length)> sides =

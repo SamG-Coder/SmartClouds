@@ -37,6 +37,12 @@ internal struct BuildingUniforms
     /// <summary>x = how much of what is behind them the faces hide: 1 for what is built, less for a piece shown before it is.</summary>
     public Vector4 Cover;
 
+    /// <summary>World to the clip space of the map of what is overhead: the buildings seen from straight above, in depth.</summary>
+    public Matrix4x4 OverheadToMap;
+
+    /// <summary>xy = middle of the ground that map covers (m), z = how far from it the map reaches (m), w = 0 if there is no such map.</summary>
+    public Vector4 Overhead;
+
     /// <summary>The kinds of brickwork in use; a face says which is its own.</summary>
     public BrickworkTable Brickworks;
 }

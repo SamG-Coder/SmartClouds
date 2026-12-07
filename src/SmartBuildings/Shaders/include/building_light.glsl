@@ -20,12 +20,94 @@ layout(set = 1, binding = 4) uniform sampler2D skyOnGround;
 // And the shade of everything solid - these buildings among it - as the sun sees it.
 layout(set = 1, binding = 5) uniform sampler2DShadow solidShadeMap;
 
+// And the buildings as seen from straight above, in depth: what is overhead of any point. Under
+// a roof the sky does not light a room; what comes in at the windows and off the walls does.
+layout(set = 1, binding = 6) uniform sampler2DShadow overheadMap;
+
 // The light at one spot.
 struct WallLight
 {
-    vec3 sun;  // straight from the sun's disc, on a surface facing it: what casts shadows
-    vec3 sky;  // from everywhere else, on level ground
+    vec3 sun;       // straight from the sun's disc, on a surface facing it: what casts shadows
+    vec3 sky;       // from everywhere else, on level ground
+    vec3 indoors;   // what there is of it in a room: see INDOORS_...
+    float open;     // how open to the sky the spot is: 1 out of doors, 0 well under a roof
 };
+
+// ---- Under a roof ----
+// The map holds only what roofs: slabs, and the undersides of stairs (wall_overhead.vert). It
+// knows what is overhead of a point, not what stands beside it - a wall keeps the sky off a floor
+// as surely as a roof does - so the sky is not let in sideways under a roof at all. A spot is
+// under cover if roof is straight over it; a spot that is not, but is closed in by roof most of
+// the way round - the floor at the bottom of a stair's well - sees a strip of sky, and gets that
+// much of it. Where nothing is roofed, nothing here changes anything.
+const float OVERHEAD_LIFT = 0.06;     // what is overhead begins this far above the spot (m) - below it, for an underside
+const float OVERHEAD_CLEAR = 0.15;    // an upright face is judged by a spot this far out in front of it (m)
+const float OVERHEAD_OWN = 0.05;      // 'straight over' is judged over a patch this far round the spot (m): the edge of a roof's light is about twice this soft
+const float OVERHEAD_ROUND = 1.0;     // 'closed in' is judged on a ring this far round it (m)
+const float CLOSED_IN_FROM = 0.5;     // roof over this share of the ring, or less, takes nothing off the sky: a house beside the spot is half ...
+const float CLOSED_IN_BY = 0.9;       // ... and over this share, all of it
+const float UNDER_ROUND = 0.4;        // an underside is under cover if roof goes on round it this far (m) ...
+const float UNDER_FROM = 0.15;        // ... over more than this share of that ring ...
+const float UNDER_BY = 0.4;           // ... and wholly so by this: the corner of a room
+
+// Eight places on a ring.
+const vec2 OVERHEAD_RING[8] = vec2[8](
+    vec2(0.924, 0.383), vec2(0.383, 0.924), vec2(-0.383, 0.924), vec2(-0.924, 0.383),
+    vec2(-0.924, -0.383), vec2(-0.383, -0.924), vec2(0.383, -0.924), vec2(0.924, -0.383));
+
+// Whether nothing is over a point: 1 if so, 0 if something is (filtered: between the two at an edge).
+float nothingOver(vec3 point)
+{
+    vec4 clip = frame.overheadToMap * vec4(point, 1.0);
+    return texture(overheadMap, vec3(clip.xy * 0.5 + 0.5, clip.z));
+}
+
+// Share of a ring round a point that has something over it.
+float roofRound(vec3 middle, float radius)
+{
+    float open = 0.0;
+    for (int place = 0; place < 8; place++)
+    {
+        open += nothingOver(middle + vec3(OVERHEAD_RING[place].x, 0.0, OVERHEAD_RING[place].y) * radius);
+    }
+
+    return 1.0 - open / 8.0;
+}
+
+// How open to the sky a point of a surface is: 1 out of doors, 0 under a roof.
+float openToSky(vec3 position, vec3 normal)
+{
+    if (frame.overhead.w <= 0.0 || distance(position.xz, frame.overhead.xy) > frame.overhead.z - 2.0 * OVERHEAD_ROUND)
+    {
+        return 1.0;
+    }
+
+    if (normal.y < -0.5)
+    {
+        // An underside has itself overhead; what matters is whether it is the underside of a roof.
+        return 1.0 - smoothstep(UNDER_FROM, UNDER_BY, roofRound(position - vec3(0.0, OVERHEAD_LIFT, 0.0), UNDER_ROUND));
+    }
+
+    vec3 middle = position + vec3(normal.x, OVERHEAD_LIFT, normal.z) * vec3(OVERHEAD_CLEAR, 1.0, OVERHEAD_CLEAR);
+    float own = 0.2 * (nothingOver(middle)
+        + nothingOver(middle + vec3(OVERHEAD_OWN, 0.0, 0.0)) + nothingOver(middle - vec3(OVERHEAD_OWN, 0.0, 0.0))
+        + nothingOver(middle + vec3(0.0, 0.0, OVERHEAD_OWN)) + nothingOver(middle - vec3(0.0, 0.0, OVERHEAD_OWN)));
+    if (own <= 0.0)
+    {
+        return 0.0;
+    }
+
+    return own * (1.0 - smoothstep(CLOSED_IN_FROM, CLOSED_IN_BY, roofRound(middle, OVERHEAD_ROUND)));
+}
+
+// Indoors. What lights a room is the daylight that comes in at its openings and is passed about
+// by its floor, walls and ceiling: a share of the sky's light, most of its blue lost on the way,
+// and a smaller share of the sunlight that falls on the ground outside - a room is a little
+// darker than the shade out of doors, under cloud or a clear sky alike.
+const float INDOORS_SKY = 0.30;     // the share of the sky's light
+const float INDOORS_SUN = 0.11;     // ... and of the sunlight on level ground
+const float INDOORS_PALE = 0.7;     // how much of the sky's colour is lost
+const float INDOORS_SHAPED = 0.2;   // it comes from no way in particular: a floor gets this much more of it than a wall, a ceiling this much less
 
 // What comes through a cloud does not come from the sun's disc any more but from all over the
 // cloud: it lights a wall like more sky. How much of the sunlight is still a beam is judged from
@@ -44,7 +126,9 @@ WallLight wallLightAt(vec3 position, vec3 normal)
 
     float beam = smoothstep(SUN_HIDDEN, SUN_OUT, luminance(sun) / max(luminance(sky), 1e-5));
     float reaches = sunPastSolids(solidShadeMap, frame.shadeToMap, frame.shade, frame.shadeMiddle.xy, position, normal, dot(normal, frame.sun.xyz));
-    return WallLight(sun * beam * reaches, sky + sun * (1.0 - beam) * max(frame.sun.y, 0.0));
+    vec3 skyAndCloud = sky + sun * (1.0 - beam) * max(frame.sun.y, 0.0);
+    vec3 indoors = mix(skyAndCloud, vec3(luminance(skyAndCloud)), INDOORS_PALE) * INDOORS_SKY + sun * (beam * max(frame.sun.y, 0.0) * INDOORS_SUN);
+    return WallLight(sun * beam * reaches, skyAndCloud, indoors, openToSky(position, normal));
 }
 
 // ---- Light from all round on a surface that is not level ----
@@ -71,7 +155,13 @@ vec3 lightFromAllRound(vec3 normal, WallLight light)
     vec3 skyFrom = normalize(vec3(frame.sun.x, 0.0, frame.sun.z) * SKY_LEAN + vec3(0.0, 1.0, 0.0));
     float skyFaced = (0.5 + 0.5 * dot(normal, skyFrom)) / (0.5 + 0.5 * skyFrom.y);
     vec3 ground = (light.sun * max(frame.sun.y, 0.0) + light.sky) * GROUND_RETURNS;
-    return light.sky * skyFaced + ground * (0.5 - 0.5 * normal.y);
+    vec3 outdoors = light.sky * skyFaced + ground * (0.5 - 0.5 * normal.y);
+    if (light.open >= 1.0)
+    {
+        return outdoors;
+    }
+
+    return mix(light.indoors * (1.0 + INDOORS_SHAPED * normal.y), outdoors, light.open);
 }
 
 #endif

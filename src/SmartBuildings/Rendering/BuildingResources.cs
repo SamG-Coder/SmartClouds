@@ -7,8 +7,8 @@ namespace SmartBuildings.Rendering;
 
 /// <summary>
 /// Descriptor set 1 of the buildings' shaders: the list of faces to draw, the texture that gives
-/// surfaces their grain, the three pictures of the sky the buildings are handed, and the map of
-/// the shade of solid things (see <see cref="SkyOverBuildings"/>, <c>Shaders/include/faces.glsl</c>,
+/// surfaces their grain, the three pictures of the sky the buildings are handed, the map of
+/// the shade of solid things and the map of what is overhead (see <see cref="SkyOverBuildings"/>, <c>Shaders/include/faces.glsl</c>,
 /// <c>building_noise.glsl</c> and <c>building_light.glsl</c>).
 /// <para>
 /// There is the set of what is built - its list of faces has room to spare, and is written a
@@ -21,6 +21,9 @@ internal sealed unsafe class BuildingResources : IDisposable
 {
     private const uint GrainSize = 1024;
 
+    /// <summary>Width and height in texels of the map of what is overhead.</summary>
+    public const uint OverheadSize = 2048;
+
     private readonly VulkanContext _ctx;
     private readonly GpuImage _grain;
     private readonly DescriptorSet[] _previewSets = new DescriptorSet[FrameLoop.SlotCount];
@@ -28,6 +31,12 @@ internal sealed unsafe class BuildingResources : IDisposable
     private GpuBuffer _faces;
 
     public DescriptorSetLayout Layout { get; }
+
+    /// <summary>
+    /// The map of what is overhead: the buildings as seen from straight above, in depth only,
+    /// drawn afresh each frame round the camera. A point with something over it is under a roof.
+    /// </summary>
+    public GpuImage Overhead { get; }
 
     /// <summary>The set of what is built.</summary>
     public DescriptorSet Set { get; }
@@ -41,7 +50,10 @@ internal sealed unsafe class BuildingResources : IDisposable
 
         var faces = new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit);
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
-        Layout = Descriptors.CreateLayout(ctx, faces, sampled, sampled, sampled, sampled, sampled);
+        Layout = Descriptors.CreateLayout(ctx, faces, sampled, sampled, sampled, sampled, sampled, sampled);
+        Overhead = new GpuImage(
+            ctx, new Extent3D(OverheadSize, OverheadSize, 1), SolidShadows.DepthFormat,
+            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
         Set = Descriptors.Allocate(ctx, Layout);
         _faces = CreateFaceBuffer([]);
         Descriptors.WriteStorageBuffer(ctx, Set, 0, _faces);
@@ -126,6 +138,7 @@ internal sealed unsafe class BuildingResources : IDisposable
     {
         Descriptors.WriteSampledImage(_ctx, set, 1, _grain, _ctx.Samplers.LinearRepeat);
         Descriptors.WriteSampledImage(_ctx, set, 5, shadeMap, _ctx.Samplers.ShadowCompare);
+        Descriptors.WriteSampledImage(_ctx, set, 6, Overhead, _ctx.Samplers.ShadowCompare);
     }
 
     private GpuBuffer CreateFaceBuffer(ReadOnlySpan<Face> faces)
@@ -147,5 +160,6 @@ internal sealed unsafe class BuildingResources : IDisposable
         }
 
         _grain.Dispose();
+        Overhead.Dispose();
     }
 }

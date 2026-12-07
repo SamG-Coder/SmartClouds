@@ -239,7 +239,7 @@ Surface paintedAt(Face face, vec2 onFace, vec2 pixel, vec3 sun, vec3 view)
     }
 
     float open = 1.0 - HOLLOW_DARK * 0.25 * hidden;
-    open *= cross(face.along.xyz, face.up.xyz).y < -0.5 ? SOFFIT : 1.0;
+    open *= shape != SHAPE_LINING && cross(face.along.xyz, face.up.xyz).y < -0.5 ? SOFFIT : 1.0;   // (a lining that looks down is a ceiling: no nook)
 
     // Whether a moulding stands between the point and the sun: a few steps towards it along the face.
     float reached = 1.0;

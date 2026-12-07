@@ -13,7 +13,8 @@ layout(location = 1) flat out int outFace;   // which face
 void main()
 {
     Face face = faces[gl_InstanceIndex];
-    vec2 spot = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1) * vec2(face.along.w, face.up.w);
+    int corner = cornerOf(face, gl_VertexIndex);
+    vec2 spot = vec2(corner & 1, corner >> 1) * vec2(face.along.w, face.up.w);
     vec3 world = face.origin.xyz + face.along.xyz * spot.x + face.up.xyz * spot.y;
 
     // A face that looks away from the camera cannot be seen (walls are solid): all four of its

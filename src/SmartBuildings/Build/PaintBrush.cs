@@ -11,7 +11,8 @@ namespace SmartBuildings.Build;
 
 /// <summary>
 /// The brush: the item that paints. With it in hand, whatever painted thing is looked at - a
-/// door, the frame and architraves round it, a skirting, the lining of a wall - takes the paint on
+/// door, the frame and architraves round it, a skirting, the lining of a wall, the top of a slab
+/// or the ceiling it makes - takes the paint on
 /// the brush at the main button; the other button takes the colour looked at onto the brush; the
 /// menu key brings up the wheel of paints. Bare brick is not painted: it is lined first.
 /// </summary>
@@ -28,6 +29,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         Trim,
         Skirting,
         Lining,
+        Floor,
+        Ceiling,
     }
 
     private readonly string[] _names = [.. Finishes.Paint.Colours.Select(paint => paint.Name)];
@@ -108,6 +111,11 @@ public sealed class PaintBrush(BuildMode build) : IItem
             // A door is painted where it stands: open as well as shut.
             (what, hit) = (What.Door, new WallHit(new WallFace(door.Cell, door.Side, false), 0f, 0f, 0f, Door: true));
         }
+        else if (plan.FloorLookedAt(camera.Position, camera.Forward, Reach) is { } slab && (what == What.Nothing || slab.Distance < hit.Distance))
+        {
+            // A slab, if it is met before any wall: its top, or - from below - the ceiling it is. (Its cell stands in for a wall's face.)
+            (what, hit) = (slab.FromBelow ? What.Ceiling : What.Floor, new WallHit(new WallFace(slab.Cell, CellSide.South, false), 0f, 0f, slab.Distance, Door: false));
+        }
         if (use)
         {
             Apply(plan, what, hit, Paint);
@@ -129,6 +137,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
             What.Trim => "a door's frame",
             What.Skirting => "a skirting",
             What.Lining => "a wall",
+            What.Floor => "a slab",
+            What.Ceiling => "a ceiling",
             What.BareWall => "bare brick - line it first (Finishes on the build wheel)",
             _ => "nothing to paint",
         };
@@ -200,6 +210,8 @@ public sealed class PaintBrush(BuildMode build) : IItem
         What.Trim => plan.Doors[(hit.Face.Cell, hit.Face.Side)].Trim,
         What.Skirting => plan.Skirtings[hit.Face],
         What.Lining => plan.Linings[hit.Face],
+        What.Floor => plan.Floors[hit.Face.Cell].TopPaint,
+        What.Ceiling => plan.Floors[hit.Face.Cell].UnderPaint,
         _ => -1,
     };
 
@@ -218,6 +230,9 @@ public sealed class PaintBrush(BuildMode build) : IItem
                 break;
             case What.Lining:
                 plan.SetLining(hit.Face, paint);
+                break;
+            case What.Floor or What.Ceiling:
+                plan.PaintFloor(hit.Face.Cell, underside: what == What.Ceiling, paint);
                 break;
         }
     }

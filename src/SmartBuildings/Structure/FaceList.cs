@@ -51,9 +51,10 @@ internal sealed class FaceList(MaterialTable materials)
     /// <param name="pattern">Where the lower left corner lies in the pattern of units (m).</param>
     /// <param name="direction">+1 if the pattern runs to the right, -1 if to the left.</param>
     /// <param name="extra">What the laying needs besides (see <see cref="Face.Pattern"/>): the course's height for beds, the sides' beginnings for the top of a block.</param>
+    /// <param name="cut">The corner that is cut off, for a three-cornered face (0 lower left, 1 lower right, 2 upper left, 3 upper right); -1 for none.</param>
     public void Add(
         BuildingMaterial material, Laying laying, Vector3 origin, Vector3 along, float width, Vector3 up, float height,
-        Vector2 pattern, float direction = 1f, float extra = 0f)
+        Vector2 pattern, float direction = 1f, float extra = 0f, int cut = -1)
     {
         if (width < Smallest || height < Smallest)
         {
@@ -65,7 +66,7 @@ internal sealed class FaceList(MaterialTable materials)
 
         _faces.Add(new Face
         {
-            Origin = new Vector4(origin, 0f),
+            Origin = new Vector4(origin, cut + 1),
             Along = new Vector4(along, width),
             Up = new Vector4(up, height),
             Pattern = new Vector4(pattern, direction, extra),

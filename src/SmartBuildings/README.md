@@ -70,7 +70,19 @@ casts shadows on everything else and stops whoever walks into it.
   all pieces, taken from a build wheel, and so is the kind of brick. Pieces are not loose blocks:
   floors that touch become one pour, pieces of wall in a line one wall, walls that meet are bonded
   round the corner, and what is built is solid, shaded and bare of lawn at once.
-- **Cheap to draw.** Everything is a flat four-cornered face out of one list on the GPU that
+- **Storeys, and nothing floats.** A slab can go a level up, across the tops of the walls - a
+  roof, and the floor of the storey above - but only where it rests on the top of a wall or joins
+  a slab that is there; a wall up there stands on a slab. And nothing that something rests on can
+  be taken away from under it: the wall the roof needs stays, and says why. Slabs are painted
+  like everything else, top and underside - a ceiling.
+- **Stairs that line up.** A piece of stair is four concrete steps in one cell; the next piece
+  goes where the flight ends, and four of them arrive at the storey above, level with its slab.
+  One height of step from bottom to top, a waist of concrete sloping under them, and they are
+  walked up like any steps. The slab above stays open over a flight: the stairs come up through it.
+- **Under a roof it is indoors.** A room with a slab over it is not lit by the open sky: it
+  gets a dim, even daylight with the blue gone out of it, sun through its openings, and its
+  ceiling is not lit by the lawn. Out of doors nothing changes.
+- **Cheap to draw.** Everything is a flat face out of one list on the GPU that
   changes only when the buildings do. A frame costs one small draw call per building in view,
   nearest first, and nothing for the rest.
 - **Fitted out, and painted.** A doorway takes a door: a two-panel door in its frame, architraves
@@ -138,9 +150,11 @@ on and off.
 
 1. **Faces.** `Estate` asks every part for its faces: the front and back of a wall cut into
    rectangles round its openings, its top, its ends, the sides, sill and head of every opening;
-   the four sides and the top of a pier; the top and the edges of a slab. A face
+   the four sides and the top of a pier; the top and the edges of a slab, and its underside if
+   it is raised; the treads, risers, sides and sloping underside of a stair. A face
    (`Structure/Face.cs`, 96 bytes) is a corner, two edges, where it lies in the pattern its units
-   are laid in, and which material. The default street is 11 buildings in 894 faces. The same
+   are laid in, and which material. It has four corners, or - one of them cut off - three: the
+   side of a stair under its steps is made of those. The default street is 11 buildings in 894 faces. The same
    pass over the parts collects their boxes (`Estate.Obstacles`) and the ground their slabs cover
    (`Estate.Paving`).
 2. **`wall.vert`.** No vertex buffer: the instance number says which face, the vertex number which
@@ -152,6 +166,15 @@ on and off.
    much as it faces that.
 4. **`wall_shadow.vert`** draws the same faces as the sun sees them, depth only, into the engine's
    shade map (`SolidShadows`), which the lawn, the road and the buildings then all look up.
+5. **`wall_overhead.vert`** draws what roofs - faces that are level and wide: slabs, the
+   undersides of stairs - once more from straight above, depth only, into a map of what is
+   overhead, round the camera (64 m each way, 6 cm to a texel). `building_light.glsl` asks it of
+   every point: with roof straight over it the point is indoors, and the sky's light and the
+   lawn's give way to a room's (`INDOORS_...`); with none, but roof most of the way round - the
+   floor at the foot of a stair's well - it gets a share of the sky. The map cannot see walls,
+   so the sky is never let in sideways under a roof: no light leaks along the foot of a wall,
+   and none comes in at a window but the sun's. Narrow level faces - the top of a wall, the wall
+   over a doorway - roof nothing, so a scene with no slab overhead is drawn exactly as before.
 
 The brick itself is in four files under `Shaders/include`:
 
@@ -217,10 +240,35 @@ Three things, each knowing nothing of the others' insides:
   alter (the walls joined round corners to the one changed, wherever they begin), and only
   those are made again: 66,000 random changes, each followed by making only what was marked,
   come to exactly the plan made from nothing every time.
+- **Levels.** A cell has a level (`Cell.Level`): 0 on the ground, 1 across the tops of the
+  ground floor's walls, and so on up, 2.72 m apart (`GridPlan.LevelHeight`: the slab and thirty
+  courses). A floor a level up is a slab with an underside (`Slab.Base`); walls on it stand on
+  it; everything that worked on the ground works up there, kept apart level by level. A chunk
+  holds every level of its eight cells square.
+- **What rests on what** is one question asked of every change (`GridPlan.SoundIf`): with the
+  change made - as if - is everything round it still sound? A floor up a level has to be the
+  slab of a house, held up - joined through the floors of its level to one that rests on a wall
+  whose top is where the level begins - and not where stairs come up; a wall up there needs a
+  slab under it; a flight needs the slab it starts on. So a slab is laid from the top of a wall
+  or beside another slab, a wall that holds the roof can be given a window but not made low or
+  taken away while it is the last, and the ground slab cannot be pulled from under a wall that
+  carries something. A piece says in a few words why it cannot go, or stay
+  (`BuildPiece.CannotPlace`, `CannotRemove`): build mode outlines it in red and shows the words.
+  After each of 66,000 random changes - rooms, roofs, walls on roofs, stairs, things taken away -
+  a check that works it out afresh found nothing resting on nothing.
+- **Stairs** are pieces too (`StairBuild`, `GridPlan.SetStair`, `Structure/Steps.cs`): four
+  steps to a cell, 170 mm up and 300 mm along, so that four pieces are one level. The first of a
+  flight goes on a slab and climbs the way the builder looks; the next goes where the flight
+  ends - looking there shows it (`GridPlan.StairLookedAt`) - and the last is short by half a
+  wall's thickness, where the slab it arrives at reaches over the line. The underside slopes
+  one riser below the line of the steps' inner corners, so the first piece is solid under its
+  first step and the waist leaves the floor at the foot of its second. The top piece of a
+  flight is the one that can be taken up.
 - **`BuildPiece`** is one kind of thing to put down: where it would go for a spot that is aimed at
   (a wall on the nearest line of the cell aimed at), the room it takes up, the part it would
-  be there by itself (`Preview`), and how it enters and leaves the plan. `FloorBuild`, `WallBuild`
-  and `PierBuild` cover the seven pieces on the build wheel.
+  be there by itself (`Preview`), and how it enters and leaves the plan. `FloorBuild`, `WallBuild`,
+  `StairBuild` and `PierBuild` cover the pieces on the build wheel that are not fitted to a wall.
+  A floor looked up at goes on the level overhead; looked down on from a slab, beside it.
 - **`BuildMode`** aims along the camera's line of sight, puts down and takes up - again at every
   new place the aim comes to while a button is held, which lays a row - and makes a new `Estate`
   when the plan has changed. What piece, and of what brick, is chosen on the **build wheel**
@@ -243,9 +291,9 @@ Three things, each knowing nothing of the others' insides:
   pieces for them; a piece now aims by what is looked at (`BuildAim`, `GridPlan.LookAt`), so a
   window is cut into a wall, or a wall papered, by looking at the wall. A door that is pushed
   swings over half a second, its chunk made again each frame of that.
-- **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`), says what
-  it is - a door, its frame, a skirting, a lined wall, bare brick - and changes its paint in the
-  plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
+- **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`,
+  `FloorLookedAt`), says what it is - a door, its frame, a skirting, a lined wall, the top of a
+  slab, a ceiling, bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
 - **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
   mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
   does, so it does not care which keys they came from; `HandKeys` tells it what to call them.
@@ -325,9 +373,14 @@ piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096
 
 ## Known limitations
 
-- No roofs, ceilings or glass yet: a house is its walls on its slab, and a window is a hole. So
-  there is no light of a room's own either: inside is lit by the open sky, and mouldings read more
-  faintly in shade than they do indoors by a window.
+- A roof is a flat slab; there are no pitched roofs, no cornices and no glass: a window is a
+  hole. The light indoors is one even level for the whole room, set by eye and not measured: it
+  does not brighten towards a window or darken in a far corner, and the only light that comes in
+  at an opening is the sun's. A wall beside the well of a stair is lit by the sky, as out of doors.
+- What holds a slab up is a wall under any part of the slabs it is joined to, however far away:
+  nothing is worked out about spans. Piers hold nothing up, and stand on the ground only.
+- Stairs are straight flights of one cell's width with no handrail, and are not painted. The
+  slab above must be open over all four pieces of a flight, though a real stair needs less.
 - A door is 1,020 mm wide, the widest standard leaf, because a piece of wall is 1.2 m: the door in
   the reference photos is 820. Its two faces are the two in those photos; the paint is even,
   where the photos' is a patchy undercoat. The sides of openings in a lined wall still show brick.

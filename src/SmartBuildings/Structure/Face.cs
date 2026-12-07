@@ -33,14 +33,18 @@ internal enum Laying
 }
 
 /// <summary>
-/// One flat, four-cornered face of a building, as the shaders are handed it: everything that is
-/// drawn is a list of these. Mirrors <c>Shaders/include/faces.glsl</c> - keep both in sync, field
+/// One flat face of a building, as the shaders are handed it: four-cornered, or - with one corner
+/// cut off - three-cornered. Everything that is drawn is a list of these. Mirrors <c>Shaders/include/faces.glsl</c> - keep both in sync, field
 /// for field (std430, 96 bytes).
 /// </summary>
 [StructLayout(LayoutKind.Sequential)]
 internal struct Face
 {
-    /// <summary>xyz = the face's lower left corner as seen from outside (world, m).</summary>
+    /// <summary>
+    /// xyz = the face's lower left corner as seen from outside (world, m). w = 0 for a face with all
+    /// four corners, or 1 + the number of the corner that is cut off (0 lower left, 1 lower right,
+    /// 2 upper left, 3 upper right): the face is then the three-cornered one the other three make.
+    /// </summary>
     public Vector4 Origin;
 
     /// <summary>xyz = unit vector to the right along the face, w = the face's width (m).</summary>

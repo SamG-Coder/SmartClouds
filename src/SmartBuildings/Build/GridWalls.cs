@@ -8,6 +8,11 @@ namespace SmartBuildings.Build;
 /// <summary>
 /// From the pieces of wall on the lines of a <see cref="GridPlan"/> to walls.
 /// <para>
+/// (Lines and corners are counted here by column and row, the row being a cell's z and its level
+/// in one number - <see cref="GridPlan.Row"/> - so that the walls of one level never meet those of
+/// another, and nothing below has to know about levels.)
+/// </para>
+/// <para>
 /// A piece of wall lies on a line of the grid, from one corner of the grid to the next, half its
 /// thickness either side of the line. Where lines cross, the walls on them have to share the
 /// square in the middle. Pieces of one kind in a row are one wall, running through; two of a kind
@@ -121,7 +126,7 @@ internal static class GridWalls
             {
                 foreach ((Run run, _) in ChainOf(work, RunOf(work, horizontal, ei, ej)))
                 {
-                    marked.Add(GridPlan.ChunkOf(run.Horizontal ? new Cell(run.I, run.J - 1) : new Cell(run.I - 1, run.J)));
+                    marked.Add(GridPlan.ChunkOf(run.Horizontal ? GridPlan.CellIn(run.I, run.J - 1) : GridPlan.CellIn(run.I - 1, run.J)));
                 }
             }
         }
@@ -168,10 +173,10 @@ internal static class GridWalls
     /// </summary>
     private static (bool Horizontal, int I, int J) EdgeOf(Cell cell, CellSide side) => side switch
     {
-        CellSide.South => (true, cell.X, cell.Z + 1),
-        CellSide.North => (true, cell.X, cell.Z),
-        CellSide.East => (false, cell.X + 1, cell.Z),
-        _ => (false, cell.X, cell.Z),
+        CellSide.South => (true, cell.X, GridPlan.Row(cell) + 1),
+        CellSide.North => (true, cell.X, GridPlan.Row(cell)),
+        CellSide.East => (false, cell.X + 1, GridPlan.Row(cell)),
+        _ => (false, cell.X, GridPlan.Row(cell)),
     };
 
     private static (int I, int J) HighCorner(Run run) => run.Horizontal ? (run.I + run.Pieces, run.J) : (run.I, run.J + run.Pieces);
@@ -179,8 +184,8 @@ internal static class GridWalls
     /// <summary>The piece of wall on a piece of line, if there is one.</summary>
     private static bool TryPiece(GridPlan plan, bool horizontal, int i, int j, out WallPiece piece) =>
         horizontal
-            ? plan.Walls.TryGetValue((new Cell(i, j - 1), CellSide.South), out piece)
-            : plan.Walls.TryGetValue((new Cell(i - 1, j), CellSide.East), out piece);
+            ? plan.Walls.TryGetValue((GridPlan.CellIn(i, j - 1), CellSide.South), out piece)
+            : plan.Walls.TryGetValue((GridPlan.CellIn(i - 1, j), CellSide.East), out piece);
 
     private static bool TryKind(GridPlan plan, bool horizontal, int i, int j, out Kind kind)
     {
@@ -190,7 +195,7 @@ internal static class GridWalls
             return false;
         }
 
-        (Cell cell, CellSide side) = horizontal ? (new Cell(i, j - 1), CellSide.South) : (new Cell(i - 1, j), CellSide.East);
+        (Cell cell, CellSide side) = horizontal ? (GridPlan.CellIn(i, j - 1), CellSide.South) : (GridPlan.CellIn(i - 1, j), CellSide.East);
         kind = new Kind(piece.Brick, piece.Height, plan.WallBase(cell, side));
         return true;
     }
@@ -229,7 +234,7 @@ internal static class GridWalls
 
     /// <summary>True if no wall crosses or meets a wall at a corner of the grid it runs through, and no pier stands there.</summary>
     private static bool RunsClearThrough(GridPlan plan, bool horizontal, int i, int j) =>
-        !plan.Piers.ContainsKey(new Cell(i, j))
+        !plan.Piers.ContainsKey(GridPlan.CellIn(i, j))
         && (horizontal
             ? !TryPiece(plan, false, i, j - 1, out _) && !TryPiece(plan, false, i, j, out _)
             : !TryPiece(plan, true, i - 1, j, out _) && !TryPiece(plan, true, i, j, out _));
@@ -519,7 +524,7 @@ internal static class GridWalls
         float half = 0.5f * thickness;
         Vector2 heading = Heading(run);
         Vector2 outward = Outward(run);
-        Vector2 low = new Vector2(run.I, run.J) * CellSize;
+        Vector2 low = new Vector2(run.I, GridPlan.CellIn(run.I, run.J).Z) * CellSize;   // the wall's place on the ground: its row without its level
         Vector2 high = low + (run.Horizontal ? Vector2.UnitX : Vector2.UnitY) * (run.Pieces * CellSize);
         float startOffset = StartOffset(run);
         Vector2 start = (run.Forward ? low : high) + outward * half + heading * startOffset;
@@ -532,7 +537,7 @@ internal static class GridWalls
         (Cell Cell, CellSide Side) EdgeOfPiece(int along)
         {
             int piece = run.Forward ? along : run.Pieces - 1 - along;
-            return run.Horizontal ? (new Cell(run.I + piece, run.J - 1), CellSide.South) : (new Cell(run.I - 1, run.J + piece), CellSide.East);
+            return run.Horizontal ? (GridPlan.CellIn(run.I + piece, run.J - 1), CellSide.South) : (GridPlan.CellIn(run.I - 1, run.J + piece), CellSide.East);
         }
 
         WallOpening OpeningOf(int along) =>

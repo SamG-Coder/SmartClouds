@@ -47,6 +47,12 @@ public sealed unsafe class BuildingRenderer : IDisposable
     /// <summary>How much nearer than it is such a piece is drawn, in the smallest steps of depth there are: about a millimetre a few metres away.</summary>
     private const float PreviewNearer = -60f;
 
+    /// <summary>How far from the camera the map of what is overhead reaches (m). A texel is twice this over the map's size: 6 cm.</summary>
+    private const float OverheadReach = 64f;
+
+    /// <summary>The height the buildings are looked down on from for that map (m): above anything built.</summary>
+    private const float OverheadFrom = 400f;
+
     private readonly VulkanContext _ctx;
     private readonly UniformBlock<BuildingUniforms> _uniforms;
     private readonly UniformBlock<BuildingUniforms> _previewUniforms;
@@ -56,6 +62,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
     private readonly Pipeline _previewPipeline;
     private readonly PipelineLayout _shadeLayout;
     private readonly Pipeline _shadePipeline;
+    private readonly Pipeline _overheadPipeline;
 
     /// <summary>Faces the list on the GPU has room for to begin with.</summary>
     private const int FirstRoom = 4096;
@@ -121,6 +128,11 @@ public sealed unsafe class BuildingRenderer : IDisposable
                 DepthFormat = SolidShadows.DepthFormat,
                 DepthBiasSlope = SolidShadows.DepthBiasSlope,
             });
+
+        // And what roofs, from straight above, in depth only: for the map of what is overhead.
+        _overheadPipeline = PipelineFactory.CreateGraphics(
+            ctx, _shadeLayout, BuildingShaders.Load("wall_overhead.vert.spv"), fragmentSpirv: default,
+            new GraphicsPipelineOptions { Topology = PrimitiveTopology.TriangleStrip, DepthFormat = SolidShadows.DepthFormat });
     }
 
     /// <summary>
@@ -328,6 +340,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
             return;
         }
 
+        (Matrix4x4 overheadToMap, Vector4 overhead) = RecordOverhead(in frame, camera);
         BuildingUniforms uniforms = new()
         {
             ViewProjection = viewProjection,
@@ -338,6 +351,8 @@ public sealed unsafe class BuildingRenderer : IDisposable
             Shade = shade.Settings,
             ShadeMiddle = shade.Middle,
             Cover = new Vector4(1f, 0f, 0f, 0f),
+            OverheadToMap = overheadToMap,
+            Overhead = overhead,
             Brickworks = _brickworks,
         };
 
@@ -378,6 +393,47 @@ public sealed unsafe class BuildingRenderer : IDisposable
     }
 
     /// <summary>
+    /// Draws what roofs the buildings round the camera - their slabs, the undersides of their
+    /// stairs - as seen from straight above, in depth only, into the map of what is overhead
+    /// (<c>Shaders/wall_overhead.vert</c>, <c>include/building_light.glsl</c>): under a roof a room
+    /// is not lit by the sky. Call before the scene is begun.
+    /// </summary>
+    /// <returns>World to the map's clip space, and the numbers the shaders want with it.</returns>
+    private (Matrix4x4 ToMap, Vector4 Settings) RecordOverhead(in Frame frame, Camera camera)
+    {
+        // A square of ground round the camera, moved in whole texels so that the edges of roofs do not crawl.
+        float texel = 2f * OverheadReach / BuildingResources.OverheadSize;
+        Vector2 centre = new(MathF.Floor(camera.Position.X / texel) * texel, MathF.Floor(camera.Position.Z / texel) * texel);
+        Matrix4x4 view = Matrix4x4.CreateLookAt(new Vector3(centre.X, OverheadFrom, centre.Y), new Vector3(centre.X, 0f, centre.Y), -Vector3.UnitZ);
+        Matrix4x4 worldToMap = view * Matrix4x4.CreateOrthographic(2f * OverheadReach, 2f * OverheadReach, 1f, OverheadFrom + 50f);
+
+        Vk vk = _ctx.Vk;
+        CommandBuffer cmd = frame.CommandBuffer;
+        GpuImage map = _resources.Overhead;
+        map.Transition(cmd, ImageLayout.DepthStencilAttachmentOptimal);
+        SceneTarget.Begin(vk, cmd, new Extent2D(BuildingResources.OverheadSize, BuildingResources.OverheadSize), color: null, map, clear: true, keepDepth: true);
+
+        DescriptorSet resources = _resources.Set;
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _overheadPipeline);
+        vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _shadeLayout, 1, 1, &resources, 0, (uint*)null);
+        vk.CmdPushConstants(cmd, _shadeLayout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(Matrix4x4), &worldToMap);
+        ReadOnlySpan<Lot> lots = _estate.Lots;
+        for (int i = 0; i < lots.Length; i++)
+        {
+            Lot lot = lots[i];
+            if (lot.Max.X > centre.X - OverheadReach && lot.Min.X < centre.X + OverheadReach
+                && lot.Max.Z > centre.Y - OverheadReach && lot.Min.Z < centre.Y + OverheadReach)
+            {
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)_firstOnGpu[i]);
+            }
+        }
+
+        SceneTarget.End(vk, cmd);
+        map.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        return (worldToMap, new Vector4(centre, OverheadReach, 1f));
+    }
+
+    /// <summary>
     /// Puts the buildings the camera can see into <see cref="_order"/>, nearest first - what is
     /// drawn first hides what is behind it before that costs anything - and returns how many there are.
     /// </summary>
@@ -404,6 +460,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
     public void Dispose()
     {
         Vk vk = _ctx.Vk;
+        vk.DestroyPipeline(_ctx.Device, _overheadPipeline, null);
         vk.DestroyPipeline(_ctx.Device, _shadePipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _shadeLayout, null);
         vk.DestroyPipeline(_ctx.Device, _previewPipeline, null);

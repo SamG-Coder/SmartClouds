@@ -1,13 +1,18 @@
 using System.Globalization;
 using System.Numerics;
 using SmartBuildings.Brick;
+using SmartBuildings.Finishes;
 using SmartBuildings.Slabs;
 using SmartBuildings.Structure;
 
 namespace SmartBuildings.Build;
 
-/// <summary>One square of the grid buildings are put together on: x counts east, z south.</summary>
-public readonly record struct Cell(int X, int Z);
+/// <summary>
+/// One square of the grid buildings are put together on: x counts east, z south, and the level up
+/// from the ground - 0 for what stands on the ground, 1 for what stands on the tops of its walls,
+/// and so on (<see cref="GridPlan.LevelHeight"/> apart).
+/// </summary>
+public readonly record struct Cell(int X, int Z, int Level = 0);
 
 /// <summary>
 /// A square of <see cref="GridPlan.ChunkCells"/> by as many cells: the piece a plan is turned into
@@ -33,10 +38,24 @@ public enum WallOpening
     Window,
 }
 
-/// <summary>A floor in one cell.</summary>
-/// <param name="Height">How far its top stands above the ground (m).</param>
+/// <summary>A floor in one cell: on the ground, or - a level up - a slab across the tops of the walls below.</summary>
+/// <param name="Height">How far its top stands above the ground, or above the tops of the walls it lies on (m): its thickness.</param>
 /// <param name="Path">True for a path - grooved slabs level with the ground - false for the slab of a house.</param>
-public readonly record struct FloorPiece(float Height, bool Path);
+/// <param name="TopPaint">What its top is painted with (its number in <see cref="Finishes.Paint.Colours"/>), or -1 for bare concrete.</param>
+/// <param name="UnderPaint">What its underside is painted with - the ceiling of the room below - or -1.</param>
+public readonly record struct FloorPiece(float Height, bool Path, int TopPaint = -1, int UnderPaint = -1)
+{
+    /// <summary>True if another floor is the same slab, whatever either is painted with.</summary>
+    public bool SameSlab(FloorPiece other) => Height == other.Height && Path == other.Path;
+}
+
+/// <summary>
+/// A piece of a concrete stair in one cell: four steps, a quarter of the way from one level to the
+/// next. Four pieces in a line, each a quarter higher than the one before, are a flight.
+/// </summary>
+/// <param name="Rises">The side of its cell it climbs towards.</param>
+/// <param name="Quarter">Which quarter of the way up it is: 0 for the one that starts on the floor, 3 for the one that arrives at the level above.</param>
+public readonly record struct StairPiece(CellSide Rises, int Quarter);
 
 /// <summary>
 /// A piece of wall on the line along one side of a cell, from one corner of the grid to the next:
@@ -74,7 +93,7 @@ public readonly record struct WallHit(WallFace Face, float Along, float Up, floa
 public readonly record struct PierPiece(int Brick, float Height);
 
 /// <summary>
-/// What is being built by hand: floors, pieces of wall and piers on a grid of cells
+/// What is being built by hand: floors, pieces of wall, piers and pieces of stair on a grid of cells
 /// <see cref="CellSize"/> square, put down and taken up one at a time. A plan is only that list.
 /// <see cref="ToBuilding"/> turns it into a real building: floors that touch become one pour,
 /// pieces of wall in a line become one wall with its openings, walls that meet are joined at the
@@ -86,6 +105,12 @@ public readonly record struct PierPiece(int Brick, float Height);
 /// (<see cref="TakeChanged"/>): putting down a piece costs what its own corner of the plan costs,
 /// however much has been built elsewhere.
 /// </para>
+/// <para>
+/// A plan has levels (<see cref="Cell.Level"/>): a floor a level up is a slab across the tops of
+/// the walls below - a roof, and the next storey's floor. Up there nothing floats, and nothing
+/// that something rests on can be taken from under it: a change that would leave anything
+/// unsound is refused (see "What rests on what" below).
+/// </para>
 /// </summary>
 public sealed class GridPlan
 {
@@ -95,12 +120,47 @@ public sealed class GridPlan
     /// <summary>Cells along the side of a <see cref="Chunk"/>.</summary>
     public const int ChunkCells = 8;
 
+    /// <summary>
+    /// From one level to the next (m): the slab of a house and the walls on it. The tops of the
+    /// walls of one level are where the next begins; a slab laid there is that level's floor.
+    /// </summary>
+    public const float LevelHeight = FloorThickness + WallHeight;
+
+    /// <summary>Thickness of the slab of a house, on the ground or a level up (m).</summary>
+    public const float FloorThickness = 0.15f;
+
+    /// <summary>Height of the walls of a house, from their slab to their tops (m): thirty courses of brick.</summary>
+    public const float WallHeight = 2.57f;
+
+    /// <summary>How far the pieces of a stair rise each (m), and how many steps that is: four pieces are one level.</summary>
+    public const float StairRise = LevelHeight / 4f;
+    public const int StairSteps = 4;
+
+    /// <summary>Height at which a level begins (m): the ground for level 0, the tops of the walls of the level below for the others.</summary>
+    public static float LevelBase(int level) => level * LevelHeight;
+
+    /// <summary>
+    /// Levels are kept apart, for working out walls, by counting rows on from one level to the
+    /// next: this many rows to a level. A cell's row is its z and its level in one number.
+    /// </summary>
+    internal const int LevelRows = 1 << 16;
+
+    internal static int Row(Cell cell) => cell.Z + cell.Level * LevelRows;
+
+    /// <summary>The cell in a column and a row (<see cref="Row"/>).</summary>
+    internal static Cell CellIn(int x, int row)
+    {
+        int level = (int)Math.Floor((row + LevelRows / 2) / (double)LevelRows);
+        return new Cell(x, row - level * LevelRows, level);
+    }
+
     /// <summary>Where the random numbers of everything built from a plan begin: the same for every chunk of it, so that what crosses from one chunk into the next is of a piece.</summary>
     private const int PlanSeed = 7919;
 
     private readonly Dictionary<Cell, FloorPiece> _floors = [];
     private readonly Dictionary<(Cell Cell, CellSide Side), WallPiece> _walls = [];
     private readonly Dictionary<Cell, PierPiece> _piers = [];
+    private readonly Dictionary<Cell, StairPiece> _stairs = [];
     private readonly Dictionary<(Cell Cell, CellSide Side), DoorPiece> _doors = [];
     private readonly Dictionary<WallFace, int> _linings = [];     // the paint of each face that is lined
     private readonly Dictionary<WallFace, int> _skirtings = [];   // the paint of each face's skirting
@@ -134,7 +194,10 @@ public sealed class GridPlan
     /// <summary>Goes up every time the plan changes.</summary>
     public int Version { get; private set; }
 
-    public int Count => _floors.Count + _walls.Count + _piers.Count;
+    public int Count => _floors.Count + _walls.Count + _piers.Count + _stairs.Count;
+
+    /// <summary>The highest level anything has been built on.</summary>
+    public int TopLevel { get; private set; }
 
     public IReadOnlyDictionary<Cell, FloorPiece> Floors => _floors;
 
@@ -143,49 +206,72 @@ public sealed class GridPlan
 
     public IReadOnlyDictionary<Cell, PierPiece> Piers => _piers;
 
-    public void Set(Cell cell, FloorPiece floor)
+    public IReadOnlyDictionary<Cell, StairPiece> Stairs => _stairs;
+
+    /// <returns>False if the floor cannot be there: up a level with nothing to rest on, or in place of a slab that something needs as it is.</returns>
+    public bool Set(Cell cell, FloorPiece floor)
     {
-        if (!_floors.TryGetValue(cell, out FloorPiece there) || there != floor)
+        bool isThere = _floors.TryGetValue(cell, out FloorPiece there);
+        if (isThere && there == floor)
         {
-            TouchFloor(cell);
-            _floors[cell] = floor;
-            TouchFloor(cell);
-            Version++;
+            return true;
         }
+
+        // The same slab painted otherwise changes nothing that rests on anything; any other change has to leave everything sound.
+        if (!(isThere && there.SameSlab(floor)) && !SoundIf(cell, floor))
+        {
+            return false;
+        }
+
+        TouchFloor(cell);
+        _floors[cell] = floor;
+        TouchFloor(cell);
+        Version++;
+        return true;
     }
 
-    public void Set(Cell cell, CellSide side, WallPiece wall)
+    /// <returns>False if the wall cannot be there: up a level with no slab to stand on, or in place of a wall that holds something up and would not itself.</returns>
+    public bool Set(Cell cell, CellSide side, WallPiece wall)
     {
         (Cell Cell, CellSide Side) edge = Edge(cell, side);
-        if (!_walls.TryGetValue(edge, out WallPiece there) || there != wall)
+        bool isThere = _walls.TryGetValue(edge, out WallPiece there);
+        if (isThere && there == wall)
         {
-            TouchWall(edge.Cell, edge.Side);
-            _walls[edge] = wall;
-            if (wall.Opening != WallOpening.Door)
-            {
-                _doors.Remove(edge);   // no doorway, no door
-                _swinging.Remove(edge);
-            }
-
-            TouchWall(edge.Cell, edge.Side);
-            Version++;
+            return true;
         }
+
+        if (!SoundIf(edge, wall))
+        {
+            return false;
+        }
+
+        TouchWall(edge.Cell, edge.Side);
+        _walls[edge] = wall;
+        if (wall.Opening != WallOpening.Door)
+        {
+            _doors.Remove(edge);   // no doorway, no door
+            _swinging.Remove(edge);
+        }
+
+        TouchWall(edge.Cell, edge.Side);
+        Version++;
+        return true;
     }
 
     public void Set(Cell cell, PierPiece pier)
     {
         if (!_piers.TryGetValue(cell, out PierPiece there) || there != pier)
         {
-            TouchCorner(cell.X, cell.Z);
+            TouchCorner(cell.X, cell.Z, cell.Level);
             _piers[cell] = pier;
-            TouchCorner(cell.X, cell.Z);
+            TouchCorner(cell.X, cell.Z, cell.Level);
             Version++;
         }
     }
 
     public bool RemoveFloor(Cell cell)
     {
-        if (!_floors.ContainsKey(cell))
+        if (!_floors.ContainsKey(cell) || !CanRemoveFloor(cell))
         {
             return false;
         }
@@ -200,7 +286,7 @@ public sealed class GridPlan
     public bool RemoveWall(Cell cell, CellSide side)
     {
         (Cell Cell, CellSide Side) edge = Edge(cell, side);
-        if (!_walls.ContainsKey(edge))
+        if (!_walls.ContainsKey(edge) || !CanRemoveWall(edge.Cell, edge.Side))
         {
             return false;
         }
@@ -218,6 +304,513 @@ public sealed class GridPlan
 
         TouchWall(edge.Cell, edge.Side);
         Version++;
+        return true;
+    }
+
+    // ---- What rests on what ----
+    // A level up, nothing floats: a slab rests on the tops of walls, or joins a slab that does; a
+    // wall stands on a slab; a flight of stairs starts on a slab and comes up through the level
+    // above. Nothing that something rests on can be taken away from under it, or changed so that
+    // it no longer carries. Every change is asked about the same way: with the change made - as
+    // if - is everything round it still sound?
+
+    private (Cell Cell, FloorPiece? Floor)? _floorIf;                      // a floor taken to be other than it is (null: not there), while that is asked
+    private ((Cell Cell, CellSide Side) Edge, WallPiece? Wall)? _wallIf;   // ... and a piece of wall
+
+    /// <summary>The floor of a cell - as it is, or as it is being taken to be.</summary>
+    private bool FloorAt(Cell cell, out FloorPiece floor)
+    {
+        if (_floorIf is { } taken && taken.Cell == cell)
+        {
+            floor = taken.Floor.GetValueOrDefault();
+            return taken.Floor.HasValue;
+        }
+
+        return _floors.TryGetValue(cell, out floor);
+    }
+
+    /// <summary>The piece of wall on an edge - as it is, or as it is being taken to be.</summary>
+    private bool WallAt((Cell Cell, CellSide Side) edge, out WallPiece wall)
+    {
+        if (_wallIf is { } taken && taken.Edge == edge)
+        {
+            wall = taken.Wall.GetValueOrDefault();
+            return taken.Wall.HasValue;
+        }
+
+        return _walls.TryGetValue(edge, out wall);
+    }
+
+    private bool HasFloor(Cell cell) => FloorAt(cell, out _);
+
+    /// <summary>True if a cell has the slab of a house: a floor that is not a path.</summary>
+    private bool HasSlab(Cell cell) => FloorAt(cell, out FloorPiece floor) && !floor.Path;
+
+    /// <summary>True if a piece of wall holds up the level above it: a wall whose top is where that level begins - one of a house's full height, on its slab.</summary>
+    public bool HoldsUp(Cell cell, CellSide side)
+    {
+        (Cell Cell, CellSide Side) edge = Edge(cell, side);
+        if (!WallAt(edge, out WallPiece wall))
+        {
+            return false;
+        }
+
+        Coursing coursing = Brickwork.Kinds[wall.Brick].Brickwork.Coursing;
+        float top = WallBase(edge.Cell, edge.Side) + coursing.Top(coursing.CoursesIn(wall.Height));
+        return MathF.Abs(top - LevelBase(edge.Cell.Level + 1)) < 0.02f;
+    }
+
+    /// <summary>True if a wall stands under one of the four sides of a cell that is a level up, holding that level up.</summary>
+    private bool OnWallTops(Cell cell)
+    {
+        Cell below = cell with { Level = cell.Level - 1 };
+        return HoldsUp(below, CellSide.South) || HoldsUp(below, CellSide.East) || HoldsUp(below, CellSide.North) || HoldsUp(below, CellSide.West);
+    }
+
+    /// <summary>
+    /// True if a wall stands under one of the four sides of a cell that is a level up, but stops
+    /// short of it: a low wall, or a wall of full height that stands on the ground and not on a slab.
+    /// </summary>
+    public bool WallBelowStopsShort(Cell cell)
+    {
+        Cell below = cell with { Level = cell.Level - 1 };
+        foreach (CellSide side in (ReadOnlySpan<CellSide>)[CellSide.South, CellSide.East, CellSide.North, CellSide.West])
+        {
+            if (_walls.ContainsKey(Edge(below, side)) && !HoldsUp(below, side))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True if a flight of stairs comes up through a cell from the level below. That is so over
+    /// every piece of a flight, its first as well: by the far end of the first piece a head is
+    /// already where the slab would be.
+    /// </summary>
+    public bool StairsComeUp(Cell cell) => _stairs.ContainsKey(cell with { Level = cell.Level - 1 });
+
+    private static readonly (int X, int Z)[] Beside = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+    /// <summary>
+    /// True if the slab of a house could be laid in a cell: on the ground anywhere; a level up,
+    /// only where it would rest on the top of a wall, or join a floor of that level that is
+    /// there - and not where stairs come up.
+    /// </summary>
+    public bool CanRest(Cell cell)
+    {
+        if (cell.Level <= 0)
+        {
+            return cell.Level == 0;
+        }
+
+        if (StairsComeUp(cell))
+        {
+            return false;
+        }
+
+        if (OnWallTops(cell))
+        {
+            return true;
+        }
+
+        foreach ((int x, int z) in Beside)
+        {
+            if (HasFloor(cell with { X = cell.X + x, Z = cell.Z + z }))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>True if a floor that is a level up is held up: joined, through the floors of its level, to one that rests on a wall.</summary>
+    private bool HeldUp(Cell cell)
+    {
+        if (cell.Level == 0)
+        {
+            return true;
+        }
+
+        var seen = new HashSet<Cell> { cell };
+        var waiting = new Queue<Cell>();
+        waiting.Enqueue(cell);
+        while (waiting.TryDequeue(out Cell at))
+        {
+            if (OnWallTops(at) || seen.Count > 20000)
+            {
+                return true;   // (a floor that large is taken to rest on something)
+            }
+
+            foreach ((int x, int z) in Beside)
+            {
+                Cell next = at with { X = at.X + x, Z = at.Z + z };
+                if (HasFloor(next) && seen.Add(next))
+                {
+                    waiting.Enqueue(next);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// True if all is sound at a cell and round it: its floor, if it has one up a level, is the
+    /// slab of a house, held up, and not where stairs come up; the floors beside it are held up;
+    /// a flight that starts in it has its slab; and the walls on its four sides are sound.
+    /// </summary>
+    private bool SoundAt(Cell cell)
+    {
+        bool has = FloorAt(cell, out FloorPiece floor);
+        if (has && (cell.Level < 0 || (cell.Level > 0 && (floor.Path || StairsComeUp(cell) || !HeldUp(cell)))))
+        {
+            return false;
+        }
+
+        if (_stairs.TryGetValue(cell, out StairPiece stair) && stair.Quarter == 0 && !HasSlab(cell))
+        {
+            return false;
+        }
+
+        foreach ((int x, int z) in Beside)
+        {
+            Cell next = cell with { X = cell.X + x, Z = cell.Z + z };
+            if (cell.Level > 0 && HasFloor(next) && !HeldUp(next))
+            {
+                return false;
+            }
+        }
+
+        foreach (CellSide side in (ReadOnlySpan<CellSide>)[CellSide.South, CellSide.East, CellSide.North, CellSide.West])
+        {
+            if (!SoundOn(Edge(cell, side)))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// True if all is sound on an edge: a piece of wall there, up a level, has a slab to stand
+    /// on; and the floors of the level above on either side of the line are held up - by it, or
+    /// without it.
+    /// </summary>
+    private bool SoundOn((Cell Cell, CellSide Side) edge)
+    {
+        (int x, int z) = Outward(edge.Side);
+        Cell beyond = edge.Cell with { X = edge.Cell.X + x, Z = edge.Cell.Z + z };
+        if (WallAt(edge, out _) && (edge.Cell.Level < 0 || (edge.Cell.Level > 0 && !HasSlab(edge.Cell) && !HasSlab(beyond))))
+        {
+            return false;
+        }
+
+        Cell above = edge.Cell with { Level = edge.Cell.Level + 1 }, aboveBeyond = beyond with { Level = beyond.Level + 1 };
+        return (!HasFloor(above) || HeldUp(above)) && (!HasFloor(aboveBeyond) || HeldUp(aboveBeyond));
+    }
+
+    /// <summary>True if all would be sound with a cell's floor other than it is: another floor, or (null) none.</summary>
+    private bool SoundIf(Cell cell, FloorPiece? floor)
+    {
+        (Cell, FloorPiece?)? before = _floorIf;
+        _floorIf = (cell, floor);
+        try
+        {
+            return SoundAt(cell);
+        }
+        finally
+        {
+            _floorIf = before;
+        }
+    }
+
+    /// <summary>True if all would be sound with the piece of wall on an edge other than it is: another piece, or (null) none.</summary>
+    private bool SoundIf((Cell Cell, CellSide Side) edge, WallPiece? wall)
+    {
+        ((Cell, CellSide), WallPiece?)? before = _wallIf;
+        _wallIf = (edge, wall);
+        try
+        {
+            return SoundOn(edge);
+        }
+        finally
+        {
+            _wallIf = before;
+        }
+    }
+
+    /// <summary>True if a piece of wall can be on a side of a cell: on the ground anywhere; a level up, only with a slab to stand on, in the cell or the one beyond.</summary>
+    public bool CanPlaceWall(Cell cell, CellSide side)
+    {
+        (Cell Cell, CellSide Side) edge = Edge(cell, side);
+        (int x, int z) = Outward(edge.Side);
+        return edge.Cell.Level == 0
+            || (edge.Cell.Level > 0 && (HasSlab(edge.Cell) || HasSlab(edge.Cell with { X = edge.Cell.X + x, Z = edge.Cell.Z + z })));
+    }
+
+    /// <summary>True if a given piece of wall can be on a side of a cell: as above - and, in place of a wall that holds up the slab over it, only if it would hold it up too.</summary>
+    public bool CanPlaceWall(Cell cell, CellSide side, WallPiece wall) => SoundIf(Edge(cell, side), wall);
+
+    /// <summary>
+    /// True if a piece of wall can be taken away: unless the floor above rests on it and would be
+    /// left resting on nothing.
+    /// </summary>
+    public bool CanRemoveWall(Cell cell, CellSide side)
+    {
+        (Cell Cell, CellSide Side) edge = Edge(cell, side);
+        return !_walls.ContainsKey(edge) || SoundIf(edge, null);
+    }
+
+    /// <summary>
+    /// True if a floor can be taken up. A level up: unless a wall stands on it with no other slab
+    /// to stand on, a flight of stairs starts on it, or a floor beside it would be left resting
+    /// on nothing. On the ground: unless a flight starts on it, or a wall on it holds something
+    /// up and, without its slab, would not reach.
+    /// </summary>
+    public bool CanRemoveFloor(Cell cell) => !_floors.ContainsKey(cell) || SoundIf(cell, null);
+
+    // ---- Stairs ----
+
+    /// <summary>
+    /// The piece of stair that would go in a cell, climbing towards a side: the next quarter of a
+    /// flight if the cell it climbs from has a piece of the same flight, otherwise the first.
+    /// </summary>
+    public StairPiece StairFor(Cell cell, CellSide rises)
+    {
+        (int x, int z) = Outward(rises);
+        return _stairs.TryGetValue(cell with { X = cell.X - x, Z = cell.Z - z }, out StairPiece below) && below.Rises == rises && below.Quarter < 3
+            ? new StairPiece(rises, below.Quarter + 1)
+            : new StairPiece(rises, 0);
+    }
+
+    /// <summary>
+    /// True if a piece of stair can go in a cell. A flight begins on a slab - its first piece
+    /// stands on it; the pieces after it follow the one before. And a flight comes up through
+    /// the level above: no slab of that level can be over any piece of it.
+    /// </summary>
+    public bool CanPlaceStair(Cell cell, CellSide rises) =>
+        cell.Level >= 0 && !_stairs.ContainsKey(cell) && !HasFloor(cell with { Level = cell.Level + 1 })
+        && (StairFor(cell, rises).Quarter > 0 || HasSlab(cell));
+
+    /// <summary>Puts a piece of stair in a cell, climbing towards a side.</summary>
+    /// <returns>False if it cannot go there.</returns>
+    public bool SetStair(Cell cell, CellSide rises)
+    {
+        if (!CanPlaceStair(cell, rises))
+        {
+            return false;
+        }
+
+        _stairs[cell] = StairFor(cell, rises);
+        TopLevel = Math.Max(TopLevel, cell.Level);
+        _changed.Add(ChunkOf(cell));
+        Version++;
+        return true;
+    }
+
+    /// <summary>Height at which a piece of stair begins (m): on the slab of its level, and a quarter of a level higher for each piece of its flight before it.</summary>
+    public static float StairFoot(Cell cell, StairPiece stair) => LevelBase(cell.Level) + FloorThickness + stair.Quarter * StairRise;
+
+    /// <summary>
+    /// The piece of stair a line of sight meets first: one that is there, or the place where the
+    /// next piece of a flight that is not yet finished would go.
+    /// </summary>
+    /// <returns>The cell, the way its flight climbs, whether a piece is there already, and how far off it is; null if the look meets neither.</returns>
+    public (Cell Cell, CellSide Rises, bool There, float Distance)? StairLookedAt(Vector3 eye, Vector3 look, float reach)
+    {
+        (Cell, CellSide, bool, float)? nearest = null;
+        float nearestFar = reach;
+
+        // Every cell the look could pass over within reach, on every level. (A few hundred at most: a look reaches a few cells.)
+        int x0 = (int)MathF.Floor((MathF.Min(eye.X, eye.X + look.X * reach) - CellSize) / CellSize), x1 = (int)MathF.Floor((MathF.Max(eye.X, eye.X + look.X * reach) + CellSize) / CellSize);
+        int z0 = (int)MathF.Floor((MathF.Min(eye.Z, eye.Z + look.Z * reach) - CellSize) / CellSize), z1 = (int)MathF.Floor((MathF.Max(eye.Z, eye.Z + look.Z * reach) + CellSize) / CellSize);
+        for (int level = 0; level <= TopLevel; level++)
+        {
+            for (int z = z0; z <= z1; z++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    var cell = new Cell(x, z, level);
+                    if (!_stairs.TryGetValue(cell, out StairPiece stair))
+                    {
+                        continue;
+                    }
+
+                    Consider(cell, stair, there: true);
+
+                    // The place after it, if its flight goes on and nothing is there yet.
+                    (int east, int south) = Outward(stair.Rises);
+                    Cell next = cell with { X = x + east, Z = z + south };
+                    if (stair.Quarter < 3 && !_stairs.ContainsKey(next))
+                    {
+                        Consider(next, new StairPiece(stair.Rises, stair.Quarter + 1), there: false);
+                    }
+                }
+            }
+        }
+
+        return nearest;
+
+        void Consider(Cell cell, StairPiece stair, bool there)
+        {
+            // The box the piece fills, from its underside to the top of its last step.
+            float foot = StairFoot(cell, stair);
+            Vector3 min = new(cell.X * CellSize, foot - (stair.Quarter == 0 ? 0f : StairRise / StairSteps), cell.Z * CellSize);
+            Vector3 max = new(min.X + CellSize, foot + StairRise, min.Z + CellSize);
+            float enters = 0f, leaves = nearestFar;
+            for (int axis = 0; axis < 3; axis++)
+            {
+                float from = eye[axis], way = look[axis];
+                if (MathF.Abs(way) < 1e-6f)
+                {
+                    if (from < min[axis] || from > max[axis])
+                    {
+                        return;
+                    }
+
+                    continue;
+                }
+
+                float a = (min[axis] - from) / way, b = (max[axis] - from) / way;
+                enters = MathF.Max(enters, MathF.Min(a, b));
+                leaves = MathF.Min(leaves, MathF.Max(a, b));
+            }
+
+            if (enters <= leaves && enters < nearestFar)
+            {
+                (nearest, nearestFar) = ((cell, stair.Rises, there, enters), enters);
+            }
+        }
+    }
+
+    /// <summary>True if a piece of stair can be taken away: unless the next piece of its flight follows it.</summary>
+    public bool CanRemoveStair(Cell cell)
+    {
+        if (!_stairs.TryGetValue(cell, out StairPiece stair))
+        {
+            return true;
+        }
+
+        (int x, int z) = Outward(stair.Rises);
+        return !(_stairs.TryGetValue(cell with { X = cell.X + x, Z = cell.Z + z }, out StairPiece next) && next.Rises == stair.Rises && next.Quarter == stair.Quarter + 1);
+    }
+
+    public bool RemoveStair(Cell cell)
+    {
+        if (!_stairs.ContainsKey(cell) || !CanRemoveStair(cell))
+        {
+            return false;
+        }
+
+        _stairs.Remove(cell);
+        _changed.Add(ChunkOf(cell));
+        Version++;
+        return true;
+    }
+
+    /// <summary>What a piece of stair would be, by itself: for showing it before it is put down.</summary>
+    public IReadOnlyList<Part> PreviewStair(Cell cell, CellSide rises)
+    {
+        var parts = new List<Part>();
+        AddStair(cell, StairFor(cell, rises), parts);
+        return parts;
+    }
+
+    // ---- Floors looked at, and where a look comes down ----
+
+    /// <summary>
+    /// The first floor of the plan a line of sight meets: which cell's, and whether it is met from
+    /// below - its underside, a ceiling - or from above.
+    /// </summary>
+    public (Cell Cell, bool FromBelow, float Distance)? FloorLookedAt(Vector3 eye, Vector3 look, float reach)
+    {
+        (Cell, bool, float)? nearest = null;
+        if (MathF.Abs(look.Y) < 1e-5f)
+        {
+            return null;
+        }
+
+        for (int level = 0; level <= TopLevel; level++)
+        {
+            bool fromBelow = look.Y > 0f;
+            if (fromBelow && level == 0)
+            {
+                continue;   // nothing is under the ground to look up from
+            }
+
+            float far = (LevelBase(level) + (fromBelow ? 0f : FloorThickness) - eye.Y) / look.Y;
+            if (far <= 0f || far > reach || (nearest is { } before && before.Item3 <= far))
+            {
+                continue;
+            }
+
+            Vector3 at = eye + look * far;
+            var cell = new Cell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize), level);
+            if (_floors.ContainsKey(cell))
+            {
+                nearest = (cell, fromBelow, far);
+            }
+        }
+
+        return nearest;
+    }
+
+    /// <summary>
+    /// Where a look comes down for building: the first level - going along the line of sight - on
+    /// which the cell it passes through is one that will do (<paramref name="willDo"/>): a floor
+    /// that is there, or a place a floor could rest. Otherwise the ground, as far off as can be reached.
+    /// </summary>
+    /// <returns>The spot (x, z) and the level.</returns>
+    public (Vector2 Spot, int Level) GroundLookedAt(Vector3 eye, Vector3 look, float reach, Vector2 onTheGround, Func<Cell, bool> willDo)
+    {
+        (Vector2, int)? nearest = null;
+        float nearestFar = float.PositiveInfinity;
+        if (MathF.Abs(look.Y) > 1e-5f)
+        {
+            for (int level = TopLevel + 1; level >= 1; level--)
+            {
+                // Seen from below, a level is its underside; from above, the top of its slab.
+                float far = (LevelBase(level) + (look.Y > 0f ? 0f : FloorThickness) - eye.Y) / look.Y;
+                if (far <= 0f || far > reach || far >= nearestFar)
+                {
+                    continue;
+                }
+
+                Vector3 at = eye + look * far;
+                if (willDo(new Cell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize), level)))
+                {
+                    (nearest, nearestFar) = ((new Vector2(at.X, at.Z), level), far);
+                }
+            }
+        }
+
+        return nearest ?? (onTheGround, 0);
+    }
+
+    /// <summary>Paints the top of a floor, or its underside.</summary>
+    /// <returns>False if there is no floor there.</returns>
+    public bool PaintFloor(Cell cell, bool underside, int paint)
+    {
+        if (!_floors.TryGetValue(cell, out FloorPiece floor))
+        {
+            return false;
+        }
+
+        paint = Math.Clamp(paint, -1, Finishes.Paint.Colours.Count - 1);
+        FloorPiece painted = underside ? floor with { UnderPaint = paint } : floor with { TopPaint = paint };
+        if (painted != floor)
+        {
+            TouchFloor(cell);
+            _floors[cell] = painted;
+            TouchFloor(cell);
+            Version++;
+        }
+
         return true;
     }
 
@@ -329,11 +922,12 @@ public sealed class GridPlan
                 break;   // into the ground
             }
 
-            // The piece of wall on that line there, and the face of it this side.
+            // The piece of wall on that line there, on the level the line of sight is at, and the face of it this side.
             int i = (int)MathF.Round((northSouthLine ? at.X : at.Z) / CellSize);
             float across = (northSouthLine ? at.Z : at.X) / CellSize;
             int j = (int)MathF.Floor(across);
-            (Cell Cell, CellSide Side) edge = northSouthLine ? (new Cell(i - 1, j), CellSide.East) : (new Cell(j, i - 1), CellSide.South);
+            int level = (int)MathF.Floor(at.Y / LevelHeight);
+            (Cell Cell, CellSide Side) edge = northSouthLine ? (new Cell(i - 1, j, level), CellSide.East) : (new Cell(j, i - 1, level), CellSide.South);
             if (_walls.TryGetValue(edge, out WallPiece wall))
             {
                 float along = (across - j) * CellSize;
@@ -400,7 +994,7 @@ public sealed class GridPlan
         float half = 0.5f * coursing.UnitWidth;
         (int x, int z) = (edge.Side == CellSide.South ? 1 : 0, edge.Side == CellSide.South ? 0 : 1);
         bool Same(int step) =>
-            _walls.TryGetValue((new Cell(edge.Cell.X + x * step, edge.Cell.Z + z * step), edge.Side), out WallPiece next) && next == wall;
+            _walls.TryGetValue((edge.Cell with { X = edge.Cell.X + x * step, Z = edge.Cell.Z + z * step }, edge.Side), out WallPiece next) && next == wall;
         return (along >= half || Same(-1)) && (along <= CellSize - half || Same(1));
     }
 
@@ -408,13 +1002,14 @@ public sealed class GridPlan
     /// The piece of wall whose door stands with one of its edges at either of two spots of ground:
     /// the door a board that is a door belongs to, wherever it has swung to. Null if there is none.
     /// </summary>
-    public (Cell Cell, CellSide Side)? DoorBy(Vector2 one, Vector2 other)
+    /// <param name="level">The level the door is on.</param>
+    public (Cell Cell, CellSide Side)? DoorBy(Vector2 one, Vector2 other, int level = 0)
     {
         (Cell Cell, CellSide Side)? found = null;
         float nearest = 0.25f;   // a door's hinges are within this of its own wall's line
         foreach (Vector2 spot in (ReadOnlySpan<Vector2>)[one, other])
         {
-            var cell = new Cell((int)MathF.Floor(spot.X / CellSize), (int)MathF.Floor(spot.Y / CellSize));
+            var cell = new Cell((int)MathF.Floor(spot.X / CellSize), (int)MathF.Floor(spot.Y / CellSize), level);
             foreach (CellSide side in (ReadOnlySpan<CellSide>)[CellSide.South, CellSide.East, CellSide.North, CellSide.West])
             {
                 (Cell Cell, CellSide Side) edge = Edge(cell, side);
@@ -502,9 +1097,9 @@ public sealed class GridPlan
         var together = new List<(Cell, CellSide)> { edge };
         foreach (int way in (ReadOnlySpan<int>)[-1, 1])
         {
-            for (int step = way; _doors.ContainsKey((new Cell(edge.Cell.X + x * step, edge.Cell.Z + z * step), edge.Side)); step += way)
+            for (int step = way; _doors.ContainsKey((edge.Cell with { X = edge.Cell.X + x * step, Z = edge.Cell.Z + z * step }, edge.Side)); step += way)
             {
-                together.Add((new Cell(edge.Cell.X + x * step, edge.Cell.Z + z * step), edge.Side));
+                together.Add((edge.Cell with { X = edge.Cell.X + x * step, Z = edge.Cell.Z + z * step }, edge.Side));
             }
         }
 
@@ -553,9 +1148,9 @@ public sealed class GridPlan
             return false;
         }
 
-        TouchCorner(cell.X, cell.Z);
+        TouchCorner(cell.X, cell.Z, cell.Level);
         _piers.Remove(cell);
-        TouchCorner(cell.X, cell.Z);
+        TouchCorner(cell.X, cell.Z, cell.Level);
         Version++;
         return true;
     }
@@ -565,10 +1160,11 @@ public sealed class GridPlan
     // one thing before, or is one thing now, with what is changing.
 
     /// <summary>A corner of the grid, as far as walls go: every wall that passes it, or is joined round corners to one that does; and the pier that may stand on it.</summary>
-    private void TouchCorner(int i, int j)
+    private void TouchCorner(int i, int j, int level)
     {
+        TopLevel = Math.Max(TopLevel, level);
         _changed.Add(ChunkOf(new Cell(i, j)));
-        GridWalls.MarkWallsAt(this, i, j, _changed);
+        GridWalls.MarkWallsAt(this, i, j + level * LevelRows, _changed);
     }
 
     private void TouchWall(Cell cell, CellSide side)
@@ -577,18 +1173,19 @@ public sealed class GridPlan
         Vector2 start = SideStart(cell, side) / CellSize;
         (int x, int z) = Heading(side);
         int i = (int)MathF.Round(start.X), j = (int)MathF.Round(start.Y);
-        TouchCorner(i, j);
-        TouchCorner(i + x, j + z);
+        TouchCorner(i, j, cell.Level);
+        TouchCorner(i + x, j + z, cell.Level);
     }
 
     /// <summary>A floor: the rows of floor on and beside it, which are cut where what lies beside them changes, and the walls round it, which stand on it.</summary>
     private void TouchFloor(Cell cell)
     {
+        TopLevel = Math.Max(TopLevel, cell.Level);
         for (int z = cell.Z - 1; z <= cell.Z + 1; z++)
         {
             for (int x = cell.X - 1; x <= cell.X + 1; x++)
             {
-                var near = new Cell(x, z);
+                Cell near = cell with { X = x, Z = z };
                 _changed.Add(ChunkOf(near));
                 if (_floors.TryGetValue(near, out FloorPiece floor))
                 {
@@ -601,7 +1198,7 @@ public sealed class GridPlan
         {
             for (int i = cell.X; i <= cell.X + 1; i++)
             {
-                GridWalls.MarkWallsAt(this, i, j, _changed);
+                GridWalls.MarkWallsAt(this, i, j + cell.Level * LevelRows, _changed);
             }
         }
     }
@@ -625,6 +1222,11 @@ public sealed class GridPlan
             _floors.Clear();
             _walls.Clear();
             _piers.Clear();
+            _stairs.Clear();
+            _doors.Clear();
+            _linings.Clear();
+            _skirtings.Clear();
+            _swinging.Clear();
             Version++;
         }
     }
@@ -635,10 +1237,16 @@ public sealed class GridPlan
         _changed.UnionWith(_floors.Keys.Select(ChunkOf));
         _changed.UnionWith(_walls.Keys.Select(wall => ChunkOf(wall.Cell)));
         _changed.UnionWith(_piers.Keys.Select(ChunkOf));
+        _changed.UnionWith(_stairs.Keys.Select(ChunkOf));
+        foreach (int level in _floors.Keys.Concat(_piers.Keys).Concat(_stairs.Keys).Concat(_walls.Keys.Select(wall => wall.Cell)).Select(cell => cell.Level))
+        {
+            TopLevel = Math.Max(TopLevel, level);
+        }
     }
 
-    /// <summary>Height of the floor a wall on a cell stands on (m): 0 where there is none, or only a path.</summary>
-    public float StandingHeight(Cell cell) => _floors.TryGetValue(cell, out FloorPiece floor) && !floor.Path ? floor.Height : 0f;
+    /// <summary>Height a wall on a cell stands at (m): on the cell's slab if it has one, otherwise where its level begins - the ground, for level 0.</summary>
+    public float StandingHeight(Cell cell) =>
+        LevelBase(cell.Level) + (FloorAt(cell, out FloorPiece floor) && !floor.Path ? floor.Height : 0f);
 
     /// <summary>
     /// The one name a piece of wall is kept by. A line between two cells is the south side of one
@@ -656,7 +1264,7 @@ public sealed class GridPlan
     public float WallBase(Cell cell, CellSide side)
     {
         (int x, int z) = Outward(side);
-        return MathF.Max(StandingHeight(cell), StandingHeight(new Cell(cell.X + x, cell.Z + z)));
+        return MathF.Max(StandingHeight(cell), StandingHeight(cell with { X = cell.X + x, Z = cell.Z + z }));
     }
 
     // ---- The geometry of a cell ----
@@ -692,11 +1300,11 @@ public sealed class GridPlan
 
     /// <summary>The whole plan as one building. Null if nothing has been built.</summary>
     public Building? ToBuilding(string name = "Built by hand") =>
-        Count == 0 ? null : BuildingOf(name, _floors.Keys, _walls.Keys, _piers.Keys);
+        Count == 0 ? null : BuildingOf(name, _floors.Keys, _walls.Keys, _piers.Keys, _stairs.Keys);
 
     /// <summary>
-    /// What is built in one chunk of the plan, as a building: every floor, wall and pier that
-    /// begins there. (A row of floor begins at its western end and a wall at its western, or
+    /// What is built in one chunk of the plan - on every level of it - as a building: every floor,
+    /// wall, pier and stair that begins there. (A row of floor begins at its western end and a wall at its western, or
     /// northern: each is whole in the chunk it begins in, however far it runs on.) Null if nothing
     /// begins there. The buildings of all a plan's chunks together are the plan, and fit: what is
     /// built from one chunk does not depend on which others have been made.
@@ -706,11 +1314,18 @@ public sealed class GridPlan
         var floors = new List<Cell>();
         var walls = new List<(Cell, CellSide)>();
         var piers = new List<Cell>();
+        var stairs = new List<Cell>();
+        for (int level = 0; level <= TopLevel; level++)
         for (int z = chunk.Z * ChunkCells; z < (chunk.Z + 1) * ChunkCells; z++)
         {
             for (int x = chunk.X * ChunkCells; x < (chunk.X + 1) * ChunkCells; x++)
             {
-                var cell = new Cell(x, z);
+                var cell = new Cell(x, z, level);
+                if (_stairs.ContainsKey(cell))
+                {
+                    stairs.Add(cell);
+                }
+
                 if (_floors.ContainsKey(cell))
                 {
                     floors.Add(cell);
@@ -733,11 +1348,12 @@ public sealed class GridPlan
             }
         }
 
-        return BuildingOf(name, floors, walls, piers);
+        return BuildingOf(name, floors, walls, piers, stairs);
     }
 
     /// <summary>The floors, walls and piers that begin with any of the given pieces, as a building; null if there are none.</summary>
-    private Building? BuildingOf(string name, IEnumerable<Cell> floors, IEnumerable<(Cell Cell, CellSide Side)> walls, IEnumerable<Cell> piers)
+    private Building? BuildingOf(
+        string name, IEnumerable<Cell> floors, IEnumerable<(Cell Cell, CellSide Side)> walls, IEnumerable<Cell> piers, IEnumerable<Cell> stairs)
     {
         var parts = new List<Part>();
 
@@ -784,6 +1400,11 @@ public sealed class GridPlan
             parts.Add(PierPart(cell, _piers[cell]));
         }
 
+        foreach (Cell cell in stairs)
+        {
+            AddStair(cell, _stairs[cell], parts);
+        }
+
         return parts.Count == 0 ? null : new Building(name, parts) { Seed = PlanSeed };
     }
 
@@ -818,13 +1439,13 @@ public sealed class GridPlan
 
     private Beyond BeyondFloor(Cell cell, int east, int south, FloorPiece floor)
     {
-        Cell beyond = new(cell.X + east, cell.Z + south);
+        Cell beyond = cell with { X = cell.X + east, Z = cell.Z + south };
         if (_floors.TryGetValue(beyond, out FloorPiece there))
         {
-            return there == floor ? Beyond.More : Beyond.Other;
+            return there.SameSlab(floor) ? Beyond.More : Beyond.Other;   // the same slab, whatever either is painted
         }
 
-        return AlsoPaved?.Invoke(beyond) == true ? Beyond.More : Beyond.Ground;
+        return cell.Level == 0 && AlsoPaved?.Invoke(beyond) == true ? Beyond.More : Beyond.Ground;
     }
 
     /// <summary>
@@ -861,18 +1482,22 @@ public sealed class GridPlan
         Vector2 corner = new Vector2(first.X, first.Z + 1) * CellSize;
         float length = cells * CellSize;
         float width = CellSize;
-        if (floor.Path)
+        Paint? top = floor.TopPaint >= 0 ? Paint.Colours[floor.TopPaint] : null;
+        Paint? under = floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null;
+        if (floor.Path && first.Level == 0)
         {
             return new Slab(corner, Vector2.UnitX, length, width, floor.Height, PathConcrete)
             {
                 PatternStart = new Vector2(corner.X, -corner.Y),
                 GroundAt = ground,
                 JoinedAt = joined,
-                Pour = PourOf(floor),
+                Pour = PourOf(floor, first.Level),
+                TopPaint = top,
             };
         }
 
-        // The slab of a house: a little larger than its cells wherever it does not go on.
+        // The slab of a house - on the ground, or a level up on the tops of walls: a little larger
+        // than its cells wherever it does not go on, to reach the outer faces of the walls there.
         float west = joined.HasFlag(SlabEdges.Left) ? 0f : UnderWall;
         float east = joined.HasFlag(SlabEdges.Right) ? 0f : UnderWall;
         float south = joined.HasFlag(SlabEdges.Front) ? 0f : UnderWall;
@@ -882,12 +1507,36 @@ public sealed class GridPlan
         {
             PatternStart = new Vector2(corner.X, -corner.Y),
             GroundAt = SlabEdges.None,
-            Pour = PourOf(floor),
+            Pour = PourOf(floor, first.Level),
+            Base = LevelBase(first.Level),
+            TopPaint = top,
+            UnderPaint = under,
         };
     }
 
+    /// <summary>
+    /// A piece of stair as the part it is: four steps as wide as the cell, cast in the concrete
+    /// of a house's slab. The first piece of a flight stands on its slab; the last is a little
+    /// short, where the slab it arrives at reaches over the line of the grid.
+    /// </summary>
+    private static void AddStair(Cell cell, StairPiece stair, List<Part> parts)
+    {
+        (int east, int south) = Outward(stair.Rises);
+        Vector2 climbs = new(east, south), right = new(-south, east);
+        Vector2 middle = new Vector2(cell.X + 0.5f, cell.Z + 0.5f) * CellSize;
+        parts.Add(new Steps(
+            middle - (climbs + right) * (0.5f * CellSize), climbs, CellSize, StairFoot(cell, stair), StairSteps, CellSize / StairSteps,
+            StairRise / StairSteps, Concrete.InOnePiece)
+        {
+            OnFloor = stair.Quarter == 0,
+            TopCut = stair.Quarter == 3 ? UnderWall : 0f,
+            Run = stair.Quarter * CellSize,
+            Pour = 9001,
+        });
+    }
+
     /// <summary>All floors of a kind and a height are one pour.</summary>
-    private static int PourOf(FloorPiece floor) => 1 + (int)MathF.Round(floor.Height * 1000f) * 2 + (floor.Path ? 1 : 0);
+    private static int PourOf(FloorPiece floor, int level) => 1 + (int)MathF.Round(floor.Height * 1000f) * 2 + (floor.Path ? 1 : 0) + level * 4000;
 
     private static Pier PierPart(Cell cell, PierPiece pier)
     {
@@ -905,36 +1554,45 @@ public sealed class GridPlan
     /// <summary>The plan as text, a line to a piece.</summary>
     public string ToText()
     {
+        // A piece above the ground says its level last; one on the ground says nothing, as it always did.
+        static string Up(Cell cell) => cell.Level != 0 ? $" {cell.Level}" : "";
+
         var text = new System.Text.StringBuilder();
         CultureInfo plain = CultureInfo.InvariantCulture;
         foreach ((Cell cell, FloorPiece floor) in _floors.OrderBy(f => (f.Key.Z, f.Key.X)))
         {
-            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Path ? "path" : "slab")}"));
+            bool more = cell.Level != 0 || floor.TopPaint >= 0 || floor.UnderPaint >= 0;
+            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Path ? "path" : "slab")}{(more ? $" {cell.Level} {floor.TopPaint} {floor.UnderPaint}" : "")}"));
         }
 
         foreach (((Cell cell, CellSide side), WallPiece wall) in _walls.OrderBy(w => (w.Key.Cell.Z, w.Key.Cell.X, w.Key.Side)))
         {
-            text.AppendLine(string.Create(plain, $"wall {cell.X} {cell.Z} {side} {wall.Brick} {wall.Height} {wall.Opening}"));
+            text.AppendLine(string.Create(plain, $"wall {cell.X} {cell.Z} {side} {wall.Brick} {wall.Height} {wall.Opening}{Up(cell)}"));
         }
 
         foreach ((Cell cell, PierPiece pier) in _piers.OrderBy(p => (p.Key.Z, p.Key.X)))
         {
-            text.AppendLine(string.Create(plain, $"pier {cell.X} {cell.Z} {pier.Brick} {pier.Height}"));
+            text.AppendLine(string.Create(plain, $"pier {cell.X} {cell.Z} {pier.Brick} {pier.Height}{Up(cell)}"));
+        }
+
+        foreach ((Cell cell, StairPiece stair) in _stairs.OrderBy(s => (s.Key.Level, s.Key.Z, s.Key.X)))
+        {
+            text.AppendLine(string.Create(plain, $"stair {cell.X} {cell.Z} {cell.Level} {stair.Rises} {stair.Quarter}"));
         }
 
         foreach (((Cell cell, CellSide side), DoorPiece door) in _doors.OrderBy(d => (d.Key.Cell.Z, d.Key.Cell.X, d.Key.Side)))
         {
-            text.AppendLine(string.Create(plain, $"door {cell.X} {cell.Z} {side} {door.Paint} {door.Trim} {(door.OpensOutward ? "out" : "in")} {(door.Open ? "open" : "shut")}"));
+            text.AppendLine(string.Create(plain, $"door {cell.X} {cell.Z} {side} {door.Paint} {door.Trim} {(door.OpensOutward ? "out" : "in")} {(door.Open ? "open" : "shut")}{Up(cell)}"));
         }
 
         foreach ((WallFace face, int paint) in _linings.OrderBy(l => (l.Key.Cell.Z, l.Key.Cell.X, l.Key.Side, l.Key.Outward)))
         {
-            text.AppendLine(string.Create(plain, $"lining {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}"));
+            text.AppendLine(string.Create(plain, $"lining {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}{Up(face.Cell)}"));
         }
 
         foreach ((WallFace face, int paint) in _skirtings.OrderBy(k => (k.Key.Cell.Z, k.Key.Cell.X, k.Key.Side, k.Key.Outward)))
         {
-            text.AppendLine(string.Create(plain, $"skirting {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}"));
+            text.AppendLine(string.Create(plain, $"skirting {face.Cell.X} {face.Cell.Z} {face.Side} {(face.Outward ? "out" : "in")} {paint}{Up(face.Cell)}"));
         }
 
         return text.ToString();
@@ -950,11 +1608,25 @@ public sealed class GridPlan
             string[] words = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             try
             {
-                var cell = new Cell(int.Parse(words[1], plain), int.Parse(words[2], plain));
+                // The level of a piece is the word after its others, if there is one.
+                int LevelAt(int word) => words.Length > word ? int.Parse(words[word], plain) : 0;
+                var cell = new Cell(int.Parse(words[1], plain), int.Parse(words[2], plain), words[0] switch
+                {
+                    "floor" or "pier" => LevelAt(5),
+                    "wall" => LevelAt(7),
+                    "door" => LevelAt(8),
+                    "lining" or "skirting" => LevelAt(6),
+                    "stair" => LevelAt(3),
+                    _ => 0,
+                });
                 switch (words[0])
                 {
                     case "floor":
-                        plan._floors[cell] = new FloorPiece(float.Parse(words[3], plain), words[4] == "path");
+                        plan._floors[cell] = new FloorPiece(
+                            float.Parse(words[3], plain), words[4] == "path", words.Length > 6 ? int.Parse(words[6], plain) : -1, words.Length > 7 ? int.Parse(words[7], plain) : -1);
+                        break;
+                    case "stair":
+                        plan._stairs[cell] = new StairPiece(Enum.Parse<CellSide>(words[4]), Math.Clamp(int.Parse(words[5], plain), 0, 3));
                         break;
                     case "wall":
                         int brick = Math.Clamp(int.Parse(words[4], plain), 0, Brickwork.Kinds.Count - 1);

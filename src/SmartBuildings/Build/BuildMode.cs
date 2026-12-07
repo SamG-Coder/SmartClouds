@@ -31,6 +31,9 @@ public sealed class BuildMode
     /// <summary>How near a door has to be to be opened or shut (m).</summary>
     private const float ArmsLength = 3.2f;
 
+    /// <summary>The colour of what cannot be done: a piece that cannot go where it is aimed, and the reason.</summary>
+    private static readonly UiColour Refused = UiColour.Rgb(232, 84, 70);
+
     /// <summary>One thing on a wheel: a piece to take in hand, a kind of brick, or more to choose from.</summary>
     private sealed record Entry(string Name, BuildPiece? Piece = null, Menu? More = null, int Brick = -1);
 
@@ -63,6 +66,14 @@ public sealed class BuildMode
     private bool _useWasHeld;
     private bool _altWasHeld;
     private (BuildPiece? Piece, BuildSpot Spot, int Brick, int Plan) _ghostOf;
+    private (BuildPiece? Piece, BuildSpot Spot, int Plan, bool Removing) _refusedOf;   // what the refusal below was worked out for
+    private string? _refused;
+    private string? _said;                                           // the last refusal to take a piece away ...
+    private (BuildPiece? Piece, BuildSpot Spot, int Plan) _saidAt;   // ... what it was said of ...
+    private float _saidFor;                                          // ... and how much longer it is said (s)
+
+    /// <summary>How long it goes on being said why a piece could not be taken away (s).</summary>
+    private const float SaidSeconds = 2.5f;
 
     /// <param name="standing">The buildings that are there already, and stay.</param>
     /// <param name="plan">What has been built by hand so far; nothing, if none is given.</param>
@@ -84,6 +95,7 @@ public sealed class BuildMode
             [
                 Take(new FloorBuild("Floor", 0.15f, path: false)),
                 Take(new FloorBuild("Path", 0.02f, path: true)),
+                Take(new StairBuild("Stairs")),
                 Take(new WallBuild("Wall", 2.57f, WallOpening.None)),
                 new Entry("Openings", More: new Menu("OPENINGS",
                 [
@@ -106,7 +118,7 @@ public sealed class BuildMode
         Rebuild();
     }
 
-    /// <summary>Every kind of piece there is to build with: floors, walls with and without openings, a door, a garden wall, a pier, a wall's lining, a skirting.</summary>
+    /// <summary>Every kind of piece there is to build with: floors, stairs, walls with and without openings, a door, a garden wall, a pier, a wall's lining, a skirting.</summary>
     public static BuildPiece[] EveryPiece() => [.. Pieces(new BuildMode([])._top)];
 
     private static IEnumerable<BuildPiece> Pieces(Menu menu) =>
@@ -134,12 +146,16 @@ public sealed class BuildMode
     /// <summary>The piece in hand.</summary>
     public BuildPiece InHand => _piece;
 
+    /// <summary>Why what is aimed at cannot be done - a slab with nothing to rest on, a wall the roof needs - as it is said on screen; null while nothing is refused.</summary>
+    public string? Refusal { get; private set; }
+
     /// <summary>
     /// Keeps <see cref="Estate"/> in step with the plan, whoever changed it - a brush as well as
     /// the hammer - and moves on the doors that are swinging. Call once a frame.
     /// </summary>
     public void Update(float seconds)
     {
+        _saidFor = MathF.Max(_saidFor - seconds, 0f);
         Plan.SwingDoors(seconds);
         Rebuild();
     }
@@ -177,7 +193,7 @@ public sealed class BuildMode
         if (door is not null && (wall is not { } before || before.Door || doorAt <= before.Distance))
         {
             Vector2 hingeOrEdge = new(door.Corner.X, door.Corner.Z);
-            return Plan.DoorBy(hingeOrEdge, hingeOrEdge + door.Along * door.Length);
+            return Plan.DoorBy(hingeOrEdge, hingeOrEdge + door.Along * door.Length, (int)MathF.Floor(door.Corner.Y / GridPlan.LevelHeight));
         }
 
         return wall is { Door: true } hit ? (hit.Face.Cell, hit.Face.Side) : null;
@@ -230,16 +246,18 @@ public sealed class BuildMode
             working = false;
         }
 
+        string? refused = null;
         if (aimed is { } spot)
         {
-            // A held button works once where it is aimed, and again each time the aim comes to a new place.
+            // A held button works once where it is aimed, and again each time the aim comes to a
+            // new place - unless the piece cannot go there, or what is there cannot be taken away.
             if (working && (!_wasWorking || spot != _workedAt))
             {
-                if (input.Use)
+                if (input.Use && piece.CannotPlace(Plan, spot) is null)
                 {
                     piece.Place(Plan, spot, _brick, in aim);
                 }
-                else
+                else if (input.AltUse && piece.CannotRemove(Plan, spot) is null)
                 {
                     piece.Remove(Plan, spot);
                 }
@@ -250,19 +268,38 @@ public sealed class BuildMode
             Rebuild();
 
             // The piece itself, see-through, where it would be new; where one like it already
-            // stands, only a pale outline of it.
+            // stands, only a pale outline of it; and where it cannot go, an outline in red and the reason.
+            // (Asked again only when what is aimed at changes, or the plan does: what rests on what can take some working out.)
             bool there = piece.IsThere(Plan, spot);
+            var refusedOf = (piece, spot, Plan.Version, there && input.AltUse);
+            if (refusedOf != _refusedOf)
+            {
+                _refusedOf = refusedOf;
+                _refused = there ? (input.AltUse ? piece.CannotRemove(Plan, spot) : null) : piece.CannotPlace(Plan, spot);
+            }
+
+            refused = _refused;
+
+            // Why a piece stays is said for a moment after the button that asked is let go: a click is too short to read by.
+            if (there && input.AltUse && refused is not null)
+            {
+                (_said, _saidAt, _saidFor) = (refused, (piece, spot, Plan.Version), SaidSeconds);
+            }
+            else if (refused is null && _saidFor > 0f && _saidAt == (piece, spot, Plan.Version))
+            {
+                refused = _said;
+            }
             var ghostOf = (piece, spot, _brick, Plan.Version);
             if (ghostOf != _ghostOf)
             {
                 _ghostOf = ghostOf;
-                IReadOnlyList<Part> parts = there ? [] : piece.Preview(Plan, spot, _brick, in aim);
+                IReadOnlyList<Part> parts = there || refused is not null ? [] : piece.Preview(Plan, spot, _brick, in aim);
                 Ghost = parts.Count == 0 ? null : new Estate([new Building("About to be built", parts)]);
             }
 
             UiTheme theme = ui.Theme;
             (Vector3 min, Vector3 max) = piece.Room(Plan, spot);
-            view.Box(ui.Draw, min, max, 1.5f, there ? theme.Text.WithAlpha(0.5f) : theme.Accent.WithAlpha(0.8f));
+            view.Box(ui.Draw, min, max, 1.5f, refused is not null ? Refused : there ? theme.Text.WithAlpha(0.5f) : theme.Accent.WithAlpha(0.8f));
         }
         else
         {
@@ -271,8 +308,9 @@ public sealed class BuildMode
         }
 
         _wasWorking = working;
+        Refusal = refused;
         DrawMark(ui);
-        DrawInHand(ui, piece);
+        DrawInHand(ui, piece, refused);
         return false;
     }
 
@@ -378,8 +416,17 @@ public sealed class BuildMode
     }
 
     /// <summary>A line above the hand's slots: the piece in hand, its brick, and what the buttons do.</summary>
-    private void DrawInHand(UiContext ui, BuildPiece inHand)
+    private void DrawInHand(UiContext ui, BuildPiece inHand, string? refused)
     {
+        if (refused is not null)
+        {
+            // Why not, above the line.
+            float wide = ui.Draw.Font.Measure(refused, ui.Theme.SmallTextSize);
+            UiRect why = new(MathF.Round(0.5f * (ui.Size.X - wide)) - 12f, ui.Size.Y - 152f, wide + 24f, 26f);
+            ui.Draw.Box(why, ui.Theme.Panel, 13f, 1.5f, Refused);
+            ui.TextIn(why, refused, ui.Theme.SmallTextSize, Refused);
+        }
+
         UiTheme theme = ui.Theme;
         string brick = inHand.OfBrick ? Brickwork.Kinds[_brick].Name : "";
         ReadOnlySpan<char> line = ui.Format(

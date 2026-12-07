@@ -15,6 +15,7 @@ layout(push_constant) uniform ShadePass
 void main()
 {
     Face face = faces[gl_InstanceIndex];
-    vec2 spot = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1) * vec2(face.along.w, face.up.w);
+    int corner = cornerOf(face, gl_VertexIndex);
+    vec2 spot = vec2(corner & 1, corner >> 1) * vec2(face.along.w, face.up.w);
     gl_Position = pass.worldToMap * vec4(face.origin.xyz + face.along.xyz * spot.x + face.up.xyz * spot.y, 1.0);
 }
