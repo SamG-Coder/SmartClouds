@@ -20,6 +20,32 @@ const vec3 SOIL = vec3(0.105, 0.086, 0.078);         // dry, crumbly earth
 const vec3 SOIL_PALE = vec3(0.175, 0.150, 0.133);    // dust, and the tops of clods
 const vec3 LITTER = vec3(0.480, 0.380, 0.210);       // chaff: crumbs of dead grass lying on the surface
 
+// The kinds of bare ground, as what covers a spot says (land.glsl, Cover.soil: from 0 to 1 along
+// this list, some of each between two). Each is the average colour of that ground; the soil's own
+// light and dark (SOIL, SOIL_PALE, the relief in ground.glsl) are scaled to it.
+const vec3 GROUND_LOAM = 0.5 * (SOIL + SOIL_PALE);     // dark crumbly earth: the lawn photographs
+const vec3 GROUND_CRUST = vec3(0.235, 0.200, 0.150);   // pale sandy clay baked into a crust, where a dry lawn wears through:
+                                                       // the later ground photographs, as a share of the dead grass beside it
+const vec3 GROUND_SAND = vec3(0.420, 0.360, 0.260);    // loose sand (not matched to a photograph)
+const vec3 GROUND_STONE = vec3(0.200, 0.190, 0.180);   // rock and scree (not matched to a photograph)
+const vec3 GROUND_SNOW = vec3(0.800, 0.830, 0.870);    // snow (not matched to a photograph)
+
+// The average colour of a kind of bare ground.
+vec3 groundColour(float soil)
+{
+    float at = saturate(soil) * 4.0;
+    if (at < 1.0) return mix(GROUND_LOAM, GROUND_CRUST, at);
+    if (at < 2.0) return mix(GROUND_CRUST, GROUND_SAND, at - 1.0);
+    if (at < 3.0) return mix(GROUND_SAND, GROUND_STONE, at - 2.0);
+    return mix(GROUND_STONE, GROUND_SNOW, at - 3.0);
+}
+
+// What the soil's colours are multiplied by, for a kind of bare ground: 1 for loam.
+vec3 soilTint(float soil)
+{
+    return groundColour(soil) / GROUND_LOAM;
+}
+
 // One of the colours dead grass takes; 'pick' in [0, 1).
 vec3 strawColour(float pick)
 {
@@ -40,7 +66,7 @@ vec3 strawColour(float pick)
 // is thin - and of the plants standing on it, each taken as a whole.
 vec3 lawnFloorAlbedo(Lawn lawn)
 {
-    return mix(SOIL, mix(STRAW_PALE, STRAW_GREY, 0.5), lawn.thatch * 0.85);
+    return mix(SOIL * soilTint(lawn.soil), mix(STRAW_PALE, STRAW_GREY, 0.5), lawn.thatch * 0.85);
 }
 
 vec3 lawnPlantAlbedo(Lawn lawn)

@@ -9,6 +9,8 @@ using SmartBuildings.Build;
 using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartCore.Rendering;
+using SmartWorld.Land;
+using SmartWorld.Maps;
 using SmartEarth.Ground;
 using SmartEarth.Tools;
 using SmartEngine;
@@ -77,6 +79,7 @@ internal sealed class Application : IDisposable
     private readonly FirstPersonCamera _view;
     private readonly CameraInputReader _controls;
     private readonly IGround _ground;
+    private readonly LandAround? _land;                       // the land round the camera, on a map made from a seed; null on the flat one
     private readonly Earth _earth;
 
     private RenderQuality _quality;
@@ -110,6 +113,14 @@ internal sealed class Application : IDisposable
 
     public Application(AppOptions options)
     {
+        if (options.Map == MapKind.Biomes)
+        {
+            // Nothing that is built, laid or dug yet stands on land that is not level: on a land made
+            // from a seed there is no street and no house, and nothing is read from or written to the
+            // files of the flat world.
+            options = options with { Road = false, Buildings = null, PlanPath = null, EarthPath = null };
+        }
+
         _options = options;
         _weather = new WeatherSystem(options.Weather);
         _lawn = new LawnSystem(options.LawnState);
@@ -121,7 +132,18 @@ internal sealed class Application : IDisposable
         _earth = LoadEarth(options);
         _earth.Fixed = IsPaved;
         _earthSaved = _earthSeen = _earth.Version;
-        _ground = new DugGround(options.Road ? RoadLayout.Street : new FlatGround(), _earth);
+        if (options.Map == MapKind.Biomes)
+        {
+            var map = new BiomeMap(options.Seed);
+            var asked = new Vector2(options.East ?? 0f, options.South ?? 0f);
+            Vector2 start = options.East is null && options.South is null ? map.FindLand(asked) : asked;
+            long began = Stopwatch.GetTimestamp();
+            _land = new LandAround(map, start);
+            _camera.Position = new Vector3(start.X, 0f, start.Y);
+            Log.Info($"Map: {map.Name}; starting at {start.X:0} m east, {start.Y:0} m south; the land round it made in {Stopwatch.GetElapsedTime(began).TotalSeconds:0.00} s");
+        }
+
+        _ground = new DugGround(_land as IGround ?? (options.Road ? RoadLayout.Street : new FlatGround()), _earth);
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
 
@@ -164,8 +186,12 @@ internal sealed class Application : IDisposable
             options.Road ? Neighbourhood.UnderFootpath : null);
         _hammer = new Hammer(_build);
         _brush = new PaintBrush(_build);
-        _hand.Put(0, _hammer);
-        _hand.Put(1, _brush);
+        bool level = _land is null;   // (the tools that build, dig and lay all work on level ground: on land they are not handed out)
+        if (level)
+        {
+            _hand.Put(0, _hammer);
+            _hand.Put(1, _brush);
+        }
 
         // Working the ground: a spade and a rake, and a pack for the earth that comes out of it.
         _pack = new Inventory(_hand);
@@ -173,12 +199,18 @@ internal sealed class Application : IDisposable
         _groundwork = new Groundwork(_earth, _ground, _pack);
         _spade = new Spade(_groundwork);
         _rake = new Rake(_groundwork);
-        _hand.Put(2, _spade);
-        _hand.Put(3, _rake);
+        if (level)
+        {
+            _hand.Put(2, _spade);
+            _hand.Put(3, _rake);
+        }
 
         // And for floors: what is laid on them, a square at a time.
         _flooring = new Flooring(_build);
-        _hand.Put(4, _flooring);
+        if (level)
+        {
+            _hand.Put(4, _flooring);
+        }
         LoadPack();
         _packSaved = _packSeen = _pack.Version;
         _planSaved = _build.Plan.Version;
@@ -193,7 +225,7 @@ internal sealed class Application : IDisposable
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
-            withBuildings: true, _ui.Draw.Font);
+            withBuildings: true, _ui.Draw.Font, _land);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -982,6 +1014,7 @@ internal sealed class Application : IDisposable
         SaveEarth(now: true);
         SavePack(now: true);
         _renderer.Dispose();
+        _land?.Dispose();
         _input.Dispose();
         _window.Dispose();
     }

@@ -10,7 +10,8 @@ namespace SmartWorld.Maps;
 /// <param name="Warmth">The mean temperature (degrees C).</param>
 /// <param name="Rain">The rain in a year (mm).</param>
 /// <param name="Biomes">What grows there.</param>
-public readonly record struct GroundPoint(float Height, float Water, float Warmth, float Rain, BiomeMix Biomes)
+/// <param name="Wet">How near water it is, 0 to 1: 1 at the edge of a river or a pool, nothing some tens of metres off (more beside a river than a stream).</param>
+public readonly record struct GroundPoint(float Height, float Water, float Warmth, float Rain, BiomeMix Biomes, float Wet = 0f)
 {
     /// <summary>True if the spot is under water.</summary>
     public bool UnderWater => Water > Height;
@@ -40,6 +41,9 @@ public sealed class WorldTile(int across)
     public byte[] Biome { get; } = new byte[across * across];
     public byte[] Other { get; } = new byte[across * across];
     public byte[] OtherShare { get; } = new byte[across * across];
+
+    /// <summary>How near water each point is, 0 (dry) to 255 (at the water's edge).</summary>
+    public byte[] Wet { get; } = new byte[across * across];
 
     /// <summary>Where a point of the grid lies (x, z).</summary>
     public Vector2 Spot(int column, int row) => Origin + new Vector2(column, row) * Spacing;
@@ -82,5 +86,6 @@ public sealed class FlatMap(float height = 0f) : IWorldMap
         Array.Fill(tile.Biome, Biome.Grassland.Number);
         Array.Fill(tile.Other, Biome.Grassland.Number);
         Array.Clear(tile.OtherShare);
+        Array.Clear(tile.Wet);
     }
 }

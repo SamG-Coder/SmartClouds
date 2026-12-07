@@ -175,8 +175,8 @@ internal sealed record AppOptions
 
         World
           --map <flat|biomes>    The map: level ground for ever (default), or an endless land of seas, rivers,
-                                 mountains and kinds of country made from a seed. The land is made and can be looked
-                                 at (--world-picture); the game does not draw it yet, and is played on the flat map
+                                 mountains and kinds of country made from a seed, each with its own grass and ground.
+                                 On the land there is no street or house, and the tools are not handed out yet
           --seed <n>             The number a land is made from: the same number, the same land (default 1)
           --world-picture <png>  Draw the map from above to a PNG and exit, without opening a window: the square
                                  round where the camera would stand (--east, --south)

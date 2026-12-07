@@ -18,6 +18,9 @@ namespace SmartGrass.Rendering;
 [StructLayout(LayoutKind.Sequential)]
 internal struct FrameUniforms
 {
+    /// <summary>The most squares of land the lawn can be handed (include/frame.glsl, landLevels).</summary>
+    public const int MostLandLevels = 16;
+
     /// <summary>World to the camera's clip space.</summary>
     public Matrix4x4 ViewProjection;
 
@@ -111,6 +114,20 @@ internal struct FrameUniforms
 
     /// <summary>xy = middle of the ground that map covers (m).</summary>
     public Vector4 ShadeMiddle;
+
+    // ---- The land the lawn grows on (include/land.glsl) ----
+
+    /// <summary>x = 1 if the ground has a shape (land), 0 if it is level lawn; y = samples along a square's side; z = how many squares; w = the highest the ground stands (m).</summary>
+    public Vector4 Land;
+
+    /// <summary>Each square: xy = its first sample's place in the world's grid at its spacing, z = the spacing (m), w = 1 if it holds anything.</summary>
+    public LandSquares LandLevels;
+}
+
+[InlineArray(FrameUniforms.MostLandLevels)]
+internal struct LandSquares
+{
+    private Vector4 _first;
 }
 
 /// <summary>One <see cref="Vector4"/> for each strip the lawn can leave bare: a fixed-size array for the uniform block.</summary>

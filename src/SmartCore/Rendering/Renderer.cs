@@ -15,6 +15,8 @@ using SmartEngine.Scene;
 using SmartEngine.Ui;
 using SmartGrass;
 using SmartGrass.Lawn;
+using SmartWorld.Land;
+using SmartWorld.Rendering;
 using SmartRoads;
 using SmartRoads.Road;
 
@@ -47,6 +49,8 @@ internal sealed class Renderer : IDisposable
     private readonly CloudSky _sky;
     private readonly EarthRenderer _earth;
     private readonly LawnRenderer _lawn;
+    private readonly LandAround? _land;
+    private readonly LandImages? _landImages;
     private readonly RoadRenderer? _road;
     /// <summary>How far from the camera paved ground is looked for, for the lawn to leave bare (m).</summary>
     private const float PavingReach = 90f;
@@ -78,7 +82,8 @@ internal sealed class Renderer : IDisposable
     /// <param name="withBuildings">False if no buildings will ever be drawn: nothing is set up for any.</param>
     /// <param name="font">The font of the user interface.</param>
     public Renderer(
-        IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings, UiFont font)
+        IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings, UiFont font,
+        LandAround? land = null)
     {
         _window = window;
 
@@ -98,7 +103,9 @@ internal sealed class Renderer : IDisposable
         _shade = new SolidShadows(_ctx);
         _sky = new CloudSky(_ctx, _swapchain.Extent);
         _earth = new EarthRenderer(_ctx, _scene.Samples, SkyOverEarth(), _shade.Map);
-        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map, _earth.Map);
+        _land = land;
+        _landImages = land is null ? null : new LandImages(_ctx, land);
+        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map, _earth.Map, land is null ? null : new LandForLawn(land, _landImages!));
         _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
         _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
         _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
@@ -151,6 +158,13 @@ internal sealed class Renderer : IDisposable
         {
             _swapchainDirty = true;
             return false;
+        }
+
+        if (_land is not null)
+        {
+            // The land follows the camera; what has come into it goes to the GPU before anything is drawn.
+            _land.Update(new Vector2(camera.Position.X, camera.Position.Z));
+            _landImages!.Update(in frame, _land);
         }
 
         _sky.Record(in frame, camera, sun, weather, skyTime, quality);
@@ -352,6 +366,7 @@ internal sealed class Renderer : IDisposable
         _ui.Dispose();
         _presentPass.Dispose();
         _buildings?.Dispose();
+        _landImages?.Dispose();
         _road?.Dispose();
         _lawn.Dispose();
         _earth.Dispose();

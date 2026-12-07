@@ -2,9 +2,11 @@
 #define SMARTGRASS_LAWN_GLSL
 
 #include "frame.glsl"
+#include "land.glsl"
 
 // The textures every plant and the ground are made from. Set 1, shared by all passes.
-//   lawnMap  - what grows where (drawn by lawn_map.comp, which also describes the channels)
+//   lawnMap  - where the ground holds water, and so where plants do well (drawn by lawn_map.comp,
+//              which also describes the channels)
 //   noiseMap - tiling noise (drawn once by noise.comp, which describes the channels)
 layout(set = 1, binding = 0) uniform sampler2D lawnMap;
 layout(set = 1, binding = 1) uniform sampler2D noiseMap;
@@ -16,13 +18,22 @@ struct Lawn
     float cover;     // 0 = bare ground, 1 = a plant on every bit of it
     float vigour;    // how tall and full the plants are, around 1
     float thatch;    // 0 = clean soil, 1 = a thick mat of dead grass lying on it
+    float soil;      // what the bare ground is (land.glsl, Cover)
 };
 
+// The lawn at a spot: what covers the ground there, as a whole, made uneven by the lawn map - green
+// where the ground holds water, dead where it does not, bare where feet have worn it.
 // 'xz' in metres. (textureLod: vertex shaders have no implicit derivatives.)
-Lawn sampleLawn(vec2 xz)
+Lawn sampleLawn(vec2 xz, Cover cover)
 {
     vec4 map = textureLod(lawnMap, xz / frame.lawn.w, 0.0);
-    return Lawn(map.r, map.g, map.b * 2.0, map.a);
+    float spread = 2.0 * cover.patchiness;
+    return Lawn(
+        saturate(cover.living + (map.r - 0.5) * spread),
+        saturate(cover.cover + (map.g - 0.5) * spread),
+        map.b * 2.0,
+        saturate(cover.thatch + (map.a - 0.5) * 0.6 * spread),
+        cover.soil);
 }
 
 #endif

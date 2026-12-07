@@ -26,11 +26,6 @@ internal static class Program
             return DrawWorld(options, picture);
         }
 
-        if (options.Map == MapKind.Biomes)
-        {
-            Log.Warn($"The land of seed {options.Seed} is made but not yet drawn in the game: playing on the flat map. --world-picture <png> draws it from above.");
-        }
-
         try
         {
             using var app = new Application(options);

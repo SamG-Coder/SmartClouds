@@ -40,6 +40,13 @@ public sealed class BiomeMap : IWorldMap
     private const int Block = 32;
     private const float BlockLength = 128f;
 
+    /// <summary>
+    /// A square coarser than this (m between points) is filled without the valleys: the widest is a
+    /// few points across at most, a river a fraction of one - and gathering them over the tens of
+    /// kilometres such a square covers would cost far more than everything else in it.
+    /// </summary>
+    private const float NoValleysPast = 128f;
+
     private readonly uint _seed;
     private readonly Continents _continents;
     private readonly Drainage _drainage;
@@ -79,6 +86,36 @@ public sealed class BiomeMap : IWorldMap
     public WorldSettings Settings { get; }
 
     public float HeightAt(Vector2 spot) => At(spot).Height;
+
+    /// <summary>
+    /// A good place to stand near a spot: dry land, not steep, where something grows - the nearest
+    /// found going round the spot in widening rings; the spot itself if there is none within 30 km.
+    /// </summary>
+    public Vector2 FindLand(Vector2 near)
+    {
+        for (float ring = 0f; ring <= 30000f; ring += 60f)
+        {
+            int round = Math.Max(1, (int)(MathF.Tau * ring / 60f));
+            for (int n = 0; n < round; n++)
+            {
+                float turned = MathF.Tau * n / round;
+                Vector2 spot = near + ring * new Vector2(MathF.Cos(turned), MathF.Sin(turned));
+                GroundPoint point = At(spot);
+                if (point.UnderWater || point.Height < 2f || point.Biomes.Main.Ground.Cover < 0.3f)
+                {
+                    continue;
+                }
+
+                float steep = MathF.Max(MathF.Abs(At(spot + new Vector2(2f, 0f)).Height - point.Height), MathF.Abs(At(spot + new Vector2(0f, 2f)).Height - point.Height)) / 2f;
+                if (steep < 0.15f)
+                {
+                    return spot;
+                }
+            }
+        }
+
+        return near;
+    }
 
     public GroundPoint At(Vector2 spot)
     {
@@ -159,7 +196,7 @@ public sealed class BiomeMap : IWorldMap
             water = MathF.Max(water, 0f);   // the sea
         }
 
-        return new GroundPoint(height, water > height ? water : float.NegativeInfinity, warmth, rain, mix);
+        return new GroundPoint(height, water > height ? water : float.NegativeInfinity, warmth, rain, mix, carved.Wet);
     }
 
     public void Fill(WorldTile tile)
@@ -209,7 +246,10 @@ public sealed class BiomeMap : IWorldMap
             {
                 int endX = Math.Min(blockX + block, across), endZ = Math.Min(blockZ + block, across);
                 reaches.Clear();
-                _drainage.Gather(tile.Spot(blockX, blockZ), tile.Spot(endX - 1, endZ - 1), reaches);
+                if (spacing <= NoValleysPast)
+                {
+                    _drainage.Gather(tile.Spot(blockX, blockZ), tile.Spot(endX - 1, endZ - 1), reaches);
+                }
                 ReadOnlySpan<Reach> near = System.Runtime.InteropServices.CollectionsMarshal.AsSpan(reaches);
                 for (int row = blockZ; row < endZ; row++)
                 {
@@ -237,6 +277,7 @@ public sealed class BiomeMap : IWorldMap
                         tile.Biome[at] = point.Biomes.Main.Number;
                         tile.Other[at] = point.Biomes.Other.Number;
                         tile.OtherShare[at] = (byte)(point.Biomes.OtherShare * 254f);
+                        tile.Wet[at] = (byte)(Math.Clamp(point.Wet, 0f, 1f) * 255f + 0.5f);
                     }
                 }
             }

@@ -16,6 +16,9 @@ public sealed unsafe class SamplerSet : IDisposable
     /// <summary>Bilinear, tiles horizontally only (panoramic lookup tables such as the sky view).</summary>
     public Sampler LinearRepeatUClampV { get; }
 
+    /// <summary>Nearest texel, stops at the edges: for images read texel by texel (whole numbers, or values worked out between texels by hand).</summary>
+    public Sampler NearestClamp { get; }
+
     /// <summary>
     /// For shadow maps: each lookup compares a reference depth with the stored one and returns the
     /// lit fraction, filtered over the four nearest texels. Everything outside the map counts as lit.
@@ -29,15 +32,16 @@ public sealed unsafe class SamplerSet : IDisposable
         LinearClamp = Create(SamplerAddressMode.ClampToEdge, SamplerAddressMode.ClampToEdge);
         LinearRepeatUClampV = Create(SamplerAddressMode.Repeat, SamplerAddressMode.ClampToEdge);
         ShadowCompare = Create(SamplerAddressMode.ClampToBorder, SamplerAddressMode.ClampToBorder, compare: true);
+        NearestClamp = Create(SamplerAddressMode.ClampToEdge, SamplerAddressMode.ClampToEdge, filter: Filter.Nearest);
     }
 
-    private Sampler Create(SamplerAddressMode u, SamplerAddressMode v, bool compare = false)
+    private Sampler Create(SamplerAddressMode u, SamplerAddressMode v, bool compare = false, Filter filter = Filter.Linear)
     {
         SamplerCreateInfo info = new()
         {
             SType = StructureType.SamplerCreateInfo,
-            MagFilter = Filter.Linear,
-            MinFilter = Filter.Linear,
+            MagFilter = filter,
+            MinFilter = filter,
             MipmapMode = SamplerMipmapMode.Nearest,
             AddressModeU = u,
             AddressModeV = v,
@@ -56,5 +60,6 @@ public sealed unsafe class SamplerSet : IDisposable
         _ctx.Vk.DestroySampler(_ctx.Device, LinearClamp, null);
         _ctx.Vk.DestroySampler(_ctx.Device, LinearRepeatUClampV, null);
         _ctx.Vk.DestroySampler(_ctx.Device, ShadowCompare, null);
+        _ctx.Vk.DestroySampler(_ctx.Device, NearestClamp, null);
     }
 }

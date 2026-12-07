@@ -9,9 +9,10 @@ kinds of country from ice cap to jungle. A module of [Smart Core](../../README.m
 *Four seeds, 24 km of each. Every picture here was drawn by the module itself
 (`SmartCore --map biomes --seed 7 --world-picture map.png`).*
 
-> **Where this stands.** The land is made, checked and can be looked at from above. The game does
-> not draw it yet: the lawn, the street, buildings and digging all still assume level ground, so
-> the game is played on the flat map. Drawing the land and walking on it is the next piece of work.
+> **Where this stands.** `SmartCore --map biomes --seed 7` draws the land and walks on it: hills,
+> rivers, seas and mountains, each kind of country with its own grass and bare ground. The street,
+> buildings and the tools (hammer, brush, spade, rake, flooring) all still need level ground, so on
+> the land there are none of them yet.
 
 ## Highlights
 
@@ -37,6 +38,8 @@ kinds of country from ice cap to jungle. A module of [Smart Core](../../README.m
 | | |
 | --- | --- |
 | ![24 km](../../docs/world/images/world-far.jpg) **24 km across.** Seas with their bays, ranges of mountains with snow on them, dry country and wet, and the rivers drawn in | ![4 km](../../docs/world/images/world-near.jpg) **4 km across.** Streams running together into rivers, hills between the valleys, beaches |
+| ![Desert](../../docs/world/images/land-desert.jpg) **In the game: desert.** A cracked crust, sparse grass, a tussock or two | ![Steppe](../../docs/world/images/land-steppe.jpg) **In the game: cold steppe**, mountains behind |
+| ![Tussocks](../../docs/world/images/land-tussocks.jpg) **Looking down in the desert:** tussocks, green and dead, on the crust | |
 | ![500 m](../../docs/world/images/world-close.jpg) **500 m across.** Two rivers meeting | ![A bank](../../docs/world/images/world-bank.png) **30 m across, from the side.** The ground every 5 cm; in red the same ground in blocks of a metre. (Heights are drawn four times too tall) |
 
 ## How a spot of the world is made
@@ -72,6 +75,27 @@ Five layers, each a class of its own, each reading only the ones before it
    its water into one: hills in the lowlands, crests and crags on the mountains. Then the swells
    each kind of country has, coves and islets along the shore, and the small ups and downs no
    ground is without.
+
+## In the game
+
+[Land/LandAround.cs](Land/LandAround.cs) keeps the land round the camera as fifteen squares of
+256 by 256 samples, one inside the other: a sample every 5 cm out to a few metres, every 10 cm
+beyond that, and so on to every 800 m a hundred kilometres off. As the camera moves, the blocks
+that come into reach are made on background threads, and a square moves on only once all of its
+new blocks are ready, so nothing is ever drawn half old and half new. [Rendering/LandImages.cs](Rendering/LandImages.cs)
+copies what has come in to the GPU, a block at a time.
+
+Each sample holds the ground's height, how deep water stands on it, and what covers it
+([Biomes/GroundCover.cs](Biomes/GroundCover.cs)): how much grass is alive and how much of the
+ground it covers, dead grass lying on it, weeds, how long the grass grows, the kind of bare ground
+(loam, crust, sand, stone, snow), fallen leaves, tussocks, pebbles and cracks in the crust. Every
+biome has one (`Biome.Ground`); a sample's is its biomes' mixed, then made greener near water,
+barer and stonier on steep slopes, and bare under water. The lawn
+([Smart Grass](../SmartGrass/README.md)) draws the ground from it and grows every plant as it says.
+
+On the land the first fill takes about 0.6 s; then keeping up costs under 0.05 ms a frame walking
+or flying at 40 m/s. Drawn at 1600 by 900, a frame took about 4 ms longer on the land than on the
+flat map (timed over 600 frames, start-up included, so roughly).
 
 ## Using it
 
@@ -162,7 +186,16 @@ Read before writing it, and what was taken from each:
 
 ## Known limitations
 
-- **Not drawn in the game yet**, and nothing in the game stands on it: see the top of this page.
+- No street, buildings or tools on the land yet: see the top of this page.
+- Of the kinds of ground in the photographs, so far only the grasses (living, dead, tussocks), the
+  crust with its cracks and the bare soils are drawn. Pebbles and leaf litter are in the data and not
+  drawn; flowering groundcover, creeping runners, tall weeds, bark mulch and gravel are not there yet.
+- Sand, stone and snow are not matched to a photograph; the crust is (measured against the dead
+  grass beside it in the same photographs).
+- The far ground is a colour worked out from the plants, measured for the lawn only; for other
+  kinds of country it was judged, not measured.
+- No terrain shadows: a mountain does not shade the valley beside it.
+- Ice cap can lie a few kilometres from jungle: the climate changes faster than real climates do.
 - Water is a height, not a thing: no flow, no waves, no depth of colour, and a lake has no outlet.
 - Where mountains close a basin off from the sea, everything in it drains to one small lake. Of
   four seeds tried one had such a basin some 60 square kilometres across. The land without

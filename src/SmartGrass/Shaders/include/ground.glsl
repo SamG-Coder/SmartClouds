@@ -51,6 +51,11 @@ const float MAT_SHADE_ABOVE = 0.45;
 // Plants: blades shade one another and stand at an angle to the sun, and from the side their
 // shaded flanks are all one sees.
 const float PLANT_SHADE_ALONG = 0.25;
+
+// ... and where they stand apart on bare ground: each tuft lit on its own, half in its own shade.
+// And how much less of the ground such tufts hide, seen from the side. (Judged, not measured.)
+const float LONE_PLANT_SHADE = 0.6;
+const float SPARSE_SCREEN = 0.2;
 const float PLANT_SHADE_ABOVE = 0.41;
 
 // Share of the sunlight that reaches the ground between plants that are too far away to have
@@ -74,6 +79,55 @@ const float PATCH_BLUR_END = 140.0;
 // Size (m) of the broad regions that keep the distant lawn from being one flat colour.
 const float FAR_REGION = 380.0;
 
+// ---- Cracks ----
+// A crust of dry clay cracks into plates a hand or two across (the ground photographs): thin dark
+// lines along the edges between plates, worked out as the edges of cells round scattered points.
+const float CRACK_CELL = 0.16;     // m: about how wide a plate is
+const float CRACK_WIDTH = 0.003;   // m: how wide an open crack is
+const float CRACK_DARK = 0.45;     // how much of the light a crack sends back
+const float CRACK_FADE = 10.0;     // m: from here on they are too fine to be seen
+
+// How much of a pixel 'pixel' metres across at a spot is crack, 0 to 1.
+float crackAt(vec2 xz, float pixel)
+{
+    // (The plates' edges wander a little, as cracks do.)
+    vec2 bent = xz + 0.025 * (textureLod(noiseMap, xz / 0.37 + 0.11, 0.0).ra - 0.5);
+    vec2 p = bent / CRACK_CELL;
+    ivec2 home = ivec2(floor(p));
+    vec2 nearestPoint = vec2(0.0);
+    float nearest = 1e9;
+    for (int dy = -1; dy <= 1; dy++)
+    for (int dx = -1; dx <= 1; dx++)
+    {
+        uint state = cellSeed(home + ivec2(dx, dy), 71u);
+        vec2 point = vec2(home + ivec2(dx, dy)) + vec2(nextRandom(state), nextRandom(state));
+        float away = dot(point - p, point - p);
+        if (away < nearest)
+        {
+            nearest = away;
+            nearestPoint = point;
+        }
+    }
+
+    // The distance to the nearest edge: to the line half-way between the nearest point and each other.
+    float edge = 1e9;
+    for (int dy = -2; dy <= 2; dy++)
+    for (int dx = -2; dx <= 2; dx++)
+    {
+        uint state = cellSeed(home + ivec2(dx, dy), 71u);
+        vec2 point = vec2(home + ivec2(dx, dy)) + vec2(nextRandom(state), nextRandom(state));
+        vec2 between = point - nearestPoint;
+        if (dot(between, between) > 1e-6)
+        {
+            edge = min(edge, dot(0.5 * (point + nearestPoint) - p, normalize(between)));
+        }
+    }
+
+    float width = CRACK_WIDTH * (0.4 + 1.2 * textureLod(noiseMap, xz / 0.9 + 0.63, 0.0).g);
+    float drawn = max(width, pixel);
+    return (1.0 - smoothstep(0.5 * drawn, drawn, edge * CRACK_CELL)) * width / drawn;
+}
+
 // Height of the soil's relief at a point, 0 to 1.
 float soilRelief(vec2 xz)
 {
@@ -87,7 +141,7 @@ float soilRelief(vec2 xz)
 }
 
 // How much of the sky the soil sees past the tufts standing around a point, 0 to 1.
-float skyPastTufts(vec2 xz)
+float skyPastTufts(vec2 xz, Cover cover)
 {
     float cellSize = frame.growth.w;
     ivec2 cell = ivec2(floor(xz / cellSize));
@@ -96,7 +150,7 @@ float skyPastTufts(vec2 xz)
     for (int dy = -1; dy <= 1; dy++)
     for (int dx = -1; dx <= 1; dx++)
     {
-        Tuft tuft = tuftInCell(cell + ivec2(dx, dy), cellSize);
+        Tuft tuft = tuftInCell(cell + ivec2(dx, dy), cellSize, cover);
         float reach = tuft.radius + 0.5 * cellSize * min(tuft.size, 1.0);
         float near = 1.0 - smoothstep(0.0, max(reach, 1e-4), distance(xz, tuft.centre));
         open *= 1.0 - (1.0 - OPEN_UNDER_TUFT) * near * min(tuft.size, 1.0);
@@ -107,35 +161,47 @@ float skyPastTufts(vec2 xz)
 
 // Colour of the ground once the strands of thatch on it are no longer drawn: the soil where
 // there is none, the mat where there is. 'steepness': 1 looking straight down, 0 along the ground.
-vec3 matOverSoil(vec3 soil, float thatch, float steepness)
+// 'matted': how much thatch the place has as a whole (Cover.thatch, not the spot's).
+vec3 matOverSoil(vec3 soil, float thatch, float steepness, float matted)
 {
-    vec3 mat = mix(STRAW_PALE, STRAW_GREY, 0.5) * mix(MAT_SHADE_ALONG, MAT_SHADE_ABOVE, steepness);
+    // The strands shade one another only where the place has a mat of them, as a lawn does: a few
+    // lying on bare ground are lit as well as the ground is.
+    float shaded = smoothstep(0.3, 0.8, matted);
+    vec3 mat = mix(STRAW_PALE, STRAW_GREY, 0.5) * mix(1.0, mix(MAT_SHADE_ALONG, MAT_SHADE_ABOVE, steepness), shaded);
     return mix(soil, mat, thatch * 0.85);
 }
 
 // The colour of the lawn at a spot as a whole, plants and all, seen from a direction.
-vec3 lawnFromAfar(vec2 xz, float steepness, float viewDistance)
+vec3 lawnFromAfar(vec2 xz, float steepness, float viewDistance, Cover cover)
 {
-    Lawn lawn = sampleLawn(xz);
+    Lawn lawn = sampleLawn(xz, cover);
 
     float blurred = smoothstep(PATCH_BLUR_START, PATCH_BLUR_END, viewDistance);
     float region = textureLod(noiseMap, xz / FAR_REGION, 0.0).r - 0.5;
-    lawn.vitality = mix(lawn.vitality, saturate(frame.lawn.x + region * frame.lawn.z), blurred);
-    lawn.cover = mix(lawn.cover, saturate(frame.lawn.y + region * frame.lawn.z), blurred);
-    lawn.thatch = mix(lawn.thatch, frame.growth.y, blurred);
+    lawn.vitality = mix(lawn.vitality, saturate(cover.living + region * cover.patchiness), blurred);
+    lawn.cover = mix(lawn.cover, saturate(cover.cover + region * cover.patchiness), blurred);
+    lawn.thatch = mix(lawn.thatch, cover.thatch, blurred);
 
-    vec3 ground = matOverSoil(mix(SOIL, SOIL_PALE, 0.5), lawn.thatch, steepness) * FAR_GROUND_LIGHT;
-    vec3 plants = lawnPlantAlbedo(lawn) * mix(PLANT_SHADE_ALONG, PLANT_SHADE_ABOVE, steepness);
-    float hidden = 1.0 - exp(-PLANT_SCREEN * lawn.cover / max(steepness, 0.02));
+    // (Where nothing grows or lies, nothing stands between the sun and the ground.)
+    float between = mix(1.0, FAR_GROUND_LIGHT, saturate(2.0 * lawn.cover + lawn.thatch));
+    vec3 ground = matOverSoil(GROUND_LOAM * soilTint(lawn.soil), lawn.thatch, steepness, cover.thatch) * between;
+
+    // Plants shade one another, and from the side hide the ground, only where the place is
+    // grown over as a lawn is: tufts standing apart on bare ground are lit, and seen between.
+    float closed = smoothstep(0.3, 0.8, cover.cover);
+    vec3 plants = lawnPlantAlbedo(lawn) * mix(LONE_PLANT_SHADE, mix(PLANT_SHADE_ALONG, PLANT_SHADE_ABOVE, steepness), closed);
+    // (A few tufts on bare ground hide little of it, even from the side: they stand apart, with ground showing between.)
+    float hidden = 1.0 - exp(-PLANT_SCREEN * lawn.cover * mix(SPARSE_SCREEN, 1.0, closed) / max(steepness, 0.02));
     return mix(ground, plants, hidden);
 }
 
 // Light leaving a point on the ground towards the camera.
-// 'steepness': 1 looking straight down at it, 0 looking along the ground.
-vec3 shadeGround(vec3 position, float viewDistance, float steepness)
+// 'steepness': 1 looking straight down at it, 0 looking along the ground; 'up': which way is up
+// from the ground there (land.glsl); 'cover': what covers it.
+vec3 shadeGround(vec3 position, float viewDistance, float steepness, vec3 up, Cover cover)
 {
     vec2 xz = position.xz;
-    Lawn lawn = sampleLawn(xz);
+    Lawn lawn = sampleLawn(xz, cover);
     Daylight light = daylightAt(xz);
     vec3 toSun = frame.sunDirection.xyz;
 
@@ -144,15 +210,22 @@ vec3 shadeGround(vec3 position, float viewDistance, float steepness)
     const float STEP = 0.0008;
     float height = soilRelief(xz);
     vec2 slope = vec2(soilRelief(xz + vec2(STEP, 0.0)) - height, soilRelief(xz + vec2(0.0, STEP)) - height) / STEP;
-    vec3 normal = normalize(vec3(-slope.x * RELIEF * 0.01 * nearby, 1.0, -slope.y * RELIEF * 0.01 * nearby));
+    vec3 normal = normalize(up + vec3(-slope.x * RELIEF * 0.01 * nearby, 0.0, -slope.y * RELIEF * 0.01 * nearby));
     float chaff = textureLod(noiseMap, xz.yx / CHAFF_TILE + 0.29, 0.0).a;
 
     // Colour: darker in the hollows, paler on top, dusted with crumbled dead grass under thatch.
-    vec3 albedo = mix(SOIL, SOIL_PALE, smoothstep(0.35, 0.75, height));
+    vec3 albedo = mix(SOIL, SOIL_PALE, smoothstep(0.35, 0.75, height)) * soilTint(lawn.soil);
     albedo *= mix(1.0, 0.55 + 0.9 * height, nearby);
+
+    // A dry crust: smoother than crumbly earth, and cracked.
+    if (lawn.soil > 0.05 && cover.cracks > 0.0 && viewDistance < CRACK_FADE)
+    {
+        float crack = crackAt(xz, viewDistance * frame.timing.z) * cover.cracks * (1.0 - smoothstep(0.6 * CRACK_FADE, CRACK_FADE, viewDistance));
+        albedo *= 1.0 - (1.0 - CRACK_DARK) * crack;
+    }
     albedo = mix(albedo, LITTER, lawn.thatch * nearby * CHAFF_COVER * smoothstep(CHAFF_FROM, CHAFF_FULL, chaff));
 
-    float open = mix(1.0, OPEN_UNDER_THATCH, lawn.thatch) * skyPastTufts(xz);
+    float open = mix(1.0, OPEN_UNDER_THATCH, lawn.thatch) * skyPastTufts(xz, cover);
 
     // Where the strands of thatch are no longer drawn, the ground shows the mat instead of the
     // soil under it, lit as the top of the mat would be.
@@ -160,17 +233,26 @@ vec3 shadeGround(vec3 position, float viewDistance, float steepness)
     // them, and make up for the mat by themselves.
     float thatchGone = smoothstep(frame.detail.z, frame.detail.w, viewDistance);
     thatchGone *= thatchGone * thatchGone;
-    albedo = mix(albedo, matOverSoil(albedo, lawn.thatch, steepness), thatchGone);
+    albedo = mix(albedo, matOverSoil(albedo, lawn.thatch, steepness, cover.thatch), thatchGone);
     open = mix(open, 1.0, thatchGone * lawn.thatch);
 
-    vec3 sun = light.sun * sunVisibility(position, 0.0) * max(dot(normal, toSun), 0.0);
+    // Past the blades' shadow map, what is given is the sunlight that reaches the ground under a
+    // lawn; where the place is not grown over, nearly all of it does, but for the tufts' own shadows.
+    float sunSeen = sunVisibility(position, 0.0);
+    float pastMap = smoothstep(frame.shadow.y, frame.shadow.z, viewDistance);
+    float grownOver = smoothstep(0.3, 0.8, cover.cover);
+    sunSeen = mix(sunSeen, mix(1.0 - 0.3 * lawn.cover, sunSeen, grownOver), pastMap);
+    vec3 sun = light.sun * sunSeen * max(dot(normal, toSun), 0.0);
     vec3 soil = albedo * (sun + ambientLight(normal, open, lawn, light));
 
     // Far away the blades are no longer drawn, and the ground takes over their colour.
     float far = smoothstep(frame.detail.x, frame.detail.y, viewDistance);
-    // Blades stand up, so a low sun that hardly lights the ground still lights them.
-    vec3 lightOnPlants = light.sun * mix(LOW_SUN_CATCH, 1.0, max(toSun.y, 0.0)) + light.sky;
-    vec3 lawnColour = lawnFromAfar(xz, steepness, viewDistance) * lightOnPlants;
+    // Blades stand up, so a low sun that hardly lights the ground still lights them - but not on
+    // a slope that faces away from it; and a slope sees less of the sky.
+    float facing = dot(up, toSun);
+    vec3 lightOnPlants = light.sun * mix(LOW_SUN_CATCH, 1.0, max(facing, 0.0)) * smoothstep(-0.2, 0.1, facing)
+                       + light.sky * (0.5 + 0.5 * up.y);
+    vec3 lawnColour = lawnFromAfar(xz, steepness, viewDistance, cover) * lightOnPlants;
     return mix(soil, lawnColour, far);
 }
 

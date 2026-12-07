@@ -5,7 +5,8 @@
 #include "blade.glsl"
 
 // WHAT grows on the lawn. Each function describes one blade of one kind of plant, from nothing
-// but the cell it stands in, its slot in that cell and the lawn map. Three kinds make up a lawn:
+// but the cell it stands in, its slot in that cell, the lawn map, what covers the ground there and
+// the lie of the ground under it (land.glsl). Three kinds make up a lawn:
 //
 //   tufts   grass grows in tufts: a few dozen blades fanning out of one crown, upright in the
 //           middle and lying almost flat at the rim. A tuft is either alive (green, with the odd
@@ -20,6 +21,7 @@
 const uint SALT_THATCH = 11u;
 const uint SALT_TUFT = 23u;
 const uint SALT_WEED = 37u;
+const uint SALT_TUSSOCK = 53u;
 
 // 'age': 0 = recently dead, mostly pale and golden; 1 = long dead, mostly grey and brown.
 void setDeadMaterial(inout Blade blade, inout uint state, float age)
@@ -54,6 +56,7 @@ Blade noBlade()
     blade.tipStart = 1.0;
     blade.gloss = blade.glow = 0.0;
     blade.canopy = 0.01;
+    blade.ground = 0.0;
     return blade;
 }
 
@@ -88,17 +91,72 @@ struct Tuft
     float fresh;   // how well a living tuft is doing, 0 to 1
     vec2 comb;     // its blades are swept towards this side
     uint seed;     // start of the random sequence of its blades
+    float tussock;       // how much it is part of a tussock (below): 0 not at all, 1 wholly
+    vec2 tussockCentre;  // the middle of that tussock (m)
+    float tussockReach;  // how far from its middle that tussock's crown reaches (m)
 };
+
+// ---- Tussocks ----
+// Clumps of grass a hand or two across standing out of the rest, as in a dry lawn and on bare sand
+// (the photographs): the tufts within one are all part of it - fuller, with longer blades fanning
+// out from its middle, and greener than the dead grass round them, for a tussock is deep-rooted.
+
+// One tussock at most to a cell of this grid (m); the chance a cell has one is what covers the
+// ground's 'tussocks' times this.
+const float TUSSOCK_CELL = 0.55;
+const float TUSSOCK_CHANCE = 0.9;
+
+// How far its crown reaches from its middle (m), and how many times longer than the lawn's its blades grow.
+const float TUSSOCK_REACH_MIN = 0.10;
+const float TUSSOCK_REACH_MAX = 0.21;
+const float TUSSOCK_LENGTH = 3.0;
+
+// How much greener a tussock is than the grass round it: it counts the lawn as this much more alive.
+const float TUSSOCK_GREENER = 0.3;
+
+// The tussock a spot belongs to, if any: x and y its middle, z how far its crown reaches, w how much the spot is part of it.
+vec4 tussockAt(vec2 xz, Cover cover)
+{
+    vec4 found = vec4(0.0);
+    if (cover.tussocks <= 0.0)
+    {
+        return found;
+    }
+
+    ivec2 nearest = ivec2(floor(xz / TUSSOCK_CELL - 0.5));
+    for (int dy = 0; dy <= 1; dy++)
+    for (int dx = 0; dx <= 1; dx++)
+    {
+        uint state = cellSeed(nearest + ivec2(dx, dy), SALT_TUSSOCK);
+        if (nextRandom(state) >= cover.tussocks * TUSSOCK_CHANCE)
+        {
+            continue;
+        }
+
+        // Kept a crown's reach from the cell's edges, so that no tussock is cut off by the next cell.
+        vec2 middle = (vec2(nearest + ivec2(dx, dy)) + 0.3 + 0.4 * vec2(nextRandom(state), nextRandom(state))) * TUSSOCK_CELL;
+        float reach = mix(TUSSOCK_REACH_MIN, TUSSOCK_REACH_MAX, nextRandom(state));
+        float part = 1.0 - smoothstep(0.7, 1.0, distance(xz, middle) / reach);
+        if (part > found.w)
+        {
+            found = vec4(middle, reach, part);
+        }
+    }
+
+    return found;
+}
+
+// ---- The tuft in a cell ----
 
 // The tuft in one cell of the tuft grid (which may be no tuft at all).
 // Also used by the ground shader, to darken the soil under each tuft.
-Tuft tuftInCell(ivec2 cell, float cellSize)
+Tuft tuftInCell(ivec2 cell, float cellSize, Cover cover)
 {
     uint state = cellSeed(cell, SALT_TUFT);
 
     Tuft tuft;
     tuft.centre = (vec2(cell) + vec2(nextRandom(state), nextRandom(state))) * cellSize;
-    Lawn lawn = sampleLawn(tuft.centre);
+    Lawn lawn = sampleLawn(tuft.centre, cover);
 
     // More cover means more of the cells hold a tuft. A tuft grows in over a small range of
     // cover instead of popping up, which matters while the lawn is changing.
@@ -113,13 +171,32 @@ Tuft tuftInCell(ivec2 cell, float cellSize)
 
     tuft.comb = unitVector(TAU * nextRandom(state)) * TUFT_COMB * nextRandom(state);
     tuft.seed = state;
+
+    // Part of a tussock: there is a tuft in every cell of it, full, and it lives or dies with the tussock.
+    vec4 tussock = tussockAt(tuft.centre, cover);
+    tuft.tussock = tussock.w;
+    tuft.tussockCentre = tussock.xy;
+    tuft.tussockReach = max(tussock.z, 1e-3);
+    if (tussock.w > 0.0)
+    {
+        uint own = cellSeed(ivec2(floor(tussock.xy * 97.0)), SALT_TUSSOCK + 1u);
+        float luck = nextRandom(own);
+        float alive = smoothstep(-0.06, 0.06, lawn.vitality + TUSSOCK_GREENER - luck);
+        float fresh = saturate((lawn.vitality + TUSSOCK_GREENER) * 0.6 + 0.4 * (lawn.vitality + TUSSOCK_GREENER - luck) + 0.3);
+        tuft.size = mix(tuft.size, mix(0.9, 1.25, nextRandom(state)), tussock.w);
+        tuft.radius = mix(tuft.radius, 0.5 * cellSize, tussock.w);
+        tuft.alive = mix(tuft.alive, alive, tussock.w);
+        tuft.fresh = mix(tuft.fresh, fresh, tussock.w);
+        tuft.comb *= 1.0 - tussock.w;
+    }
+
     return tuft;
 }
 
-Blade tuftBlade(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize)
+Blade tuftBlade(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize, Cover cover, GroundPlane plane)
 {
     Blade blade = noBlade();
-    Tuft tuft = tuftInCell(cell, cellSize);
+    Tuft tuft = tuftInCell(cell, cellSize, cover);
     if (tuft.size <= 0.0)
     {
         return blade;
@@ -140,8 +217,21 @@ Blade tuftBlade(ivec2 cell, uint slot, float share, float widened, float fullSlo
     blade.facing = normalize(outward + ownWay + tuft.comb);
 
     float dead = max(1.0 - tuft.alive, step(1.0 - DEAD_BLADES, nextRandom(state)));
-    float bladeLength = frame.growth.x * tuft.size * mix(0.45, 1.1, nextRandom(state)) * mix(1.0, 0.75, dead);
+    float bladeLength = cover.grassHeight * tuft.size * mix(0.45, 1.1, nextRandom(state)) * mix(1.0, 0.75, dead);
     float lean = mix(LEAN_CENTRE, LEAN_RIM, pow(rim, 0.7)) + dead * LEAN_DEAD + (nextRandom(state) - 0.5) * 0.4;
+
+    // In a tussock the blades are longer, fan out from its middle and lean the more the further out they grow.
+    if (tuft.tussock > 0.0)
+    {
+        vec2 fromMiddle = tuft.centre - tuft.tussockCentre;
+        float out_ = saturate(length(fromMiddle) / tuft.tussockReach);
+        vec2 away = length(fromMiddle) > 1e-4 ? normalize(fromMiddle) : outward;
+        // (Not a neat star: as many blades cross the clump as fan out of it.)
+        blade.facing = normalize(mix(blade.facing, normalize(away * mix(0.3, 1.0, out_) + ownWay * 0.9), tuft.tussock));
+        bladeLength *= mix(1.0, TUSSOCK_LENGTH * mix(0.6, 1.15, nextRandom(state)) * mix(1.1, 0.8, out_), tuft.tussock);
+        lean = mix(lean, mix(0.3, 0.9, out_) + dead * LEAN_DEAD + (nextRandom(state) - 0.5) * 0.5, tuft.tussock);
+    }
+
     lean = clamp(lean, 0.08, 1.50);
 
     float reach = bladeLength * sin(lean);
@@ -149,8 +239,9 @@ Blade tuftBlade(ivec2 cell, uint slot, float share, float widened, float fullSlo
     vec3 forward = level(blade.facing);
     vec3 sideways = level(perpendicular(blade.facing));
 
-    // A blade starts out steeper than it ends: it leaves the crown going up and bows over.
-    blade.root = level(tuft.centre + outward * tuft.radius * rim);
+    // (A blade starts out steeper than it ends: it leaves the crown going up and bows over.)
+    blade.root = onGround(plane, tuft.centre + outward * tuft.radius * rim);
+    blade.ground = blade.root.y;
     blade.tip = blade.root + forward * reach + UP * rise;
     blade.bend = blade.root + forward * reach * 0.30 + UP * (rise * 0.90 + reach * 0.18)
                + sideways * (nextRandom(state) - 0.5) * 0.25 * bladeLength;
@@ -162,7 +253,7 @@ Blade tuftBlade(ivec2 cell, uint slot, float share, float widened, float fullSlo
     blade.outline = 0.0;
     blade.roll = (nextRandom(state) - 0.5) * 0.9;
     blade.twist = (nextRandom(state) - 0.5) * 1.8;
-    blade.canopy = max(frame.growth.x * tuft.size * 0.5, 0.01);
+    blade.canopy = max(cover.grassHeight * tuft.size * 0.5 * mix(1.0, TUSSOCK_LENGTH, tuft.tussock), 0.01);
 
     // A dead blade is straw from the tip down to the crown, which rots brown.
     Blade living = blade;
@@ -215,13 +306,13 @@ const float DRIFT_TILE = 0.9;
 const float DRIFT_THIN = 0.35;
 const float DRIFT_THICK = 1.5;
 
-Blade thatchStrand(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize)
+Blade thatchStrand(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize, Cover cover, GroundPlane plane)
 {
     Blade blade = noBlade();
     uint state = pcgHash(cellSeed(cell, SALT_THATCH) ^ (slot * 2654435761u));
 
     vec2 centre = (vec2(cell) + vec2(nextRandom(state), nextRandom(state))) * cellSize;
-    Lawn lawn = sampleLawn(centre);
+    Lawn lawn = sampleLawn(centre, cover);
 
     // The more thatch, the more of the slots hold a strand.
     float drift = textureLod(noiseMap, centre / DRIFT_TILE + 0.17, 0.0).g;
@@ -241,13 +332,14 @@ Blade thatchStrand(ivec2 cell, uint slot, float share, float widened, float full
     float pick = pow(nextRandom(state), 1.5);
     float bladeLength = mix(mix(STRAND_LENGTH_MIN, STRAND_LENGTH_MAX, pick), mix(STEM_LENGTH_MIN, STEM_LENGTH_MAX, pick), stem);
     float depth = THATCH_DEPTH * min(amount, 1.0);
-    vec3 middle = level(centre) + UP * (0.001 + depth * nextRandom(state));
+    vec3 middle = onGround(plane, centre) + UP * (0.001 + depth * nextRandom(state));
 
     // Each end rests at its own height, and the strand bows a little to one side.
     blade.root = middle - forward * bladeLength * 0.5;
     blade.tip = middle + forward * bladeLength * 0.5;
-    blade.root.y = 0.001 + depth * nextRandom(state);
-    blade.tip.y = 0.001 + depth * nextRandom(state);
+    blade.root.y = heightOn(plane, blade.root.xz) + 0.001 + depth * nextRandom(state);
+    blade.tip.y = heightOn(plane, blade.tip.xz) + 0.001 + depth * nextRandom(state);
+    blade.ground = heightOn(plane, centre);
     blade.bend = middle + sideways * (nextRandom(state) - 0.5) * mix(0.35, 0.12, stem) * bladeLength;
 
     pick = nextRandom(state);
@@ -277,16 +369,16 @@ const float WEED_CHANCE = 0.30;
 const float WEED_LEAF_LENGTH = 0.075;  // m
 const float WEED_LEAF_WIDTH = 0.30;    // as a fraction of the leaf's length
 
-Blade weedLeaf(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize)
+Blade weedLeaf(ivec2 cell, uint slot, float share, float widened, float fullSlots, float cellSize, Cover cover, GroundPlane plane)
 {
     Blade blade = noBlade();
     uint state = cellSeed(cell, SALT_WEED);
 
     vec2 centre = (vec2(cell) + vec2(nextRandom(state), nextRandom(state))) * cellSize;
-    Lawn lawn = sampleLawn(centre);
+    Lawn lawn = sampleLawn(centre, cover);
 
     // Weeds come up where the grass leaves them room, but not on dead ground.
-    float chance = frame.growth.z * WEED_CHANCE * (0.4 + 0.6 * lawn.vitality);
+    float chance = cover.weeds * WEED_CHANCE * (0.4 + 0.6 * lawn.vitality);
     float size = smoothstep(0.0, 0.04, chance - nextRandom(state)) * mix(0.6, 1.4, nextRandom(state));
     float leaves = fullSlots * mix(0.5, 1.0, nextRandom(state));
     float turn = nextRandom(state);
@@ -307,7 +399,8 @@ Blade weedLeaf(ivec2 cell, uint slot, float share, float widened, float fullSlot
     float reach = bladeLength * sin(lean);
     float rise = bladeLength * cos(lean);
 
-    blade.root = level(centre + blade.facing * 0.004);
+    blade.root = onGround(plane, centre + blade.facing * 0.004);
+    blade.ground = blade.root.y;
     blade.tip = blade.root + forward * reach + UP * rise;
     blade.bend = blade.root + forward * reach * 0.45 + UP * (rise * 1.3 + 0.004);
 

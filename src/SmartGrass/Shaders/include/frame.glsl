@@ -3,7 +3,8 @@
 
 // Per-frame data, set 0 / binding 0, available to every shader.
 // Mirrors Rendering/FrameUniforms.cs - keep them in sync, field for field (std140).
-// World space is right-handed, +Y up, metres; the ground is the plane y = 0.
+// World space is right-handed, +Y up, metres; the ground is the plane y = 0, unless the lawn is
+// handed land (land.glsl).
 layout(set = 0, binding = 0, std140) uniform FrameUniforms
 {
     mat4 viewProjection;     // world -> the camera's clip space
@@ -47,6 +48,12 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 shade;              // x = 1 / the map's size in texels, y = metres a texel covers, z = how far it reaches (m),
                              // w = 0 if nothing casts shade
     vec4 shadeMiddle;        // xy = middle of the ground the map covers (m)
+
+    // The land the lawn grows on (land.glsl)
+    vec4 land;               // x = 1 if the ground has a shape (land), 0 if it is level lawn; y = samples along a square's side;
+                             // z = how many squares; w = the highest the ground stands (m)
+    vec4 landLevels[16];     // each square: xy = its first sample's place in the world's grid at its spacing, z = the spacing (m),
+                             // w = 1 if it holds anything
 } frame;
 
 #endif

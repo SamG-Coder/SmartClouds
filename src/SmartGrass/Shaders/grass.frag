@@ -18,6 +18,8 @@ layout(location = 3) in vec3 inRibbon;               // x = across (-1..1), y = 
 layout(location = 4) flat in vec3 inBaseColour;
 layout(location = 5) flat in vec3 inTipColour;
 layout(location = 6) flat in vec4 inMaterial;        // x = tip start, y = gloss, z = glow, w = canopy height (m)
+layout(location = 7) flat in vec4 inLawn;            // the lawn where it grows: vitality, cover, vigour, thatch
+layout(location = 8) flat in vec2 inGround;          // x = the soil there, y = the ground's height (m)
 
 layout(location = 0) out vec4 outColour;
 
@@ -36,7 +38,7 @@ void main()
     float tipStart = inMaterial.x;
     float gloss = inMaterial.y;
     float glow = inMaterial.z;
-    float heightInCanopy = saturate(inPosition.y / inMaterial.w);
+    float heightInCanopy = saturate((inPosition.y - inGround.y) / inMaterial.w);
 
     vec3 toCamera = normalize(frame.cameraPosition.xyz - inPosition);
     vec3 toSun = frame.sunDirection.xyz;
@@ -70,7 +72,7 @@ void main()
     colour += sun * max(facingSun, 0.0) * mirror * fresnel * gloss * SHEEN_STRENGTH * PI;
 
     // Everything that does not come straight from the sun.
-    colour += albedo * ambientLight(normal, heightInCanopy, sampleLawn(inPosition.xz), light);
+    colour += albedo * ambientLight(normal, heightInCanopy, Lawn(inLawn.x, inLawn.y, inLawn.z, inLawn.w, inGround.x), light);
 
     // Alpha becomes the share of the pixel's samples that are written (alpha to coverage).
     outColour = vec4(colour, inRibbon.z);

@@ -24,7 +24,7 @@ One application, `SmartCore`, built from six modules that know nothing of each o
 | **Smart Buildings** | Walls, piers, slabs and the houses made of them, set out in whole bricks; every brick and joint worked out where it lies. What it builds is solid: it stops the camera and casts shadows | [src/SmartBuildings](src/SmartBuildings/README.md) |
 
 | **Smart Earth** | Ground that can be worked: dug with a spade, heaped up, raked. Topsoil and the gravelly earth under it, every clod and stone a lump of its own; the lawn gives way where it has been | [src/SmartEarth](src/SmartEarth/README.md) |
-| **Smart World** | The maps a game is played on: level ground for ever, or an endless land made from a seed - seas, mountains, rivers that run down to the sea, kinds of country from ice cap to jungle - with the ground every 5 cm. Made and checked; not yet drawn in the game | [src/SmartWorld](src/SmartWorld/README.md) |
+| **Smart World** | The maps a game is played on: level ground for ever, or an endless land made from a seed - seas, mountains, rivers that run down to the sea, kinds of country from ice cap to jungle - with the ground every 5 cm. Walked on with `--map biomes`, each biome with its own grass and bare ground | [src/SmartWorld](src/SmartWorld/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -97,7 +97,8 @@ SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing o
 SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
 SmartCore --build --plan my-house.plan                               # the hammer in hand: build mode; what is built is kept in the file
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
-SmartCore --map biomes --seed 7 --world-picture map.png            # a land made from a seed, drawn from above (no window)
+SmartCore --map biomes --seed 7                                     # walk a land made from a seed: hills, rivers, each biome's ground
+SmartCore --map biomes --seed 7 --world-picture map.png            # the same land drawn from above (no window)
 ```
 
 ### Controls
@@ -261,9 +262,9 @@ SmartEngine`. The four modules do not reference each other.
 
 ## Known limitations
 
-- The game is played on level ground that holds a lawn, one straight street with its footpaths, and
-  brick walls on concrete slabs: no trees or water. The land Smart World makes - hills, rivers, seas,
-  biomes - can be drawn as a map but is not yet drawn or walked on in the game.
+- On the flat map the ground is level and holds a lawn, one straight street with its footpaths, and
+  brick walls on concrete slabs. On the land made from a seed (`--map biomes`) there are hills,
+  rivers, seas and each biome's own ground, but no trees, street, buildings or tools yet.
 - Solid things shade everything within 60 m of the camera at 3 cm to a texel of the shade map;
   further off they cast nothing, and close up the edge of a shadow is a few centimetres soft.
 - Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a

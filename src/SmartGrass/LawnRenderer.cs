@@ -41,6 +41,8 @@ public sealed class LawnRenderer : IDisposable
     private readonly UniformBlock<FrameUniforms> _uniforms;
     private readonly GpuImage _noise;
     private readonly GpuImage? _noWorkedGround;
+    private readonly GpuImage? _noLandHeights, _noLandCovers;
+    private readonly ILawnLand? _land;
     private readonly LawnMapPass _lawnMapPass;
     private readonly GrassField _field;
     private readonly LawnResources _lawn;
@@ -54,8 +56,18 @@ public sealed class LawnRenderer : IDisposable
     /// The picture of the ground that has been worked - dug, heaped up, raked bare - as <see cref="WorkedGround"/>
     /// describes it, or null if none ever is. What it holds may change from frame to frame.
     /// </param>
-    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky, GpuImage shadeMap, GpuImage? workedGround = null)
+    public LawnRenderer(VulkanContext ctx, SampleCountFlags samples, in SkyOverLawn sky, GpuImage shadeMap, GpuImage? workedGround = null, ILawnLand? land = null)
     {
+        if (land is not null && land.Levels > FrameUniforms.MostLandLevels)
+        {
+            throw new ArgumentException($"The lawn can be handed at most {FrameUniforms.MostLandLevels} squares of land.", nameof(land));
+        }
+
+        // Without land, a texel of each to look at, that is never looked at.
+        _land = land;
+        GpuImage landHeights = land?.Heights ?? (_noLandHeights = UploadedImage.Create(ctx, new byte[8], 1, 1, Format.R32G32Sfloat));
+        GpuImage landCovers = land?.Covers ?? (_noLandCovers = UploadedImage.Create(ctx, new byte[16], 1, 1, Format.R32G32B32A32Uint));
+
         if (workedGround is null)
         {
             // Something to look at all the same, that is never looked at: one texel.
@@ -70,7 +82,7 @@ public sealed class LawnRenderer : IDisposable
             ctx, LawnShaders.Load("noise.comp.spv"), new Extent3D(NoiseSize, NoiseSize, 1), groupSize: 8);
         _lawnMapPass = new LawnMapPass(ctx, frameLayout, _noise);
         _field = new GrassField(ctx);
-        _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field, workedGround);
+        _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field, workedGround, landHeights, landCovers);
         _sky = new SkyInputs(ctx, in sky);
         _shadowPass = new ShadowPass(ctx, frameLayout, _lawn, shadeMap);
         _scenePass = new ScenePass(ctx, frameLayout, _lawn, _shadowPass.SampleLayout, _sky.Layout, samples);
@@ -116,7 +128,7 @@ public sealed class LawnRenderer : IDisposable
         Vector3 toSun = sun.Direction;
         if (drawLawn)
         {
-            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, paved, patches);
+            _field.Update(frame.Slot, camera.Position, in viewProjection, toSun, paved, patches, _land, LawnCover.Of(lawn));
         }
         else
         {
@@ -155,6 +167,15 @@ public sealed class LawnRenderer : IDisposable
             uniforms.Paved[i] = paved[i].AsLine();
         }
 
+        if (_land is not null)
+        {
+            uniforms.Land = new Vector4(1f, _land.Side, _land.Levels, _land.Highest);
+            for (int level = 0; level < _land.Levels; level++)
+            {
+                uniforms.LandLevels[level] = _land.Window(level);
+            }
+        }
+
         uniforms.ShadeToMap = shade.WorldToMap;
         uniforms.Shade = shade.Settings;
         uniforms.ShadeMiddle = shade.Middle;
@@ -185,6 +206,8 @@ public sealed class LawnRenderer : IDisposable
         _lawnMapPass.Dispose();
         _noise.Dispose();
         _noWorkedGround?.Dispose();
+        _noLandHeights?.Dispose();
+        _noLandCovers?.Dispose();
         _uniforms.Dispose();
     }
 }

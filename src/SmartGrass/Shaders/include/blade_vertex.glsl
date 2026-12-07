@@ -29,17 +29,17 @@ Blade growBlade(BladeSlot slot)
     float stiffness;
     if (layer.kind == KIND_TUFT)
     {
-        blade = tuftBlade(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize);
+        blade = tuftBlade(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize, slot.cover, slot.ground);
         stiffness = STIFFNESS_TUFT;
     }
     else if (layer.kind == KIND_THATCH)
     {
-        blade = thatchStrand(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize);
+        blade = thatchStrand(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize, slot.cover, slot.ground);
         stiffness = STIFFNESS_THATCH;
     }
     else
     {
-        blade = weedLeaf(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize);
+        blade = weedLeaf(slot.cell, slot.index, slot.share, slot.widened, fullSlots, layer.cellSize, slot.cover, slot.ground);
         stiffness = STIFFNESS_WEED;
     }
 

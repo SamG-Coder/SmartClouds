@@ -14,13 +14,16 @@ layout(location = 3) out vec3 outRibbon;                // x = across (-1..1), y
 layout(location = 4) flat out vec3 outBaseColour;
 layout(location = 5) flat out vec3 outTipColour;
 layout(location = 6) flat out vec4 outMaterial;         // x = tip start, y = gloss, z = glow, w = canopy height (m)
+layout(location = 7) flat out vec4 outLawn;             // the lawn where it grows: vitality, cover, vigour, thatch
+layout(location = 8) flat out vec2 outGround;           // x = the soil there (land.glsl, Cover), y = the ground's height (m)
 
 // A blade is never drawn narrower than this many pixels; see bladeVertex().
 const float MIN_PIXELS = 1.2;
 
 void main()
 {
-    Blade blade = growBlade(bladeSlot(gl_InstanceIndex));
+    BladeSlot slot = bladeSlot(gl_InstanceIndex);
+    Blade blade = growBlade(slot);
     if (blade.present <= 0.0)
     {
         gl_Position = NOWHERE;
@@ -38,4 +41,7 @@ void main()
     outBaseColour = blade.baseColour;
     outTipColour = blade.tipColour;
     outMaterial = vec4(blade.tipStart, blade.gloss, blade.glow, blade.canopy);
+    Lawn lawn = sampleLawn(blade.root.xz, slot.cover);
+    outLawn = vec4(lawn.vitality, lawn.cover, lawn.vigour, lawn.thatch);
+    outGround = vec2(lawn.soil, blade.ground);
 }

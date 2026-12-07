@@ -61,6 +61,22 @@ cover the same ground. Thatch, whose strands are a millimetre or two wide, stops
 eight metres and the ground takes over its colour; beyond 32 metres the ground takes over the whole
 lawn. The colours it takes over with were measured from the blades themselves, so no seam shows.
 
+## On land
+
+Handed land (`ILawnLand`: from [Smart World](../SmartWorld/README.md) in the game) the lawn is no
+longer the plane y = 0 and no longer the same everywhere:
+
+- The backdrop follows each pixel's ray over the land until it passes under it, then narrows the
+  crossing down to a fraction of a millimetre; water on the ground is drawn where it stands, with
+  the sky in it and its bed seen through it.
+- Every tile of the list carries the ground under it, taken as flat, and what covers it there, so a
+  blade stands on the slope and grows as that place says (`include/land.glsl`, `Cover`).
+- What covers the ground sets what the lawn map only varied before: how much is alive, covered,
+  thatched and weedy, how long the grass is, and the kind of bare ground - loam, a cracked crust
+  measured from photographs, sand, stone, snow. Tussocks - clumps a hand or two across, fuller,
+  longer and greener than the grass round them - grow where it asks for them.
+- Without land everything is as before: the same lawn, measured the same.
+
 ## The passes
 
 `LawnRenderer.Record` runs these each frame, after the sky's:
