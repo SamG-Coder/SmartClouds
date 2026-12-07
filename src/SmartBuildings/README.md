@@ -11,7 +11,8 @@ casts shadows on everything else and stops whoever walks into it.
 | | |
 | --- | --- |
 | ![A corner of a brick wall](../../docs/buildings/images/corner.jpg) **Bond carried round a corner, an opening with its reveals** | ![A wall close by](../../docs/buildings/images/wall.jpg) **A wall from a step away** |
-| ![A house of brick walls](../../docs/buildings/images/house.jpg) **A house on its slab: walls and openings (no roof yet)** | ![Build mode](../../docs/buildings/images/build-mode.jpg) **Build mode: the piece in hand outlined where it is aimed, the bar of pieces** |
+| ![A house of brick walls](../../docs/buildings/images/house.jpg) **A house on its slab: walls and openings (no roof yet)** | ![Build mode](../../docs/buildings/images/build-mode.jpg) **Build mode: the hammer in hand, and the piece about to be put down shown see-through where it is aimed** |
+| ![The build wheel](../../docs/buildings/images/build-wheel.jpg) **The build wheel: hold the key, push the mouse to a piece, let go** | ![The wheel of bricks](../../docs/buildings/images/brick-wheel.jpg) **Brickwork is one thing on the build wheel, and opens a wheel of its own** |
 
 ![Kinds of brick](../../docs/buildings/images/kinds.jpg)
 **Kinds of brick: buff, red, brown, cream, blue engineering, and red laid with burnt headers**
@@ -59,9 +60,10 @@ casts shadows on everything else and stops whoever walks into it.
   eight bonds to lay them in - stretcher, stack, header, English, Flemish, English garden wall,
   Flemish garden wall (Sussex) and monk - with the bricks laid end-on a different colour if
   wanted, which draws the bond as a pattern.
-- **Built by hand, in the first person.** In build mode you look where a piece should go and its
-  outline shows there, on a grid; one click puts it down and another takes it up. Floors, paths,
-  walls, doors, windows, garden walls and piers are all pieces. Pieces are not loose blocks:
+- **Built by hand, in the first person.** With the hammer in hand you look where a piece should
+  go and it shows there on a grid, see-through, exactly as it would be built; one click puts it
+  down and another takes it up. Floors, paths, walls, doors, windows, garden walls and piers are
+  all pieces, taken from a build wheel, and so is the kind of brick. Pieces are not loose blocks:
   floors that touch become one pour, pieces of wall in a line one wall, walls that meet are bonded
   round the corner, and what is built is solid, shaded and bare of lawn at once.
 - **Cheap to draw.** Everything is a flat four-cornered face out of one list on the GPU that
@@ -118,7 +120,7 @@ which can be made directly with any position, thickness and bond.
 
 In the application `--buildings Street` (the default) puts brick houses and front fences along the
 far side of the street and a house with a garden wall on this side; `--buildings Yard` stands a
-few sample pieces a step from the camera; `--no-buildings` leaves them out and `B` switches them
+few sample pieces a step from the camera; `--no-buildings` leaves them out and `N` switches them
 on and off.
 
 ## How it is drawn
@@ -165,10 +167,12 @@ bricks are known to look like, not measured against photographs.
 ```csharp
 var build = new BuildMode(standing: neighbourhood.Buildings, plan);   // what is there already stays
 ...
+hand.Put(0, new Hammer(build));                                       // building is what the hammer does
+...
 ui.Begin(input, screenSize);
-build.Frame(ui, camera, new BuildInput(Place: leftClicked, Remove: rightClicked, Turn: rPressed, Select: digit, NextBrick: wheel));
-ui.End();
-renderer.Draw(build.Estate, ui.Draw);
+bool wheelUp = hand.Frame(ui, camera, new HandInput(Use: leftHeld, AltUse: rightHeld, Menu: tabHeld, Look: mouseMoved, Turn: rPressed));
+ui.End();                                                             // while the wheel is up the mouse is its, not the camera's
+renderer.Draw(build.Estate, preview: build.Ghost, ui.Draw);
 if (build.Version != seen) { walker.Obstacles = new ObstacleField(build.Estate.Obstacles); seen = build.Version; }
 ```
 
@@ -184,15 +188,29 @@ Three things, each knowing nothing of the others' insides:
   north-south half a brick off those running east-west, the courses of any two walls that meet
   lap over one another. Ten thousand random plans all make a building.
 - **`BuildPiece`** is one kind of thing to put down: where it would go for a spot that is aimed at
-  (a wall goes inside the cell that has a floor for it), the room it takes up, and how it enters
-  and leaves the plan. `FloorBuild`, `WallBuild` and `PierBuild` cover the seven pieces on the bar.
-- **`BuildMode`** aims along the camera's line of sight, shows the outline of the piece in hand,
-  the bar and what the buttons do, puts down and takes up - again at every new place the aim
-  comes to while a button is held, which lays a row - and makes a new `Estate` when the plan has
-  changed. It takes its orders as a `BuildInput`, so it does not care which keys they came from.
+  (a wall goes inside the cell that has a floor for it), the room it takes up, the part it would
+  be there by itself (`Preview`), and how it enters and leaves the plan. `FloorBuild`, `WallBuild`
+  and `PierBuild` cover the seven pieces on the build wheel.
+- **`BuildMode`** aims along the camera's line of sight, puts down and takes up - again at every
+  new place the aim comes to while a button is held, which lays a row - and makes a new `Estate`
+  when the plan has changed. What piece, and of what brick, is chosen on the **build wheel**
+  (`SmartEngine/Ui/Widgets/Wheels.cs`): while the menu key is held the mouse steers a pointer
+  round a ring of the pieces instead of the camera, and letting go takes the one pointed at;
+  a tap leaves the wheel up to be clicked on. *Brickwork* is one of the things on the wheel and
+  opens a second, of the kinds of brick with their colours.
+- **The preview.** `BuildMode.Ghost` is the piece in hand where it is aimed, as an `Estate` of its
+  own with the one part in it - the same bricks, bond and openings it will have, standing on the
+  floor if there is one - made again only when the aim comes to another place. `BuildingRenderer`
+  draws it after the buildings with the same shaders, blended over what is behind; its faces go
+  into a small list that belongs to the frame in flight, so showing another piece every frame
+  waits for nothing. It casts no shade and is in nobody's way until it is built. Where a piece
+  already stands there is nothing to show but its outline.
+- **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
+  mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
+  does, so it does not care which keys they came from; `HandKeys` tells it what to call them.
 
-Driven by a made-up camera and made-up buttons, a frame of build mode takes 9 microseconds and
-allocates nothing.
+Driven by a made-up camera and made-up buttons, a frame with the hammer in hand takes 10
+microseconds and allocates nothing while the aim stays on one place; the build wheel takes 5.
 
 The application's own neighbourhood is such a plan too (`SmartCore/App/Neighbourhood.cs`): its
 houses, fences and paths are put down piece by piece on the grid, so they line up with whatever

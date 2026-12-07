@@ -100,19 +100,25 @@ internal sealed class Renderer : IDisposable
     /// <param name="road">Where the road runs, or null for none. Ignored if the renderer was made without a road.</param>
     /// <param name="roadSurface">The state of the road's surface.</param>
     /// <param name="buildings">The buildings to draw, or null for none. Ignored if the renderer was made without buildings.</param>
+    /// <param name="preview">Something not built, to show half seen through as it would be if it were, or null (see <see cref="BuildingRenderer.Record"/>). Shown only with the buildings.</param>
     /// <param name="drawLawn">False to show the sky alone: no lawn and no road.</param>
     /// <param name="ui">This frame's user interface, or null for none.</param>
     /// <param name="screenshotPath">If set, the frame is also saved to this PNG file.</param>
     /// <returns>False if nothing was drawn (swapchain had to be rebuilt, or the window has no area).</returns>
     public bool DrawFrame(
         Camera camera, Sun sun, WeatherSystem weather, float skyTime, RenderQuality quality,
-        LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, Estate? buildings, bool drawLawn,
+        LawnSettings lawn, Wind wind, float lawnTime, RoadLayout? road, RoadSettings roadSurface, Estate? buildings, Estate? preview, bool drawLawn,
         UiDrawList? ui = null, string? screenshotPath = null)
     {
         // Before the frame is begun: handing the GPU other buildings waits for the frames in flight.
         if (!drawLawn || _buildings is null)
         {
             buildings = null;
+        }
+
+        if (buildings is null || preview is { FaceCount: 0 })
+        {
+            preview = null;
         }
 
         if (_buildings is not null)
@@ -152,6 +158,7 @@ internal sealed class Renderer : IDisposable
 
         // ... and the ground the buildings' slabs cover, which it leaves bare as well: the nearest, if there are too many.
         bool haveBuildings = buildings is { FaceCount: > 0 };
+        bool drawBuildings = haveBuildings || preview is not null;
 
         // The shade of solid things: whatever is solid draws itself as the sun sees it, and
         // everything drawn after is shaded by that.
@@ -165,15 +172,15 @@ internal sealed class Renderer : IDisposable
 
         _lawn.Record(
             in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in shade, paved[..strips], patches[..patchCount],
-            drawLawn, othersFollow: haveBuildings);
+            drawLawn, othersFollow: drawBuildings);
         if (road is not null)
         {
-            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad(), in shade, othersFollow: haveBuildings);
+            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad(), in shade, othersFollow: drawBuildings);
         }
 
-        if (haveBuildings)
+        if (drawBuildings)
         {
-            _buildings!.Record(in frame, _scene, camera, sun, SkyOverBuildings(), in shade);
+            _buildings!.Record(in frame, _scene, camera, sun, SkyOverBuildings(), in shade, preview);
         }
 
         // Final image, into the swapchain.

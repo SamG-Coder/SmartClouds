@@ -34,6 +34,9 @@ internal struct BuildingUniforms
     /// <summary>xy = middle of the ground that map covers (m).</summary>
     public Vector4 ShadeMiddle;
 
+    /// <summary>x = how much of what is behind them the faces hide: 1 for what is built, less for a piece shown before it is.</summary>
+    public Vector4 Cover;
+
     /// <summary>The kinds of brickwork in use; a face says which is its own.</summary>
     public BrickworkTable Brickworks;
 }
@@ -72,4 +75,17 @@ internal struct BrickworkData
 internal struct BrickworkTable
 {
     private BrickworkData _first;
+
+    /// <summary>The kinds of brickwork an estate is built of, in the order its faces number them.</summary>
+    public static BrickworkTable Of(Estate estate)
+    {
+        BrickworkTable table = default;
+        IReadOnlyList<Brickwork> brickworks = estate.Materials.Brickworks;
+        for (int i = 0; i < brickworks.Count; i++)
+        {
+            table[i] = new BrickworkData(brickworks[i]);
+        }
+
+        return table;
+    }
 }

@@ -44,8 +44,17 @@ internal sealed record AppOptions
     /// <summary>What is built around the street, or null for nothing.</summary>
     public Neighbourhood? Buildings { get; init; } = Neighbourhood.Street;
 
-    /// <summary>True to start in build mode.</summary>
+    /// <summary>True to start with the hammer in hand: in build mode.</summary>
     public bool Build { get; init; }
+
+    /// <summary>
+    /// Whether the hand's slots and whatever the item in hand shows are drawn, or null for the
+    /// usual: yes, except in a still (<see cref="ScreenshotPath"/>) that starts with nothing in hand.
+    /// </summary>
+    public bool? Hud { get; init; }
+
+    /// <summary>What is asked of the item in hand, frame by frame, in place of the mouse and keys (see <see cref="HandScript"/>), or null.</summary>
+    public HandScript? HandScript { get; init; }
 
     /// <summary>A file to keep what is built by hand in: read when the application starts, written whenever something is built. Null to keep nothing.</summary>
     public string? PlanPath { get; init; }
@@ -132,7 +141,11 @@ internal sealed record AppOptions
         Buildings
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
-          --build                Start in build mode (B switches)
+          --build                Start with the hammer in hand: build mode (B, or 1, takes it up and puts it away)
+          --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
+                                 (default: drawn, except in a --screenshot that starts with nothing in hand)
+          --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:
+                                 menu, menu-up, use, alt, turn, look:x:y, wait; commas between steps, + within one
           --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
 
         Time
@@ -225,6 +238,15 @@ internal sealed record AppOptions
                         break;
                     case "--build":
                         options = options with { Build = true };
+                        break;
+                    case "--hud":
+                        options = options with { Hud = true };
+                        break;
+                    case "--no-hud":
+                        options = options with { Hud = false };
+                        break;
+                    case "--hand":
+                        options = options with { HandScript = HandScript.Parse(CommandLine.Value(args, ref i)) };
                         break;
                     case "--plan":
                         options = options with { PlanPath = CommandLine.Value(args, ref i) };

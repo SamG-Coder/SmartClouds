@@ -40,7 +40,7 @@ Every image here is an unedited screenshot of the sky alone (fast renderer, 1600
 
 The two look nearly the same, which is the point: the path tracer is the reference that the fast
 lighting formula is checked against. It draws the cloud layer at half resolution, and with the
-simulation paused and the camera still it keeps refining. Switch with `R` or `--quality path`.
+simulation paused and the camera still it keeps refining. Switch with `C` or `--quality path`.
 
 ## How the sky is made
 
@@ -101,7 +101,7 @@ src/SmartClouds/
 - **A cloud parameter**: add it to `Clouds/CloudSettings.cs`, to `Rendering/SceneUniforms.cs` and to
   `Shaders/include/frame.glsl` (the last two must stay field-for-field identical). If the weather
   should drive it, add it to `WeatherPreset` and to `WeatherSystem.WeatherValues`.
-- **A weather preset**: add it to `Clouds/WeatherPreset.cs`; it gets the next number key automatically.
+- **A weather preset**: add it to `Clouds/WeatherPreset.cs`; `Z` and `X` step through it with the rest.
 - **A render pass**: add a class in `Rendering/Passes/` and call it from `CloudSky.Record`.
 
 ## Tuning against real skies

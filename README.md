@@ -90,7 +90,7 @@ SmartCore --lawn meadow --weather towering --eye-height 0.3 --pitch 6 --wind 6  
 SmartCore --no-lawn --pitch 42 --quality path                      # the sky alone, clouds path traced
 SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing on a tired street
 SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
-SmartCore --build --plan my-house.plan                               # build mode; what is built is kept in the file
+SmartCore --build --plan my-house.plan                               # the hammer in hand: build mode; what is built is kept in the file
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
 ```
 
@@ -101,17 +101,19 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | Click in the window | Give the mouse to the camera and look around (`Esc` gives it back); or just hold the right button |
 | `W` `A` `S` `D` | Walk; `Shift` runs, `Ctrl` crouches, `Space` jumps |
 | `F` | Fly / walk. Flying: `Space` or `E` up, `Q` down, `Shift` fast, `Ctrl` slow, mouse wheel = speed |
-| `Tab` | Next view: standing, looking up, looking down, blade level |
-| `1` - `5` | Weather: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
+| `V` | Next view: standing, looking up, looking down, blade level |
+| `1` - `8` | The hand's eight slots: a number takes its slot in hand, or puts it away again. On foot the mouse wheel goes through them. Slot 1 holds the hammer |
+| `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row; `R` takes the far side of the line. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
+| Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards floor, path, wall, door, window, low wall or pier and let go. *Brickwork* on it opens a second wheel, of the kinds of brick. A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
+| `Z` / `X` | Weather, previous / next: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |
 | `F6` - `F8` | Road: Worn, Fresh, Tired (blends over six seconds) |
-| `B` | Build mode, in the first person: look where a piece should go and its outline shows there. `1` - `7` take a piece in hand (floor, path, wall, door, window, low wall, pier), left click puts it down and right click takes it up - hold either and look along to lay or lift a row - the wheel changes the kind of brick, `R` takes the far side of the line. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
 | `N` | Buildings on / off |
 | `L` | Lawn on / off (the sky alone) |
 | `[` / `]` | Wind over the lawn weaker / stronger |
 | `T` / `G` | Later / earlier in the day |
 | `P`, `-` / `=` | Pause, sky slower / faster |
-| `R` | Clouds: fast / path traced |
+| `C` | Clouds: fast / path traced |
 | `F12`, `Esc` | Screenshot; give the mouse back, or quit |
 
 ## How a frame is made
@@ -192,6 +194,7 @@ SmartCore/
       ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, sampling the shade
       ├─ Ui/                     The user interface: a list of shapes drawn in one call, a baked font, and an
       │                          interface declared afresh each frame, one small function to a widget
+      ├─ Items/                  What the player carries: a hand of eight slots, and what an item has to be
       ├─ Scene/                  Camera, the ground underfoot, sun (position from time of day)
       │  ├─ Collision/           What is solid: obstacles, and a field of them a walker is moved through
       │  └─ FirstPerson/         The first-person camera in parts: mouse look, walking, flying, key bindings
@@ -219,9 +222,15 @@ SmartEngine`. The four modules do not reference each other.
   written against three things: where the next thing goes (`Next`), what the pointer is doing to
   it (`Press`), and something to draw with (`Draw`). Nothing is kept between frames and a frame
   allocates nothing.
-- **A piece to build with**: a `BuildPiece` (`SmartBuildings/Build`): its name on the bar, where it
-  would go for a spot that is aimed at, the room it takes up, and how it puts itself into the
-  plan. Floors, walls, openings and piers are three such classes; a roof would be a fourth.
+- **A piece to build with**: a `BuildPiece` (`SmartBuildings/Build`): its name on the build wheel,
+  where it would go for a spot that is aimed at, the room it takes up, what it would look like
+  there, and how it puts itself into the plan. Floors, walls, openings and piers are three such
+  classes; a roof would be a fourth.
+- **Something to hold**: an `IItem` (`SmartEngine/Items`) put into a slot of the `Hand`. Each frame
+  it is in hand it is given what the player asks - two buttons, a menu key, the mouse's travel -
+  as a `HandInput`, and does what it does, in the world and on the screen; it says when it wants
+  the mouse for a menu of its own, and draws its own picture for its slot. The hammer
+  (`SmartBuildings/Build/Hammer.cs`) is twenty lines round build mode.
 - **How the camera moves**: `src/SmartEngine/Scene/FirstPerson`. `WalkSettings` and `FlySettings`
   hold every number (speeds, eye height, jump, head bob), `CameraBindings` the keys, and another
   way of moving - a bicycle, a car - is another `ICameraMotion`. What it walks on is an `IGround`;

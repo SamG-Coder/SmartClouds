@@ -8,10 +8,12 @@
 struct UiQuad
 {
     vec4 place;   // xy = middle of the shape (px), zw = half its size (px)
-    vec4 atlas;   // for a letter: its picture in the font's atlas - left, top, right, bottom, 0 to 1
+    vec4 atlas;   // for a letter: its picture in the font's atlas - left, top, right, bottom, 0 to 1;
+                  // for a piece of a ring: its inner and outer radius (px), the angle of its middle and half the angle it spans (radians)
     vec4 colour;  // its colour (light) and how opaque it is
     vec4 border;  // the colour of its border
-    vec4 shape;   // x = radius of its corners (px), y = width of its border (px), z = 1 for a letter, w = how far it is turned (radians)
+    vec4 shape;   // x = radius of its corners (px; for a piece of a ring, the gap it leaves beside it), y = width of its border (px),
+                  // z = 1 for a letter, 2 for a piece of a ring, w = how far it is turned (radians)
     vec4 clip;    // what it may be drawn within: left, top, right, bottom (px)
 };
 

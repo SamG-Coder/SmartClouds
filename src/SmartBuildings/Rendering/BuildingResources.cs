@@ -10,6 +10,11 @@ namespace SmartBuildings.Rendering;
 /// surfaces their grain, the three pictures of the sky the buildings are handed, and the map of
 /// the shade of solid things (see <see cref="SkyOverBuildings"/>, <c>Shaders/include/faces.glsl</c>,
 /// <c>building_noise.glsl</c> and <c>building_light.glsl</c>).
+/// <para>
+/// There is the set of what is built, whose faces change seldom, and beside it one set for each
+/// frame in flight with a small list of faces of its own: for the piece that is shown before it
+/// is built, which can be another every frame (<see cref="SetPreview"/>).
+/// </para>
 /// </summary>
 internal sealed unsafe class BuildingResources : IDisposable
 {
@@ -17,9 +22,13 @@ internal sealed unsafe class BuildingResources : IDisposable
 
     private readonly VulkanContext _ctx;
     private readonly GpuImage _grain;
+    private readonly DescriptorSet[] _previewSets = new DescriptorSet[FrameLoop.SlotCount];
+    private readonly GpuBuffer[] _previewFaces = new GpuBuffer[FrameLoop.SlotCount];
     private GpuBuffer _faces;
 
     public DescriptorSetLayout Layout { get; }
+
+    /// <summary>The set of what is built.</summary>
     public DescriptorSet Set { get; }
 
     /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>).</param>
@@ -33,12 +42,40 @@ internal sealed unsafe class BuildingResources : IDisposable
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
         Layout = Descriptors.CreateLayout(ctx, faces, sampled, sampled, sampled, sampled, sampled);
         Set = Descriptors.Allocate(ctx, Layout);
-        Descriptors.WriteSampledImage(ctx, Set, 1, _grain, ctx.Samplers.LinearRepeat);
-        Descriptors.WriteSampledImage(ctx, Set, 5, shadeMap, ctx.Samplers.ShadowCompare);
-        SetSky(in sky);
-
         _faces = CreateFaceBuffer([]);
         Descriptors.WriteStorageBuffer(ctx, Set, 0, _faces);
+        WriteLasting(Set, shadeMap);
+
+        for (int slot = 0; slot < FrameLoop.SlotCount; slot++)
+        {
+            _previewSets[slot] = Descriptors.Allocate(ctx, Layout);
+            _previewFaces[slot] = CreateFaceBuffer([]);
+            Descriptors.WriteStorageBuffer(ctx, _previewSets[slot], 0, _previewFaces[slot]);
+            WriteLasting(_previewSets[slot], shadeMap);
+        }
+
+        SetSky(in sky);
+    }
+
+    /// <summary>
+    /// Hands this frame's set the faces of what is shown before it is built, and returns that set.
+    /// Nothing waits: the frame slot's last frame is over by the time another is begun in it.
+    /// </summary>
+    public DescriptorSet SetPreview(int frameSlot, ReadOnlySpan<Face> faces)
+    {
+        ref GpuBuffer buffer = ref _previewFaces[frameSlot];
+        if (buffer.Size < (ulong)(faces.Length * sizeof(Face)))
+        {
+            buffer.Dispose();
+            buffer = CreateFaceBuffer(faces);
+            Descriptors.WriteStorageBuffer(_ctx, _previewSets[frameSlot], 0, buffer);
+        }
+        else
+        {
+            faces.CopyTo(MemoryMarshal.Cast<byte, Face>(buffer.Bytes));
+        }
+
+        return _previewSets[frameSlot];
     }
 
     /// <summary>Replaces the list of faces. The device must be idle.</summary>
@@ -52,9 +89,25 @@ internal sealed unsafe class BuildingResources : IDisposable
     /// <summary>Points the set at the sky's images again after any of them was recreated. The device must be idle.</summary>
     public void SetSky(in SkyOverBuildings sky)
     {
-        Descriptors.WriteSampledImage(_ctx, Set, 2, sky.Image, _ctx.Samplers.LinearClamp);
-        Descriptors.WriteSampledImage(_ctx, Set, 3, sky.SunOnGround, _ctx.Samplers.LinearClamp);
-        Descriptors.WriteSampledImage(_ctx, Set, 4, sky.SkyOnGround, _ctx.Samplers.LinearClamp);
+        WriteSky(Set, in sky);
+        foreach (DescriptorSet set in _previewSets)
+        {
+            WriteSky(set, in sky);
+        }
+    }
+
+    private void WriteSky(DescriptorSet set, in SkyOverBuildings sky)
+    {
+        Descriptors.WriteSampledImage(_ctx, set, 2, sky.Image, _ctx.Samplers.LinearClamp);
+        Descriptors.WriteSampledImage(_ctx, set, 3, sky.SunOnGround, _ctx.Samplers.LinearClamp);
+        Descriptors.WriteSampledImage(_ctx, set, 4, sky.SkyOnGround, _ctx.Samplers.LinearClamp);
+    }
+
+    /// <summary>What a set points at for as long as it lives: the grain and the shade map.</summary>
+    private void WriteLasting(DescriptorSet set, GpuImage shadeMap)
+    {
+        Descriptors.WriteSampledImage(_ctx, set, 1, _grain, _ctx.Samplers.LinearRepeat);
+        Descriptors.WriteSampledImage(_ctx, set, 5, shadeMap, _ctx.Samplers.ShadowCompare);
     }
 
     private GpuBuffer CreateFaceBuffer(ReadOnlySpan<Face> faces)
@@ -70,6 +123,11 @@ internal sealed unsafe class BuildingResources : IDisposable
     {
         _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, Layout, null);
         _faces.Dispose();
+        foreach (GpuBuffer faces in _previewFaces)
+        {
+            faces.Dispose();
+        }
+
         _grain.Dispose();
     }
 }

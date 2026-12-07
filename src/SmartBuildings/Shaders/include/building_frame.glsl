@@ -26,6 +26,7 @@ layout(set = 0, binding = 0, std140) uniform BuildingFrame
     mat4 shadeToMap;      // world -> the clip space of the map of the shade of solid things (shared/solid_shade.glsl)
     vec4 shade;           // x = 1 / that map's size in texels, y = metres a texel covers, z = how far it reaches (m), w = 0 if nothing casts shade
     vec4 shadeMiddle;     // xy = middle of the ground that map covers (m)
+    vec4 cover;           // x = how much of what is behind them the faces hide: 1 for what is built, less for a piece shown before it is
     Brickwork brickworks[BRICKWORKS];
 } frame;
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using SmartBuildings.Brick;
+using SmartBuildings.Structure;
 
 namespace SmartBuildings.Build;
 
@@ -14,7 +15,7 @@ public readonly record struct BuildSpot(Cell Cell, CellSide Side = CellSide.Sout
 /// </summary>
 public abstract class BuildPiece(string name)
 {
-    /// <summary>What the piece is called on the bar.</summary>
+    /// <summary>What the piece is called on the build wheel.</summary>
     public string Name { get; } = name;
 
     /// <summary>True if the piece is built of bricks, and so comes in every kind of brick.</summary>
@@ -35,6 +36,9 @@ public abstract class BuildPiece(string name)
     /// <summary>The room the piece takes up at a place: two opposite corners of a box square to the world (m).</summary>
     public abstract (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot);
 
+    /// <summary>The piece as it would be at a place, by itself: what is shown, half seen through, before it is put down.</summary>
+    public abstract Part Preview(GridPlan plan, BuildSpot spot, int brick);
+
     /// <summary>The cell a spot of ground lies in.</summary>
     protected static Cell CellAt(Vector2 spot) =>
         new((int)MathF.Floor(spot.X / GridPlan.CellSize), (int)MathF.Floor(spot.Y / GridPlan.CellSize));
@@ -52,6 +56,8 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
     public override void Place(GridPlan plan, BuildSpot spot, int brick) => plan.Set(spot.Cell, new FloorPiece(height, path));
 
     public override void Remove(GridPlan plan, BuildSpot spot) => plan.RemoveFloor(spot.Cell);
+
+    public override Part Preview(GridPlan plan, BuildSpot spot, int brick) => plan.Preview(spot.Cell, new FloorPiece(height, path));
 
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {
@@ -93,6 +99,9 @@ public sealed class WallBuild(string name, float height, WallOpening opening) : 
 
     public override void Remove(GridPlan plan, BuildSpot spot) => plan.RemoveWall(spot.Cell, spot.Side);
 
+    public override Part Preview(GridPlan plan, BuildSpot spot, int brick) =>
+        plan.Preview(spot.Cell, spot.Side, new WallPiece(brick, height, opening));
+
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {
         Vector2 start = GridPlan.SideStart(spot.Cell, spot.Side);
@@ -116,6 +125,8 @@ public sealed class PierBuild(string name, float height) : BuildPiece(name)
     public override void Place(GridPlan plan, BuildSpot spot, int brick) => plan.Set(spot.Cell, new PierPiece(brick, height));
 
     public override void Remove(GridPlan plan, BuildSpot spot) => plan.RemovePier(spot.Cell);
+
+    public override Part Preview(GridPlan plan, BuildSpot spot, int brick) => plan.Preview(spot.Cell, new PierPiece(brick, height));
 
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {

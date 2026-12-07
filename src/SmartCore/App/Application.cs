@@ -10,6 +10,7 @@ using SmartClouds.Clouds;
 using SmartClouds.Rendering;
 using SmartCore.Rendering;
 using SmartEngine;
+using SmartEngine.Items;
 using SmartEngine.Scene;
 using SmartEngine.Scene.Collision;
 using SmartEngine.Scene.FirstPerson;
@@ -49,7 +50,9 @@ internal sealed class Application : IDisposable
     private readonly IKeyboard? _keyboard;
     private readonly IMouse? _mouse;
     private readonly UiContext _ui = new(UiFont.LoadBuiltIn());
+    private readonly Hand _hand = new();
     private readonly BuildMode _build;
+    private readonly Hammer _hammer;
     private readonly Renderer _renderer;
 
     private readonly Camera _camera = new() { Exposure = DefaultExposure };
@@ -69,12 +72,12 @@ internal sealed class Application : IDisposable
     private RenderQuality _quality;
     private bool _drawLawn;
     private bool _drawBuildings = true;
-    private bool _building;
-    private int _pieceAsked = -1;       // what the keys have asked of build mode since its last frame
-    private bool _turnAsked;
+    private bool _hud;
+    private bool _turnAsked;            // the turn key has been pressed since the hand's last frame
     private float _wheelTurned;
-    private bool _placeArmed;           // the button has been up since the mouse became the camera's: a press now is meant
-    private bool _removeArmed;
+    private bool _useArmed;             // the button has been up since the mouse became the camera's: a press now is meant
+    private bool _altArmed;
+    private bool _itemHasMouse;         // the item in hand had a menu up last frame, steered with the mouse
     private int _planSaved;
     private ObstacleField _obstacles = ObstacleField.Empty;
     private int _obstaclesVersion = -1;
@@ -123,12 +126,20 @@ internal sealed class Application : IDisposable
         _controls = new CameraInputReader(_keyboard, mouse);
 
         // What is built: whatever stands round the street, and what build mode adds to it by hand.
+        // Building is done with the hammer, the first thing the hand carries.
         _build = new BuildMode(
             options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan());
+        _hammer = new Hammer(_build);
+        _hand.Put(0, _hammer);
         _planSaved = _build.Plan.Version;
         RefreshObstacles();
         _view.Adopt();
-        SetBuilding(options.Build);
+        if (options.Build)
+        {
+            TakeInHand(0);
+        }
+
+        _hud = options.Hud ?? (options.ScreenshotPath is null || options.Build);
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
@@ -145,14 +156,17 @@ internal sealed class Application : IDisposable
         Log.Info($"GPU: {_renderer.DeviceName}, {_renderer.Samples} samples per pixel");
         Log.Info("Camera:  click = take the mouse (Esc gives it back), or hold right mouse = look; WASD = move, Shift = run");
         Log.Info("         on foot: Space = jump, Ctrl = crouch;  F = fly / walk;  flying: Space or E = up, Q = down, wheel = speed");
-        Log.Info("         Tab = next view");
-        Log.Info($"Weather: {string.Join(", ", WeatherPreset.All.Select((p, i) => $"{i + 1} = {p.Name}"))}");
+        Log.Info("         V = next view");
+        Log.Info($"Hand:    1-{Hand.Slots} = take a slot in hand, or put it away (on foot the wheel goes through them); 1 = {_hammer.Name}, also B");
+        Log.Info("         with the hammer: look where a piece should go; left = place, right = remove, hold either for a row;");
+        Log.Info("         hold Tab = build wheel (push the mouse to a choice, let go), R = other side of the line");
+        Log.Info($"Weather: Z / X = previous / next of {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
         Log.Info("Time:    T/G = later/earlier in the day, P = pause, -/= = slower/faster");
         Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
         Log.Info($"Buildings: {options.Buildings?.Name ?? "none"} - {_build.Plan.Count} pieces on the grid, {_build.Estate.FaceCount} faces in all; N = on/off");
-        Log.Info($"Other:   R = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
+        Log.Info($"Other:   C = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
     }
 
     public void Run()
@@ -191,7 +205,7 @@ internal sealed class Application : IDisposable
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
                 _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
-                _drawBuildings ? _build.Estate : null, _drawLawn, _ui.Draw, screenshot);
+                _drawBuildings ? _build.Estate : null, _build.Ghost, _drawLawn, _hud ? _ui.Draw : null, screenshot);
             if (drawn)
             {
                 _pendingScreenshot = null;
@@ -216,16 +230,32 @@ internal sealed class Application : IDisposable
     private void Update(float realSeconds)
     {
         _view.Look.Turn(_options.TurnDegreesPerSecond * DegreesToRadians * realSeconds);
-        // In build mode the wheel chooses bricks; otherwise it is the camera's.
         CameraInput asked = _controls.Read();
-        if (_building)
+        Vector2 mouseMoved = asked.Look;
+
+        // On foot the wheel goes through the hand's slots; flying, it is the camera's speed.
+        if (_view.Mode == CameraMode.Walk)
         {
-            _wheelTurned += asked.SpeedSteps;
+            _wheelTurned += _controls.Captured ? asked.SpeedSteps : 0f;
             asked = asked with { SpeedSteps = 0f };
+            int steps = (int)_wheelTurned;
+            if (steps != 0)
+            {
+                _wheelTurned -= steps;
+                _hand.Step(-steps);   // towards the player is the next slot
+                HandChanged();
+            }
+        }
+
+        // While the item in hand has a menu up the mouse steers that, and the camera keeps still.
+        bool menu = _hand.Item is not null && (_keyboard?.IsKeyPressed(Key.Tab) ?? false);
+        if (menu || _itemHasMouse)
+        {
+            asked = asked with { Look = Vector2.Zero };
         }
 
         _view.Update(asked, realSeconds);
-        UpdateInterface();
+        UpdateInterface(menu, mouseMoved);
 
         if (_keyboard is not null)
         {
@@ -316,7 +346,7 @@ internal sealed class Application : IDisposable
             case Key.P:
                 _clock.Paused = !_clock.Paused;
                 break;
-            case Key.Tab:
+            case Key.V:
                 _viewIndex = (_viewIndex + 1) % ViewPreset.All.Count;
                 ApplyView(ViewPreset.All[_viewIndex]);
                 _view.Mode = _viewIndex == 0 ? CameraMode.Walk : CameraMode.Fly;   // only the first view is one for walking in
@@ -324,20 +354,20 @@ internal sealed class Application : IDisposable
                 Log.Info($"View -> {ViewPreset.All[_viewIndex].Name}");
                 break;
             case Key.R:
-                // Building, R turns the piece in hand; otherwise it changes how the clouds are drawn.
-                if (_building)
-                {
-                    _turnAsked = true;
-                }
-                else
-                {
-                    ToggleQuality();
-                }
-
+                _turnAsked = true;
+                break;
+            case Key.C:
+                ToggleQuality();
                 break;
             case Key.B:
-                SetBuilding(!_building);
-                Log.Info(_building ? "Build mode -> on: look where a piece should go; left click places, right click removes" : "Build mode -> off");
+                // The hammer, wherever in the hand it is.
+                TakeInHand(_hand.Item == _hammer ? -1 : _hand.SlotOf(_hammer));
+                break;
+            case Key.Z:
+                StepWeather(-1);
+                break;
+            case Key.X:
+                StepWeather(1);
                 break;
             case Key.N:
                 _drawBuildings = !_drawBuildings;
@@ -354,17 +384,10 @@ internal sealed class Application : IDisposable
             case Key.Equal:
                 _clock.TimeScale *= 2f;
                 break;
-            case >= Key.Number1 and <= Key.Number9:
-                // Building, the numbers take a piece in hand; otherwise they change the weather.
-                if (_building)
-                {
-                    _pieceAsked = key - Key.Number1;
-                }
-                else
-                {
-                    SelectWeather(key - Key.Number1);
-                }
-
+            case >= Key.Number1 and < Key.Number1 + Hand.Slots:
+                // A slot's number takes it in hand, or puts it away again.
+                int slot = key - Key.Number1;
+                TakeInHand(slot == _hand.Selected ? -1 : slot);
                 break;
             case >= Key.F1 and <= Key.F11:
                 // The function keys go to the lawn's presets first and the road's after them.
@@ -385,18 +408,40 @@ internal sealed class Application : IDisposable
     /// <summary>What the walker runs into: the buildings, while they are there.</summary>
     private ObstacleField Obstacles => _drawBuildings ? _obstacles : ObstacleField.Empty;
 
-    /// <summary>Goes into build mode or out of it. Building is done looking: the mouse is the camera's while it lasts.</summary>
-    private void SetBuilding(bool building)
+    /// <summary>
+    /// Takes a slot of the hand in hand, or with -1 nothing. An item is used looking: the mouse
+    /// is the camera's from then on.
+    /// </summary>
+    private void TakeInHand(int slot)
     {
-        _building = building;
-        if (building)
+        if (slot != _hand.Selected)
         {
-            _controls.Capture();
+            _hand.Select(slot);
+            HandChanged();
         }
     }
 
-    /// <summary>One frame of user interface: build mode's, while it is on. Whatever it built is then solid, and kept.</summary>
-    private void UpdateInterface()
+    /// <summary>Something else is in hand than was.</summary>
+    private void HandChanged()
+    {
+        if (_hand.Item is { } item)
+        {
+            _controls.Capture();
+            Log.Info($"Hand -> {item.Name}");
+        }
+        else
+        {
+            Log.Info(_hand.Selected < 0 ? "Hand -> empty" : $"Hand -> slot {_hand.Selected + 1}, which is empty");
+        }
+    }
+
+    /// <summary>
+    /// One frame of user interface: the hand's slots, and whatever the item in hand shows and does.
+    /// Whatever it built is then solid, and kept.
+    /// </summary>
+    /// <param name="menu">The key for the item's own menu is held.</param>
+    /// <param name="mouseMoved">How far the mouse has moved since last frame (px).</param>
+    private void UpdateInterface(bool menu, Vector2 mouseMoved)
     {
         Vector2D<int> pixels = _window.FramebufferSize;
         if (pixels.X <= 0 || pixels.Y <= 0)
@@ -404,28 +449,21 @@ internal sealed class Application : IDisposable
             return;
         }
 
-        _ui.Begin(new UiInput(default, Down: false, Present: false), new Vector2(pixels.X, pixels.Y));
-        if (_building)
-        {
-            // The buttons build while they are held - but not a press that only gave the mouse back
-            // to the camera: a button counts once it has been up with the mouse the camera's.
-            bool captured = _controls.Captured;
-            bool place = _mouse?.IsButtonPressed(MouseButton.Left) ?? false;
-            bool remove = _mouse?.IsButtonPressed(MouseButton.Right) ?? false;
-            _placeArmed = captured && (_placeArmed || !place);
-            _removeArmed = captured && (_removeArmed || !remove);
-
-            int bricks = (int)_wheelTurned;
-            _build.Frame(_ui, _camera, new BuildInput(
-                Placing: place && _placeArmed, Removing: remove && _removeArmed,
-                Turn: _turnAsked, Select: _pieceAsked, NextBrick: bricks));
-
-            _wheelTurned -= bricks;
-        }
-
-        _pieceAsked = -1;
+        // The buttons work while they are held - but not a press that only gave the mouse to the
+        // camera: a button counts once it has been up with the mouse the camera's.
+        bool captured = _controls.Captured;
+        bool use = _mouse?.IsButtonPressed(MouseButton.Left) ?? false;
+        bool alt = _mouse?.IsButtonPressed(MouseButton.Right) ?? false;
+        _useArmed = captured && (_useArmed || !use);
+        _altArmed = captured && (_altArmed || !alt);
+        HandInput input = _options.HandScript?.Next()
+            ?? new HandInput(use && _useArmed, alt && _altArmed, menu, captured ? mouseMoved : Vector2.Zero, _turnAsked);
         _turnAsked = false;
+
+        _ui.Begin(new UiInput(default, Down: false, Present: false), new Vector2(pixels.X, pixels.Y));
+        _itemHasMouse = _hand.Frame(_ui, _camera, in input);
         _ui.End();
+
         RefreshObstacles();
         SavePlan();
     }
@@ -499,13 +537,21 @@ internal sealed class Application : IDisposable
         }
     }
 
-    private void SelectWeather(int index)
+    /// <summary>Changes the weather to the one so many along from what it is heading for, round and round.</summary>
+    private void StepWeather(int by)
     {
-        if (index < WeatherPreset.All.Count)
+        int count = WeatherPreset.All.Count;
+        int now = 0;
+        for (int i = 0; i < count; i++)
         {
-            _weather.TransitionTo(WeatherPreset.All[index]);
-            Log.Info($"Weather -> {_weather.Target.Name}");
+            if (WeatherPreset.All[i].Name == _weather.Target.Name)
+            {
+                now = i;
+            }
         }
+
+        _weather.TransitionTo(WeatherPreset.All[((now + by) % count + count) % count]);
+        Log.Info($"Weather -> {_weather.Target.Name}");
     }
 
     private void SelectLawn(int index)

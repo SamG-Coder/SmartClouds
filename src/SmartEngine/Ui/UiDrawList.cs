@@ -22,7 +22,11 @@ public struct UiQuad
     /// <summary>The colour of its border, if it has one.</summary>
     public Vector4 Border;
 
-    /// <summary>x = radius of its corners (px), y = width of its border (px), z = 1 for a letter, 0 for a box, w = how far it is turned (radians).</summary>
+    /// <summary>
+    /// x = radius of its corners (px), y = width of its border (px), z = what it is: 0 a box, 1 a letter, 2 a piece of a ring;
+    /// w = how far it is turned (radians). For a piece of a ring <see cref="Atlas"/> holds instead its inner and outer
+    /// radius (px), the angle of its middle and half the angle it spans (radians), and x here the gap left round it (px).
+    /// </summary>
     public Vector4 Shape;
 
     /// <summary>What it may be drawn within: left, top, right, bottom (px).</summary>
@@ -93,6 +97,21 @@ public sealed class UiDrawList(UiFont font)
     {
         _quads[reserved] = MakeBox(rect, fill, radius, border, borderColour);
     }
+
+    /// <summary>
+    /// A piece of a ring round a point: what a wheel of choices is made of. Angles are in radians,
+    /// clockwise from the right as the screen has them.
+    /// </summary>
+    /// <param name="gap">Room left between this piece and its neighbours (px).</param>
+    public void Sector(Vector2 centre, float inner, float outer, float middle, float halfSpan, UiColour fill, float gap = 3f) =>
+        Add() = new UiQuad
+        {
+            Place = new Vector4(centre, outer, outer),
+            Atlas = new Vector4(inner, outer, middle, halfSpan),
+            Colour = fill.AsVector,
+            Shape = new Vector4(gap, 0f, 2f, 0f),
+            Clip = _clip,
+        };
 
     /// <summary>A straight line from one point to another.</summary>
     public void Line(Vector2 from, Vector2 to, float thickness, UiColour colour)

@@ -1,6 +1,5 @@
 using System.Numerics;
 using Silk.NET.Vulkan;
-using SmartBuildings.Brick;
 using SmartBuildings.Rendering;
 using SmartBuildings.Structure;
 using SmartEngine.Graphics.Vulkan;
@@ -37,16 +36,23 @@ public sealed unsafe class BuildingRenderer : IDisposable
     /// <summary>A building further from the shade map than this many times its height casts no shadow into it worth drawing.</summary>
     private const float ShadowLength = 6f;
 
+    /// <summary>How much of what is behind it a piece hides while it is only shown, not built.</summary>
+    private const float PreviewCover = 0.70f;
+
     private readonly VulkanContext _ctx;
     private readonly UniformBlock<BuildingUniforms> _uniforms;
+    private readonly UniformBlock<BuildingUniforms> _previewUniforms;
     private readonly BuildingResources _resources;
     private readonly PipelineLayout _layout;
     private readonly Pipeline _pipeline;
+    private readonly Pipeline _previewPipeline;
     private readonly PipelineLayout _shadeLayout;
     private readonly Pipeline _shadePipeline;
 
     private Estate _estate = Estate.Empty;
     private BrickworkTable _brickworks;
+    private Estate? _preview;
+    private BrickworkTable _previewBrickworks;
     private float[] _distance = [];
     private int[] _order = [];
 
@@ -56,17 +62,22 @@ public sealed unsafe class BuildingRenderer : IDisposable
     {
         _ctx = ctx;
         _uniforms = new UniformBlock<BuildingUniforms>(ctx);
+        _previewUniforms = new UniformBlock<BuildingUniforms>(ctx);
         _resources = new BuildingResources(ctx, in sky, shadeMap);
         _layout = PipelineFactory.CreateLayout(ctx, _uniforms.Layout, _resources.Layout);
-        _pipeline = PipelineFactory.CreateGraphics(
-            ctx, _layout, BuildingShaders.Load("wall.vert.spv"), BuildingShaders.Load("wall.frag.spv"),
-            new GraphicsPipelineOptions
-            {
-                Topology = PrimitiveTopology.TriangleStrip,
-                ColorFormat = SceneTargets.ColorFormat,
-                DepthFormat = SceneTargets.DepthFormat,
-                Samples = samples,
-            });
+        GraphicsPipelineOptions inScene = new()
+        {
+            Topology = PrimitiveTopology.TriangleStrip,
+            ColorFormat = SceneTargets.ColorFormat,
+            DepthFormat = SceneTargets.DepthFormat,
+            Samples = samples,
+        };
+        byte[] vertex = BuildingShaders.Load("wall.vert.spv");
+        byte[] fragment = BuildingShaders.Load("wall.frag.spv");
+        _pipeline = PipelineFactory.CreateGraphics(ctx, _layout, vertex, fragment, inScene);
+
+        // The same again, laid over what is there instead of replacing it: for a piece that is only shown.
+        _previewPipeline = PipelineFactory.CreateGraphics(ctx, _layout, vertex, fragment, inScene with { AlphaBlend = true });
 
         // The same faces as the sun sees them, in depth only: for the shade map.
         _shadeLayout = PipelineFactory.CreateLayout(
@@ -98,14 +109,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
             _ctx.WaitIdle();
             _resources.SetFaces(value.Faces);
             _estate = value;
-
-            _brickworks = default;
-            IReadOnlyList<Brickwork> brickworks = value.Materials.Brickworks;
-            for (int i = 0; i < brickworks.Count; i++)
-            {
-                _brickworks[i] = new BrickworkData(brickworks[i]);
-            }
-
+            _brickworks = BrickworkTable.Of(value);
             _distance = new float[value.Lots.Length];
             _order = new int[value.Lots.Length];
         }
@@ -153,14 +157,25 @@ public sealed unsafe class BuildingRenderer : IDisposable
     /// <summary>Adds the buildings to a scene that has been started (cleared, and with the ground in it) in the same frame.</summary>
     /// <param name="sky">This frame's sky. Its images must be the ones last given to the constructor or <see cref="SetSky"/>.</param>
     /// <param name="shade">This frame's shade of solid things.</param>
+    /// <param name="preview">
+    /// Something that is not built, to show as it would be if it were - a piece about to be put
+    /// down - or null. It is drawn over the buildings, half seen through; it casts no shade and
+    /// is not in anyone's way. It may be another every frame at no cost: nothing waits for it.
+    /// </param>
     /// <param name="othersFollow">True if something else is drawn into the scene after the buildings, and needs its depth.</param>
     public void Record(
-        in Frame frame, SceneTargets targets, Camera camera, Sun sun, in SkyOverBuildings sky, in SolidShade shade, bool othersFollow = false)
+        in Frame frame, SceneTargets targets, Camera camera, Sun sun, in SkyOverBuildings sky, in SolidShade shade,
+        Estate? preview = null, bool othersFollow = false)
     {
         Extent2D extent = targets.Extent;
         Matrix4x4 viewProjection = camera.ViewProjection((float)extent.Width / extent.Height);
         int inView = BuildingsInView(camera.Position, in viewProjection);
-        if (inView == 0)
+        if (preview is { FaceCount: 0 })
+        {
+            preview = null;
+        }
+
+        if (inView == 0 && preview is null)
         {
             return;
         }
@@ -174,6 +189,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
             ShadeToMap = shade.WorldToMap,
             Shade = shade.Settings,
             ShadeMiddle = shade.Middle,
+            Cover = new Vector4(1f, 0f, 0f, 0f),
             Brickworks = _brickworks,
         };
 
@@ -191,6 +207,24 @@ public sealed unsafe class BuildingRenderer : IDisposable
         {
             Lot lot = lots[_order[i]];
             vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)lot.FirstFace);
+        }
+
+        if (preview is not null)
+        {
+            // Its own faces and its own kinds of brick, and the same frame otherwise.
+            if (!ReferenceEquals(preview, _preview))
+            {
+                _preview = preview;
+                _previewBrickworks = BrickworkTable.Of(preview);
+            }
+
+            uniforms.Cover = new Vector4(PreviewCover, 0f, 0f, 0f);
+            uniforms.Brickworks = _previewBrickworks;
+            sets[0] = _previewUniforms.Write(frame.Slot, in uniforms);
+            sets[1] = _resources.SetPreview(frame.Slot, preview.Faces);
+            vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
+            vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _previewPipeline);
+            vk.CmdDraw(cmd, CornersOfAFace, (uint)preview.FaceCount, 0, 0);
         }
 
         SceneTarget.End(vk, cmd);
@@ -225,9 +259,11 @@ public sealed unsafe class BuildingRenderer : IDisposable
         Vk vk = _ctx.Vk;
         vk.DestroyPipeline(_ctx.Device, _shadePipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _shadeLayout, null);
+        vk.DestroyPipeline(_ctx.Device, _previewPipeline, null);
         vk.DestroyPipeline(_ctx.Device, _pipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _layout, null);
         _resources.Dispose();
+        _previewUniforms.Dispose();
         _uniforms.Dispose();
     }
 }

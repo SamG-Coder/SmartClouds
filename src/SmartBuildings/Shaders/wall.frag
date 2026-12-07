@@ -57,5 +57,5 @@ void main()
     vec3 colour = (surface.inSun * light.sun + surface.inSky * allRound) * LIGHT_CORRECTION + allRound * MIRRORED;
 
     vec3 sky = texelFetch(skyImage, ivec2(gl_FragCoord.xy), 0).rgb;
-    outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), 1.0);
+    outColour = vec4(mix(sky, colour, exp(-viewDistance / HAZE_DISTANCE)), frame.cover.x);
 }

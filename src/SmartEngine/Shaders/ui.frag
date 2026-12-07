@@ -1,8 +1,8 @@
 #version 460
 
 // The inside of one shape of the user interface (see ui.vert): a box with rounded corners and
-// perhaps a border, or a letter out of the font's atlas of distance fields. Edges are a pixel
-// soft, whatever the size of the shape.
+// perhaps a border, a letter out of the font's atlas of distance fields, or a piece of a ring.
+// Edges are a pixel soft, whatever the size of the shape.
 
 struct UiQuad
 {
@@ -39,7 +39,18 @@ void main()
 
     vec4 colour = quad.colour;
     float cover;
-    if (quad.shape.z > 0.5)
+    if (quad.shape.z > 1.5)
+    {
+        // A piece of a ring: how far the pixel is outside it - past its inner or outer edge, or
+        // past either of its sides (measured along the arc), less half the gap it leaves.
+        float fromCentre = length(inWithin);
+        float angle = atan(inWithin.y, inWithin.x);
+        float fromMiddle = abs(mod(angle - quad.atlas.z + 3.14159265, 6.28318531) - 3.14159265);
+        float pastSide = (fromMiddle - quad.atlas.w) * fromCentre + 0.5 * quad.shape.x;
+        float pastEdge = max(quad.atlas.x - fromCentre, fromCentre - quad.atlas.y);
+        cover = clamp(0.5 - max(pastSide, pastEdge), 0.0, 1.0);
+    }
+    else if (quad.shape.z > 0.5)
     {
         // A letter: as much of the pixel as lies inside the outline.
         float field = textureLod(fontAtlas, inAtlas, 0.0).r;
