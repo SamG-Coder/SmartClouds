@@ -15,6 +15,11 @@ namespace SmartBuildings.Structure;
 /// <param name="Material">What it is built of.</param>
 public sealed record Pier(Vector2 Corner, Vector2 Along, float Width, float Depth, float Height, BuildingMaterial Material) : Part
 {
+    /// <summary>A number of the pier's own, by which its bricks are told from another's (see <see cref="Wall.Identity"/>); 0 to have it numbered by its place in its building.</summary>
+    public int Identity { get; init; }
+
+    internal override int Piece => Identity;
+
     public Vector2 Along { get; } = Along.LengthSquared() > 1e-12f
         ? Vector2.Normalize(Along)
         : throw new ArgumentException("A pier needs a direction.", nameof(Along));

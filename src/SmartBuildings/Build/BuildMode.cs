@@ -35,7 +35,7 @@ public sealed class BuildMode
     }
 
     private readonly Building[] _standing;
-    private readonly Func<Cell, bool>? _alsoPaved;
+    private readonly Dictionary<Chunk, Building> _built = [];   // what the plan comes to, chunk by chunk
     private readonly BuildPiece[] _pieces;
     private readonly string[] _pieceNames;     // the pieces, and last "Brickwork": what the build wheel offers
     private readonly string[] _brickNames;
@@ -62,8 +62,8 @@ public sealed class BuildMode
     public BuildMode(IEnumerable<Building> standing, GridPlan? plan = null, Func<Cell, bool>? alsoPaved = null, params BuildPiece[] pieces)
     {
         _standing = [.. standing];
-        _alsoPaved = alsoPaved;
         Plan = plan ?? new GridPlan();
+        Plan.AlsoPaved = alsoPaved;
         _pieces = pieces.Length > 0 ? pieces : EveryPiece();
         _pieceNames = [.. _pieces.Select(piece => piece.Name), "Brickwork"];
         _brickNames = [.. Brickwork.Kinds.Select(kind => kind.Name)];
@@ -262,16 +262,20 @@ public sealed class BuildMode
     private void DrawInHand(UiContext ui, BuildPiece inHand)
     {
         UiTheme theme = ui.Theme;
-        ReadOnlySpan<char> line = inHand.OfBrick
-            ? ui.Format($"{inHand.Name}  -  {Brickwork.Kinds[_brick].Name} brick       {Keys.Menu}: build wheel     {Keys.Use}: place, hold for a row     {Keys.AltUse}: remove     {Keys.Turn}: other side")
-            : ui.Format($"{inHand.Name}       {Keys.Menu}: build wheel     {Keys.Use}: place, hold for a row     {Keys.AltUse}: remove");
+        string brick = inHand.OfBrick ? Brickwork.Kinds[_brick].Name : "";
+        ReadOnlySpan<char> line = ui.Format(
+            $"{inHand.Name}{(inHand.OfBrick ? "  -  " : "")}{brick}{(inHand.OfBrick ? " brick" : "")}       {Keys.Menu}: build wheel     {Keys.Use}: place, hold for a row     {Keys.AltUse}: remove{(inHand.Turns ? "     " : "")}{(inHand.Turns ? Keys.Turn : "")}{(inHand.Turns ? ": turn" : "")}");
         float width = ui.Draw.Font.Measure(line, theme.SmallTextSize);
         UiRect plate = new(MathF.Round(0.5f * (ui.Size.X - width)) - 12f, ui.Size.Y - 120f, width + 24f, 26f);
         ui.Draw.Box(plate, theme.Panel, 13f);
         ui.TextIn(plate, line, theme.SmallTextSize, theme.Text);
     }
 
-    /// <summary>Makes the estate again if the plan has changed since it was made.</summary>
+    /// <summary>
+    /// Makes the estate again if the plan has changed since it was made: of everything built,
+    /// only the chunks of the plan the change touched are worked out afresh - what the others
+    /// came to is taken over from the estate there was.
+    /// </summary>
     private void Rebuild()
     {
         if (Plan.Version == _builtVersion)
@@ -280,8 +284,19 @@ public sealed class BuildMode
         }
 
         _builtVersion = Plan.Version;
-        Building? built = Plan.ToBuilding(alsoPaved: _alsoPaved);
-        Estate = new Estate(built is null ? _standing : [.. _standing, built]);
+        foreach (Chunk chunk in Plan.TakeChanged())
+        {
+            if (Plan.ToBuilding(chunk) is { } building)
+            {
+                _built[chunk] = building;
+            }
+            else
+            {
+                _built.Remove(chunk);
+            }
+        }
+
+        Estate = new Estate([.. _standing, .. _built.Values], reuse: Estate);
         Version++;
     }
 }

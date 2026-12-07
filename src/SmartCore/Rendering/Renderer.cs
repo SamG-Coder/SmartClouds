@@ -44,6 +44,10 @@ internal sealed class Renderer : IDisposable
     private readonly CloudSky _sky;
     private readonly LawnRenderer _lawn;
     private readonly RoadRenderer? _road;
+    /// <summary>How far from the camera paved ground is looked for, for the lawn to leave bare (m).</summary>
+    private const float PavingReach = 90f;
+
+    private readonly List<GroundRectangle> _pavingNear = [];
     private readonly BuildingRenderer? _buildings;
     private readonly PresentPass _presentPass;
     private readonly UiRenderer _ui;
@@ -168,7 +172,13 @@ internal sealed class Renderer : IDisposable
         shade = shade with { Cast = anyShade };
 
         Span<PavedPatch> patches = stackalloc PavedPatch[PavedPatch.Most];
-        int patchCount = haveBuildings ? NearestPaving(buildings!.Paving, camera.Position, patches) : 0;
+        int patchCount = 0;
+        if (haveBuildings)
+        {
+            // Of all the paved ground there may be, only what the buildings near the camera have.
+            buildings!.PavingNear(new Vector2(camera.Position.X, camera.Position.Z), PavingReach, _pavingNear);
+            patchCount = NearestPaving(_pavingNear, camera.Position, patches);
+        }
 
         _lawn.Record(
             in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in shade, paved[..strips], patches[..patchCount],

@@ -103,7 +103,7 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `F` | Fly / walk. Flying: `Space` or `E` up, `Q` down, `Shift` fast, `Ctrl` slow, mouse wheel = speed |
 | `V` | Next view: standing, looking up, looking down, blade level |
 | `1` - `8` | The hand's eight slots: a number takes its slot in hand, or puts it away again. On foot the mouse wheel goes through them. Slot 1 holds the hammer |
-| `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row; `R` takes the far side of the line. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
+| `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row. A wall goes on the nearest line of the grid; two doors, or two windows, side by side are one opening twice as wide. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered |
 | Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards floor, path, wall, door, window, low wall or pier and let go. *Brickwork* on it opens a second wheel, of the kinds of brick. A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
 | `Z` / `X` | Weather, previous / next: Clear, Scattered, Broken, Overcast, Towering (blends over ten seconds) |
 | `F1` - `F5` | Lawn: Parched, Patchy, Mown, Meadow, Bare (blends over eight seconds) |

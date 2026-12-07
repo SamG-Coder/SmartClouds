@@ -37,6 +37,15 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
     /// <summary>Height of the wall's foot above the ground (m): 0 unless it stands on something.</summary>
     public float Base { get; init; }
 
+    /// <summary>
+    /// A number of the wall's own, by which its bricks are told from another wall's: give it, and
+    /// the wall looks the same whatever else is built or taken away around it. 0 to have the wall
+    /// numbered by its place in its building.
+    /// </summary>
+    public int Identity { get; init; }
+
+    internal override int Piece => Identity;
+
     /// <summary>Front to back (m). One unit's width unless set.</summary>
     public float Thickness { get; init; } = Material.Coursing.UnitWidth;
 
@@ -44,7 +53,10 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
 
     public WallEnd AtEnd { get; init; }
 
-    /// <summary>The openings through it, in any order; they must not overlap and must lie clear of the ends.</summary>
+    /// <summary>
+    /// The openings through it, in any order. They must not overlap, and must lie clear of a corner
+    /// that sticks out; one may run right to an end that stops against something, which is then its side.
+    /// </summary>
     public IReadOnlyList<Opening> Openings { get; init; } = [];
 
     /// <summary>
@@ -134,17 +146,23 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
         if (AtStart == WallEnd.Free)
         {
             int swap = Coursing.CourseSwap(coursing.StepsIn(thickness + coursing.Joint));
-            faces.Add(
-                Material, Laying.Courses, At(0f, 0f, thickness), outward, thickness, up, Height,
-                new Vector2(0f, bond.Y + swap * coursing.CourseHeight));
+            foreach ((float bottom, float top) in EndPanels(openings, 0f))
+            {
+                faces.Add(
+                    Material, Laying.Courses, At(0f, bottom, thickness), outward, thickness, up, top - bottom,
+                    new Vector2(0f, bottom + bond.Y + swap * coursing.CourseHeight));
+            }
         }
 
         if (AtEnd == WallEnd.Free)
         {
             int swap = Coursing.CourseSwap(coursing.StepsIn(length + BondLead + coursing.Joint));
-            faces.Add(
-                Material, Laying.Courses, At(length, 0f, 0f), back, thickness, up, Height,
-                new Vector2(0f, bond.Y + swap * coursing.CourseHeight));
+            foreach ((float bottom, float top) in EndPanels(openings, length))
+            {
+                faces.Add(
+                    Material, Laying.Courses, At(length, bottom, 0f), back, thickness, up, top - bottom,
+                    new Vector2(0f, bottom + bond.Y + swap * coursing.CourseHeight));
+            }
         }
 
         // Inside every opening: its two sides, its sill and the underside of the wall over it.
@@ -193,6 +211,31 @@ public sealed record Wall(Vector2 Start, Vector2 End, float Height, BuildingMate
         }
 
         return openings;
+    }
+
+    /// <summary>What shows of an end of the wall, so far along it: all of its height, or - where an opening runs right to that end - what is under and over the opening.</summary>
+    private IEnumerable<(float Bottom, float Top)> EndPanels(Opening[] openings, float at)
+    {
+        const float Slack = 1e-3f;
+        foreach (Opening opening in openings)
+        {
+            if (MathF.Abs(opening.Start - at) < Slack || MathF.Abs(opening.End - at) < Slack)
+            {
+                if (opening.Sill > 0f)
+                {
+                    yield return (0f, opening.Sill);
+                }
+
+                if (opening.Head < Height)
+                {
+                    yield return (opening.Head, Height);
+                }
+
+                yield break;
+            }
+        }
+
+        yield return (0f, Height);
     }
 
     /// <summary>The wall's side from <paramref name="from"/> to <paramref name="to"/> as rectangles that leave the openings out.</summary>

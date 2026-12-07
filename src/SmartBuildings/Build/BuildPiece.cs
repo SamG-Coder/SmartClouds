@@ -21,8 +21,11 @@ public abstract class BuildPiece(string name)
     /// <summary>True if the piece is built of bricks, and so comes in every kind of brick.</summary>
     public virtual bool OfBrick => true;
 
+    /// <summary>True if there are two places for the piece wherever it is aimed, and turning it takes the other.</summary>
+    public virtual bool Turns => false;
+
     /// <summary>Where the piece would go, aiming at a spot of ground.</summary>
-    /// <param name="turned">True to take the other of two places there are for it: the far side of a line instead of the near one.</param>
+    /// <param name="turned">True to take the other of two places there are for it, for a piece that <see cref="Turns"/>.</param>
     public abstract BuildSpot Aim(GridPlan plan, Vector2 target, bool turned);
 
     /// <summary>True if a piece of this kind is at a place already.</summary>
@@ -67,33 +70,29 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
     }
 }
 
-/// <summary>A piece of wall along one side of a cell: plain, or with a doorway or a window opening in it.</summary>
+/// <summary>
+/// A piece of wall on the line along one side of a cell, from one corner of the grid to the next:
+/// plain, or with a doorway or a window opening in it.
+/// </summary>
 public sealed class WallBuild(string name, float height, WallOpening opening) : BuildPiece(name)
 {
-    /// <summary>Thickness of the wall in its ghost (m): one brick's width.</summary>
-    private static readonly float Thickness = Brickwork.StandardBrick.UnitWidth;
+    /// <summary>Half the thickness of the wall in its outline (m): half a brick's width.</summary>
+    private static readonly float HalfThickness = 0.5f * Brickwork.StandardBrick.UnitWidth;
 
     public override BuildSpot Aim(GridPlan plan, Vector2 target, bool turned)
     {
-        // The side of the cell aimed at that is nearest the spot aimed at.
+        // The side of the cell aimed at that is nearest the spot aimed at: the wall goes on that
+        // line, and is the same wall whichever of the two cells beside the line was aimed at.
         Cell cell = CellAt(target);
         Vector2 inCell = target / GridPlan.CellSize - new Vector2(cell.X, cell.Z);
         float toWest = inCell.X, toEast = 1f - inCell.X, toNorth = inCell.Y, toSouth = 1f - inCell.Y;
         float nearest = MathF.Min(MathF.Min(toWest, toEast), MathF.Min(toNorth, toSouth));
         CellSide side = nearest == toSouth ? CellSide.South : nearest == toEast ? CellSide.East : nearest == toNorth ? CellSide.North : CellSide.West;
-
-        // A wall stands inside a cell, along its side; the same line is a side of the cell beyond
-        // it too. The wall goes on whichever of the two has a floor for it to stand on - or, both
-        // or neither having one, in the cell aimed at - unless it is turned to the other.
-        (int ox, int oz) = GridPlan.Outward(side);
-        Cell beyond = new(cell.X + ox, cell.Z + oz);
-        bool floorHere = plan.StandingHeight(cell) > 0f;
-        bool floorBeyond = plan.StandingHeight(beyond) > 0f;
-        bool other = floorBeyond && !floorHere;
-        return other != turned ? new BuildSpot(beyond, (CellSide)(((int)side + 2) & 3)) : new BuildSpot(cell, side);
+        (Cell named, CellSide by) = GridPlan.Edge(cell, side);
+        return new BuildSpot(named, by);
     }
 
-    public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.Walls.ContainsKey((spot.Cell, spot.Side));
+    public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.TryGetWall(spot.Cell, spot.Side, out _);
 
     public override void Place(GridPlan plan, BuildSpot spot, int brick) => plan.Set(spot.Cell, spot.Side, new WallPiece(brick, height, opening));
 
@@ -106,11 +105,11 @@ public sealed class WallBuild(string name, float height, WallOpening opening) : 
     {
         Vector2 start = GridPlan.SideStart(spot.Cell, spot.Side);
         (int hx, int hz) = GridPlan.Heading(spot.Side);
-        (int ox, int oz) = GridPlan.Outward(spot.Side);
-        Vector2 end = start + new Vector2(hx, hz) * GridPlan.CellSize - new Vector2(ox, oz) * Thickness;
-        float standing = plan.StandingHeight(spot.Cell);
-        return (new Vector3(MathF.Min(start.X, end.X), standing, MathF.Min(start.Y, end.Y)),
-                new Vector3(MathF.Max(start.X, end.X), standing + height, MathF.Max(start.Y, end.Y)));
+        Vector2 end = start + new Vector2(hx, hz) * GridPlan.CellSize;
+        Vector2 across = new Vector2(Math.Abs(hz), Math.Abs(hx)) * HalfThickness;
+        float standing = plan.WallBase(spot.Cell, spot.Side);
+        return (new Vector3(MathF.Min(start.X, end.X) - across.X, standing, MathF.Min(start.Y, end.Y) - across.Y),
+                new Vector3(MathF.Max(start.X, end.X) + across.X, standing + height, MathF.Max(start.Y, end.Y) + across.Y));
     }
 }
 

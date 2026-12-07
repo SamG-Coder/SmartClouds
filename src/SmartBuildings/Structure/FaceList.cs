@@ -10,6 +10,7 @@ internal sealed class FaceList(MaterialTable materials)
     private const float Smallest = 1e-4f;
 
     private readonly List<Face> _faces = [];
+    private uint _building;
     private uint _parts;
     private uint _seed;
 
@@ -17,16 +18,30 @@ internal sealed class FaceList(MaterialTable materials)
 
     public ReadOnlySpan<Face> Faces => CollectionsMarshal.AsSpan(_faces);
 
-    /// <summary>Call before a part adds its faces: every part gets random numbers of its own, unless it is one piece with others.</summary>
-    /// <param name="building">Which building the part belongs to.</param>
+    /// <summary>Call before the parts of a building add their faces.</summary>
+    /// <param name="seed">Where the building's random numbers begin (<see cref="Building.Seed"/>, or its place among the buildings).</param>
+    public void BeginBuilding(int seed)
+    {
+        _building = (uint)seed;
+        _parts = 0;
+    }
+
+    /// <summary>
+    /// Call before a part adds its faces: every part gets random numbers of its own - by its place
+    /// in its building, or by the number it has of its own, which makes it one piece with the
+    /// other parts that have the same.
+    /// </summary>
     /// <param name="piece">The part's <see cref="Part.Piece"/>.</param>
-    public void BeginPart(int building, int piece)
+    public void BeginPart(int piece)
     {
         _parts++;
         _seed = piece == 0
-            ? _parts * 2654435761u + 0x9E3779B9u
-            : ((uint)building * 40503u + (uint)piece) * 2246822519u + 0x85EBCA6Bu;
+            ? (_building * 40503u + _parts) * 2654435761u + 0x9E3779B9u
+            : (_building * 40503u + (uint)piece) * 2246822519u + 0x85EBCA6Bu;
     }
+
+    /// <summary>Empties the list, for another building's faces.</summary>
+    public void Clear() => _faces.Clear();
 
     /// <summary>Adds one face.</summary>
     /// <param name="laying">Which side of its units the face shows.</param>

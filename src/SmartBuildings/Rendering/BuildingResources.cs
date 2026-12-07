@@ -11,7 +11,8 @@ namespace SmartBuildings.Rendering;
 /// the shade of solid things (see <see cref="SkyOverBuildings"/>, <c>Shaders/include/faces.glsl</c>,
 /// <c>building_noise.glsl</c> and <c>building_light.glsl</c>).
 /// <para>
-/// There is the set of what is built, whose faces change seldom, and beside it one set for each
+/// There is the set of what is built - its list of faces has room to spare, and is written a
+/// building at a time (<see cref="Reserve"/>, <see cref="Write"/>) - and beside it one set for each
 /// frame in flight with a small list of faces of its own: for the piece that is shown before it
 /// is built, which can be another every frame (<see cref="SetPreview"/>).
 /// </para>
@@ -78,13 +79,30 @@ internal sealed unsafe class BuildingResources : IDisposable
         return _previewSets[frameSlot];
     }
 
-    /// <summary>Replaces the list of faces. The device must be idle.</summary>
-    public void SetFaces(ReadOnlySpan<Face> faces)
+    /// <summary>How many faces the list of what is built has room for.</summary>
+    public int Capacity => (int)(_faces.Size / (ulong)sizeof(Face));
+
+    /// <summary>Makes room for so many faces in the list of what is built, keeping the faces that are there. The device must be idle.</summary>
+    public void Reserve(int faces)
     {
+        if (faces <= Capacity)
+        {
+            return;
+        }
+
+        var larger = new GpuBuffer(_ctx, (ulong)faces * (ulong)sizeof(Face), BufferUsageFlags.StorageBufferBit);
+        _faces.Bytes.CopyTo(larger.Bytes);
         _faces.Dispose();
-        _faces = CreateFaceBuffer(faces);
+        _faces = larger;
         Descriptors.WriteStorageBuffer(_ctx, Set, 0, _faces);
     }
+
+    /// <summary>
+    /// Writes faces into the list of what is built, from a place in it on. Nothing waits: the
+    /// place must be one that no frame still being drawn reads.
+    /// </summary>
+    public void Write(int first, ReadOnlySpan<Face> faces) =>
+        faces.CopyTo(MemoryMarshal.Cast<byte, Face>(_faces.Bytes)[first..]);
 
     /// <summary>Points the set at the sky's images again after any of them was recreated. The device must be idle.</summary>
     public void SetSky(in SkyOverBuildings sky)

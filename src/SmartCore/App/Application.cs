@@ -79,7 +79,10 @@ internal sealed class Application : IDisposable
     private bool _altArmed;
     private bool _itemHasMouse;         // the item in hand had a menu up last frame, steered with the mouse
     private int _planSaved;
-    private ObstacleField _obstacles = ObstacleField.Empty;
+    private int _planSeen;              // the plan as it was when last looked at, and when that was: it is written once it has been left alone a while
+    private long _planChangedAt;
+    private readonly ObstacleGroups _solid = new();   // what is built, as things to run into: a group to each building
+    private HashSet<SmartBuildings.Structure.Building> _solidOf = new(ReferenceEqualityComparer.Instance);
     private int _obstaclesVersion = -1;
     private float _windStrength = 1f;
     private float _lawnTime;
@@ -160,7 +163,7 @@ internal sealed class Application : IDisposable
         Log.Info("         V = next view");
         Log.Info($"Hand:    1-{Hand.Slots} = take a slot in hand, or put it away (on foot the wheel goes through them); 1 = {_hammer.Name}, also B");
         Log.Info("         with the hammer: look where a piece should go; left = place, right = remove, hold either for a row;");
-        Log.Info("         hold Tab = build wheel (push the mouse to a choice, let go), R = other side of the line");
+        Log.Info("         hold Tab = build wheel (push the mouse to a choice, let go); walls go on the nearest line of the grid");
         Log.Info($"Weather: Z / X = previous / next of {string.Join(", ", WeatherPreset.All.Select(p => p.Name))}");
         Log.Info($"Lawn:    {string.Join(", ", LawnPreset.All.Select((p, i) => $"F{i + 1} = {p.Name}"))}, L = lawn on/off");
         Log.Info("Wind:    [ / ] = weaker/stronger over the lawn");
@@ -407,7 +410,7 @@ internal sealed class Application : IDisposable
     }
 
     /// <summary>What the walker runs into: the buildings, while they are there.</summary>
-    private ObstacleField Obstacles => _drawBuildings ? _obstacles : ObstacleField.Empty;
+    private IObstacles Obstacles => _drawBuildings ? _solid : ObstacleField.Empty;
 
     /// <summary>
     /// Takes a slot of the hand in hand, or with -1 nothing. An item is used looking: the mouse
@@ -482,10 +485,23 @@ internal sealed class Application : IDisposable
         return plan;
     }
 
-    /// <summary>Writes what has been built by hand to its file, if it has changed and a file was named.</summary>
-    private void SavePlan()
+    /// <summary>How long what is built has to have been left alone before it is written to its file (ms): not at every piece of a row being laid.</summary>
+    private const long SaveAfterQuiet = 1200;
+
+    /// <summary>
+    /// Writes what has been built by hand to its file, if a file was named and the plan has
+    /// changed - once it has been left alone a moment, or at once if that is asked for.
+    /// </summary>
+    private void SavePlan(bool now = false)
     {
-        if (_options.PlanPath is { } path && _build.Plan.Version != _planSaved)
+        if (_build.Plan.Version != _planSeen)
+        {
+            _planSeen = _build.Plan.Version;
+            _planChangedAt = Environment.TickCount64;
+        }
+
+        if (_options.PlanPath is { } path && _build.Plan.Version != _planSaved
+            && (now || Environment.TickCount64 - _planChangedAt >= SaveAfterQuiet))
         {
             _planSaved = _build.Plan.Version;
             try
@@ -504,13 +520,34 @@ internal sealed class Application : IDisposable
         }
     }
 
-    /// <summary>Makes what build mode has built solid, if it has built anything since last time.</summary>
+    /// <summary>
+    /// Makes what build mode has built solid, if it has built anything since last time: the
+    /// buildings that are new are put among the solid things, those that are gone taken out.
+    /// </summary>
     private void RefreshObstacles()
     {
         if (_build.Version != _obstaclesVersion)
         {
             _obstaclesVersion = _build.Version;
-            _obstacles = new ObstacleField(_build.Estate.Obstacles);
+            SmartBuildings.Structure.Estate estate = _build.Estate;
+            var now = new HashSet<SmartBuildings.Structure.Building>(estate.Buildings, ReferenceEqualityComparer.Instance);
+            foreach (SmartBuildings.Structure.Building gone in _solidOf)
+            {
+                if (!now.Contains(gone))
+                {
+                    _solid.Remove(gone);
+                }
+            }
+
+            foreach (SmartBuildings.Structure.Building building in now)
+            {
+                if (!_solidOf.Contains(building))
+                {
+                    _solid.Set(building, estate.ObstaclesOf(building));
+                }
+            }
+
+            _solidOf = now;
             _view.Walk.Obstacles = Obstacles;
         }
     }
@@ -577,6 +614,7 @@ internal sealed class Application : IDisposable
 
     public void Dispose()
     {
+        SavePlan(now: true);
         _renderer.Dispose();
         _input.Dispose();
         _window.Dispose();

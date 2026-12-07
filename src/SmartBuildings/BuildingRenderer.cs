@@ -22,10 +22,15 @@ public readonly record struct SkyOverBuildings(
 /// <summary>
 /// The buildings as a module: adds an <see cref="Estate"/> to a scene someone else has started.
 /// <para>
-/// Everything that is drawn is a flat, four-cornered face out of one list on the GPU, which
-/// changes only when the estate does. A frame costs one small draw call for each building in
-/// view, nearest first, and no work at all for the others; what makes a face a brick wall - every
-/// brick, every joint - happens in the fragment shader, from where the pixel lies in the wall.
+/// Everything that is drawn is a flat, four-cornered face out of one list on the GPU. A frame
+/// costs one small draw call for each building in view, nearest first, and no work at all for the
+/// others; what makes a face a brick wall - every brick, every joint - happens in the fragment
+/// shader, from where the pixel lies in the wall.
+/// </para>
+/// <para>
+/// When the estate changes, the faces of the buildings it still has stay where they are in that
+/// list; only a new building's are written, into room no frame is reading, and nothing waits.
+/// A piece put down in a town costs the sending of its own corner of it.
 /// </para>
 /// </summary>
 public sealed unsafe class BuildingRenderer : IDisposable
@@ -39,6 +44,9 @@ public sealed unsafe class BuildingRenderer : IDisposable
     /// <summary>How much of what is behind it a piece hides while it is only shown, not built.</summary>
     private const float PreviewCover = 0.70f;
 
+    /// <summary>How much nearer than it is such a piece is drawn, in the smallest steps of depth there are: about a millimetre a few metres away.</summary>
+    private const float PreviewNearer = -60f;
+
     private readonly VulkanContext _ctx;
     private readonly UniformBlock<BuildingUniforms> _uniforms;
     private readonly UniformBlock<BuildingUniforms> _previewUniforms;
@@ -48,6 +56,23 @@ public sealed unsafe class BuildingRenderer : IDisposable
     private readonly Pipeline _previewPipeline;
     private readonly PipelineLayout _shadeLayout;
     private readonly Pipeline _shadePipeline;
+
+    /// <summary>Faces the list on the GPU has room for to begin with.</summary>
+    private const int FirstRoom = 4096;
+
+    /// <summary>A building as the list on the GPU has it: told by itself and by what its faces followed from.</summary>
+    private readonly record struct Kept(Building Of, MaterialTable Materials, int Seed)
+    {
+        public bool Equals(Kept other) => ReferenceEquals(Of, other.Of) && ReferenceEquals(Materials, other.Materials) && Seed == other.Seed;
+
+        public override int GetHashCode() => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(Of) ^ Seed;
+    }
+
+    private readonly Dictionary<Kept, (int First, int Count)> _kept = [];   // where each building's faces are in that list
+    private readonly List<(int First, int Count)> _room = [];               // what is free in it, in order
+    private readonly List<(int First, int Count, long Since)> _leaving = []; // what was given up, and at which frame: free once no frame reads it
+    private int[] _firstOnGpu = [];   // for each lot of the estate, where its faces begin in the list
+    private long _frames;
 
     private Estate _estate = Estate.Empty;
     private BrickworkTable _brickworks;
@@ -64,6 +89,8 @@ public sealed unsafe class BuildingRenderer : IDisposable
         _uniforms = new UniformBlock<BuildingUniforms>(ctx);
         _previewUniforms = new UniformBlock<BuildingUniforms>(ctx);
         _resources = new BuildingResources(ctx, in sky, shadeMap);
+        _resources.Reserve(FirstRoom);
+        _room.Add((0, _resources.Capacity));
         _layout = PipelineFactory.CreateLayout(ctx, _uniforms.Layout, _resources.Layout);
         GraphicsPipelineOptions inScene = new()
         {
@@ -76,8 +103,12 @@ public sealed unsafe class BuildingRenderer : IDisposable
         byte[] fragment = BuildingShaders.Load("wall.frag.spv");
         _pipeline = PipelineFactory.CreateGraphics(ctx, _layout, vertex, fragment, inScene);
 
-        // The same again, laid over what is there instead of replacing it: for a piece that is only shown.
-        _previewPipeline = PipelineFactory.CreateGraphics(ctx, _layout, vertex, fragment, inScene with { AlphaBlend = true });
+        // The same again, laid over what is there instead of replacing it: for a piece that is only
+        // shown. It is drawn a hair nearer than it is, so that where it lies in the very plane of
+        // something built - the end of a wall it would join, the edge of a slab - it is the piece that shows.
+        _previewPipeline = PipelineFactory.CreateGraphics(
+            ctx, _layout, vertex, fragment,
+            inScene with { AlphaBlend = true, DepthBiasConstant = PreviewNearer, DepthBiasSlope = -1f });
 
         // The same faces as the sun sees them, in depth only: for the shade map.
         _shadeLayout = PipelineFactory.CreateLayout(
@@ -93,8 +124,9 @@ public sealed unsafe class BuildingRenderer : IDisposable
     }
 
     /// <summary>
-    /// The buildings that are drawn. Setting another estate sends its faces to the GPU, which first
-    /// waits for the frames it is still drawing: do it between frames, and not every frame.
+    /// The buildings that are drawn. Setting another estate sends the GPU the faces of the
+    /// buildings it has not got; those of the buildings it had already stay as they are. Nothing
+    /// waits, unless the list has to be made longer.
     /// </summary>
     public Estate Estate
     {
@@ -106,12 +138,126 @@ public sealed unsafe class BuildingRenderer : IDisposable
                 return;
             }
 
-            _ctx.WaitIdle();
-            _resources.SetFaces(value.Faces);
+            GiveBackRoom();
+
+            // The buildings there were that the new estate has too keep their places.
+            ReadOnlySpan<Lot> lots = value.Lots;
+            var kept = new Dictionary<Kept, (int First, int Count)>(lots.Length);
+            _firstOnGpu = new int[lots.Length];
+            for (int i = 0; i < lots.Length; i++)
+            {
+                var key = new Kept(lots[i].Of, value.Materials, lots[i].Seed);
+                if (kept.TryGetValue(key, out (int First, int Count) place) || (_kept.Remove(key, out place) && place.Count == lots[i].FaceCount))
+                {
+                    kept[key] = place;
+                    _firstOnGpu[i] = place.First;
+                }
+                else
+                {
+                    _firstOnGpu[i] = -1;
+                }
+            }
+
+            // What is left of the old ones goes, when the frames that may still draw it are done.
+            foreach ((int first, int count) in _kept.Values)
+            {
+                _leaving.Add((first, count, _frames));
+            }
+
+            _kept.Clear();
+            foreach ((Kept key, (int First, int Count) place) in kept)
+            {
+                _kept[key] = place;
+            }
+
+            // The new ones are written into room nothing reads.
+            for (int i = 0; i < lots.Length; i++)
+            {
+                if (_firstOnGpu[i] < 0)
+                {
+                    int first = TakeRoom(lots[i].FaceCount);
+                    _resources.Write(first, lots[i].Faces);
+                    _kept[new Kept(lots[i].Of, value.Materials, lots[i].Seed)] = (first, lots[i].FaceCount);
+                    _firstOnGpu[i] = first;
+                }
+            }
+
             _estate = value;
             _brickworks = BrickworkTable.Of(value);
-            _distance = new float[value.Lots.Length];
-            _order = new int[value.Lots.Length];
+            _distance = new float[lots.Length];
+            _order = new int[lots.Length];
+        }
+    }
+
+    /// <summary>Finds room for so many faces in the list on the GPU, making the list longer if there is none.</summary>
+    private int TakeRoom(int faces)
+    {
+        for (int i = 0; i < _room.Count; i++)
+        {
+            (int first, int count) = _room[i];
+            if (count >= faces)
+            {
+                if (count == faces)
+                {
+                    _room.RemoveAt(i);
+                }
+                else
+                {
+                    _room[i] = (first + faces, count - faces);
+                }
+
+                return first;
+            }
+        }
+
+        // No room: a longer list. That has to wait for the frames being drawn - after which
+        // everything that was given up is free at once.
+        _ctx.WaitIdle();
+        int had = _resources.Capacity;
+        _resources.Reserve(Math.Max(had * 2, had + faces));
+        FreeRoom(had, _resources.Capacity - had);
+        foreach ((int first, int count, _) in _leaving)
+        {
+            FreeRoom(first, count);
+        }
+
+        _leaving.Clear();
+        return TakeRoom(faces);
+    }
+
+    /// <summary>Makes free the room that was given up long enough ago for no frame to be reading it.</summary>
+    private void GiveBackRoom()
+    {
+        int done = 0;
+        while (done < _leaving.Count && _frames - _leaving[done].Since > FrameLoop.SlotCount)
+        {
+            FreeRoom(_leaving[done].First, _leaving[done].Count);
+            done++;
+        }
+
+        _leaving.RemoveRange(0, done);
+    }
+
+    /// <summary>Puts a stretch of the list back among the free ones, joined to its neighbours.</summary>
+    private void FreeRoom(int first, int count)
+    {
+        int at = 0;
+        while (at < _room.Count && _room[at].First < first)
+        {
+            at++;
+        }
+
+        _room.Insert(at, (first, count));
+        if (at + 1 < _room.Count && _room[at].First + _room[at].Count == _room[at + 1].First)
+        {
+            _room[at] = (_room[at].First, _room[at].Count + _room[at + 1].Count);
+            _room.RemoveAt(at + 1);
+        }
+
+        if (at > 0 && _room[at - 1].First + _room[at - 1].Count == _room[at].First)
+        {
+            _room[at - 1] = (_room[at - 1].First, _room[at - 1].Count + _room[at].Count);
+            _room.RemoveAt(at);
         }
     }
 
@@ -141,12 +287,13 @@ public sealed unsafe class BuildingRenderer : IDisposable
 
         // Every building near enough to the ground the map covers for its shadow to fall on it.
         bool any = false;
-        foreach (ref readonly Lot lot in lots)
+        for (int i = 0; i < lots.Length; i++)
         {
+            Lot lot = lots[i];
             Vector2 nearest = Vector2.Clamp(shade.Centre, new Vector2(lot.Min.X, lot.Min.Z), new Vector2(lot.Max.X, lot.Max.Z));
             if (Vector2.Distance(nearest, shade.Centre) < shade.Reach + ShadowLength * lot.Max.Y)
             {
-                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)lot.FirstFace);
+                vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)_firstOnGpu[i]);
                 any = true;
             }
         }
@@ -167,6 +314,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
         in Frame frame, SceneTargets targets, Camera camera, Sun sun, in SkyOverBuildings sky, in SolidShade shade,
         Estate? preview = null, bool othersFollow = false)
     {
+        _frames++;
         Extent2D extent = targets.Extent;
         Matrix4x4 viewProjection = camera.ViewProjection((float)extent.Width / extent.Height);
         int inView = BuildingsInView(camera.Position, in viewProjection);
@@ -205,8 +353,7 @@ public sealed unsafe class BuildingRenderer : IDisposable
         ReadOnlySpan<Lot> lots = _estate.Lots;
         for (int i = 0; i < inView; i++)
         {
-            Lot lot = lots[_order[i]];
-            vk.CmdDraw(cmd, CornersOfAFace, (uint)lot.FaceCount, 0, (uint)lot.FirstFace);
+            vk.CmdDraw(cmd, CornersOfAFace, (uint)lots[_order[i]].FaceCount, 0, (uint)_firstOnGpu[_order[i]]);
         }
 
         if (preview is not null)
@@ -221,10 +368,10 @@ public sealed unsafe class BuildingRenderer : IDisposable
             uniforms.Cover = new Vector4(PreviewCover, 0f, 0f, 0f);
             uniforms.Brickworks = _previewBrickworks;
             sets[0] = _previewUniforms.Write(frame.Slot, in uniforms);
-            sets[1] = _resources.SetPreview(frame.Slot, preview.Faces);
+            sets[1] = _resources.SetPreview(frame.Slot, preview.Lots[0].Faces);
             vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
             vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _previewPipeline);
-            vk.CmdDraw(cmd, CornersOfAFace, (uint)preview.FaceCount, 0, 0);
+            vk.CmdDraw(cmd, CornersOfAFace, (uint)preview.Lots[0].FaceCount, 0, 0);
         }
 
         SceneTarget.End(vk, cmd);

@@ -188,14 +188,27 @@ Three things, each knowing nothing of the others' insides:
   a height one pour. A piece of path is one slab of paving the size of its cell, its grooves on
   the lines of the grid, and every edge of it is finished for what lies beyond: tooled smooth
   and dirty where the ground comes up to it, grooved where more path goes on - or the street's
-  footpath, which the plan is told of (`alsoPaved`). Pieces of wall along a side of their cells become one `Wall` with an opening
-  for every door and window among them, standing on the floor if there is one. Where two walls
-  meet they are joined - a corner that sticks out, or one that goes in - and because a cell is a
-  whole number of bricks and every wall counts its bricks from the same grid, walls running
-  north-south half a brick off those running east-west, the courses of any two walls that meet
-  lap over one another. Ten thousand random plans all make a building.
+  footpath, which the plan is told of (`AlsoPaved`). The slab of a house reaches half a wall's
+  thickness past the grid's lines, so that the walls on them stand on it.
+- **Walls stand on the lines of the grid** (`GridWalls`): a piece of wall runs from one corner
+  of the grid to the next, half its thickness either side of the line, and is the same piece
+  whichever of the two cells beside it was aimed at. Pieces of a kind in a row are one `Wall`,
+  standing on the floor if there is one. Where lines cross, the walls on them share the square
+  in the middle: one that runs straight through has it; two of a kind at a right angle are joined
+  as a corner, the bond carried round it course by course; anything else stops against what
+  stands. So everything falls half a wall's thickness from the lines, on both sides alike: a
+  doorway is exactly as wide as the room between two walls standing on the lines beside it. An
+  opening takes the whole of its piece between those squares, and the same opening in the next
+  piece along is the same opening, twice as wide: two doors side by side are a double door.
+  Ten thousand random plans all make a building.
+- **A plan is turned into buildings a chunk at a time.** A chunk is eight cells square; what
+  begins in it - a row of floor at its western end, a wall at its western or northern - is one
+  `Building`, the same whichever chunks were made before it. A change marks the chunks it can
+  alter (the walls joined round corners to the one changed, wherever they begin), and only
+  those are made again: 66,000 random changes, each followed by making only what was marked,
+  come to exactly the plan made from nothing every time.
 - **`BuildPiece`** is one kind of thing to put down: where it would go for a spot that is aimed at
-  (a wall goes inside the cell that has a floor for it), the room it takes up, the part it would
+  (a wall on the nearest line of the cell aimed at), the room it takes up, the part it would
   be there by itself (`Preview`), and how it enters and leaves the plan. `FloorBuild`, `WallBuild`
   and `PierBuild` cover the seven pieces on the build wheel.
 - **`BuildMode`** aims along the camera's line of sight, puts down and takes up - again at every
@@ -265,7 +278,29 @@ RTX 5080, Native AOT build, 8 samples per pixel:
 | Default view, 2560 x 1421 | 85 fps | 88 fps |
 
 Buildings cost less than the lawn they hide. A brick wall filling a 2560 x 1421 screen costs about
-1.1 ms; moving a walker through the obstacles costs a third of a microsecond.
+1.1 ms; moving a walker through the obstacles costs under a microsecond.
+
+### How it scales
+
+Towns of identical brick houses, each with its partition, path, fence and piers (102 pieces a
+house), built from a plan. What matters is that neither a frame nor a piece put down costs more
+for what has been built somewhere else:
+
+| Built | Pieces | A piece put down (processor) | A frame, along a street | A frame, from 40 m up |
+| --- | --- | --- | --- | --- |
+| nothing | | | 9.6 ms | 2.4 ms |
+| 64 houses | 6,528 | 0.17 ms | | |
+| 256 houses | 26,112 | 0.38 ms | | |
+| 1,024 houses | 104,448 | 0.71 ms | 10.0 ms | 3.7 ms |
+| 4,096 houses | 417,792 | 1.9 ms | 10.6 ms | 5.9 ms |
+
+Three things make it so. What is built is drawn a chunk at a time, nearest first, and chunks out
+of view cost nothing. Putting a piece down makes again only the chunk it is in, and whatever is
+joined to it: an `Estate` shares with the one before it everything that did not change, the GPU is
+sent only the new chunk's faces, into room no frame is reading, and nothing waits for it. And
+what is solid is kept as a group to each chunk (`ObstacleGroups`), of which a walker meets only
+the ones beside it. Before, all three were done for everything at every piece: at 1,024 houses a
+piece cost 117 ms and the buildings 1.6 ms a frame wherever one looked; at 4,096, 350 ms and 6 ms.
 
 ## Known limitations
 
