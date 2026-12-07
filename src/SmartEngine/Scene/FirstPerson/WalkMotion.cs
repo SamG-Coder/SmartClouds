@@ -30,8 +30,8 @@ public sealed record WalkSettings
     /// <summary>The tallest step taken in stride; anything higher is a drop to fall down.</summary>
     public float StepHeight { get; init; } = 0.35f;
 
-    /// <summary>Time the body takes to follow the feet up or down a step, and to crouch or stand.</summary>
-    public float StepTime { get; init; } = 0.09f;
+    /// <summary>Time the eyes take to follow the feet up or down a step, and to crouch or stand.</summary>
+    public float StepTime { get; init; } = 0.10f;
     public float CrouchTime { get; init; } = 0.12f;
 
     /// <summary>How far the head rises and falls with each step at a walk; 0 for a head that glides.</summary>
@@ -43,6 +43,16 @@ public sealed record WalkSettings
     /// <summary>Length of a step at a walk; steps lengthen with speed.</summary>
     public float Stride { get; init; } = 0.72f;
 
+    /// <summary>
+    /// How much a slope slows the walker: on ground that rises or falls so much per metre, the pace
+    /// is one over one plus this many times that. A flight of stairs (0.57) is taken at under half the
+    /// pace of level ground, as people take them.
+    /// </summary>
+    public float SlopeSlows { get; init; } = 2.0f;
+
+    /// <summary>... and a little less going down than going up.</summary>
+    public float DownhillSlows { get; init; } = 1.5f;
+
     /// <summary>Half the width of the body: how near the eyes come to a wall.</summary>
     public float Radius { get; init; } = 0.22f;
 
@@ -52,8 +62,8 @@ public sealed record WalkSettings
 
 /// <summary>
 /// Moves the camera like the eyes of someone on foot: it keeps its height above the ground,
-/// steps up kerbs and down them, gathers speed and loses it, runs, crouches, jumps and falls,
-/// and bobs a little with each step. What is solid stops it: it slides along walls, steps up
+/// steps up kerbs and down them, climbs stairs as a slope and more slowly than it walks on the
+/// level, gathers speed and loses it, runs, crouches, jumps and falls, and bobs a little with each step. What is solid stops it: it slides along walls, steps up
 /// onto what is low enough, and can jump onto what a jump reaches.
 /// </summary>
 public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : ICameraMotion
@@ -68,6 +78,8 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
     private Vector2 _spot;          // over the ground (x, z)
     private Vector2 _velocity;      // over the ground (m/s)
     private float _feet;            // height of the feet (m)
+    private float _eyesBehind;      // how far the eyes have still to go to catch up with a step the feet took (m): the feet take a step at once, the eyes glide after
+    private float _pace = 1f;       // the share of its level pace the ground lets the walker keep: less on a slope
     private float _fallSpeed;       // upwards positive (m/s)
     private bool _onGround;
     private float _eyeHeight;       // above the feet, as it is now
@@ -91,6 +103,8 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
         _onGround = _feet - height < 1e-3f;
         _velocity = Vector2.Zero;
         _fallSpeed = 0f;
+        _eyesBehind = 0f;
+        _pace = 1f;
         _stride = 0f;
         _bobbing = 0f;
         _jumpHeld = false;
@@ -109,8 +123,21 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
             wish = Vector2.Normalize(wish);
         }
 
+        // How steeply the ground rises the way the walker wants to go: a slope, or a flight of stairs, slows the pace.
+        float slope = 0f;
+        if (_onGround && wish.LengthSquared() > 1e-6f)
+        {
+            const float Ahead = 0.12f;
+            Vector2 way = Vector2.Normalize(wish) * Ahead;
+            float reach = _feet + s.StepHeight;
+            slope = Math.Clamp((FloorAt(_spot + way, reach) - FloorAt(_spot - way, reach)) / (2f * Ahead), -1f, 1f);
+        }
+
+        float slowed = 1f / (1f + (slope > 0f ? s.SlopeSlows : s.DownhillSlows) * MathF.Abs(slope));
+        _pace += (slowed - _pace) * (1f - MathF.Exp(-seconds * 6f));
+
         bool crouching = input.Crouch && _onGround;
-        float speed = crouching ? s.CrouchSpeed : input.Fast ? s.RunSpeed : s.WalkSpeed;
+        float speed = (crouching ? s.CrouchSpeed : input.Fast ? s.RunSpeed : s.WalkSpeed) * _pace;
         float grip = _onGround ? s.Grip : s.AirGrip;
         _velocity += (wish * speed - _velocity) * (1f - MathF.Exp(-seconds * grip));
 
@@ -141,7 +168,10 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
             }
             else
             {
-                _feet += (height - _feet) * (1f - MathF.Exp(-seconds / s.StepTime));
+                // The feet take the step at once - they are where the ground is, for whatever stops the
+                // body or lets it by - and the eyes are left that far behind, to glide after them.
+                _eyesBehind = Math.Clamp(_eyesBehind + _feet - height, -s.StepHeight, s.StepHeight);
+                _feet = height;
             }
         }
 
@@ -165,20 +195,23 @@ public sealed class WalkMotion(IGround ground, WalkSettings? settings = null) : 
             }
         }
 
-        // Eyes: lower when crouching.
+        // Eyes: lower when crouching; and catching up with whatever step the feet have taken.
         float eyeTarget = crouching ? s.CrouchHeight : s.EyeHeight;
         _eyeHeight += (eyeTarget - _eyeHeight) * (1f - MathF.Exp(-seconds / s.CrouchTime));
+        _eyesBehind *= MathF.Exp(-seconds / s.StepTime);
 
         // Head: up and down once a step, side to side once a pair of steps, while walking.
         float pace = _velocity.Length();
-        float walking = _onGround ? Math.Clamp(pace / s.WalkSpeed, 0f, 1f) : 0f;
+        float walking = _onGround ? Math.Clamp(pace / (s.WalkSpeed * _pace), 0f, 1f) : 0f;
         _bobbing += (walking - _bobbing) * (1f - MathF.Exp(-seconds * 8f));
-        float stride = s.Stride * (1f + 0.35f * MathF.Max(pace / s.WalkSpeed - 1f, 0f));
+
+        // (On a slope the steps are shorter: on stairs, one to a tread.)
+        float stride = s.Stride * (1f + 0.35f * MathF.Max(pace / s.WalkSpeed - 1f, 0f)) * (0.25f + 0.75f * _pace);
         _stride = (_stride + pace * seconds / (2f * stride)) % 1f;
         float bob = MathF.Abs(MathF.Sin(_stride * MathF.Tau)) * s.Bob * _bobbing;
         Vector2 sway = right * (MathF.Sin(_stride * MathF.Tau) * s.Sway * _bobbing);
 
-        camera.Position = new Vector3(_spot.X + sway.X, _feet + _eyeHeight - bob, _spot.Y + sway.Y);
+        camera.Position = new Vector3(_spot.X + sway.X, _feet + _eyesBehind + _eyeHeight - bob, _spot.Y + sway.Y);
     }
 
     /// <summary>What is underfoot at a spot: the ground, or whatever stands on it that is no higher than <paramref name="reach"/>.</summary>

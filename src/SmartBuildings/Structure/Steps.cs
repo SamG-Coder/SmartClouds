@@ -82,7 +82,7 @@ public sealed record Steps(Vector2 Start, Vector2 Climbs, float Width, float Foo
         {
             float from = step * Going, to = EndOf(step);
             Vector2 middle = Start + right * (0.5f * Width) + Climbs * (0.5f * (from + to));
-            obstacles.Add(new Obstacle(middle, Climbs, 0.5f * (to - from), 0.5f * Width, Foot + Under(from), Foot + (step + 1) * Riser));
+            obstacles.Add(new Obstacle(middle, Climbs, 0.5f * (to - from), 0.5f * Width, Foot + Under(from), Foot + (step + 1) * Riser, Rise: Riser));
         }
     }
 
