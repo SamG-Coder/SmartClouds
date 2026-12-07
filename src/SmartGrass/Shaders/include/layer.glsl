@@ -14,6 +14,17 @@
 const uint KIND_THATCH = 0u;  // dead grass lying on the ground
 const uint KIND_TUFT = 1u;    // grass growing in tufts
 const uint KIND_WEED = 2u;    // broad-leaved weeds
+const uint KIND_LEAF = 3u;    // fallen leaves
+const uint KIND_MULCH = 4u;   // chips of bark and bits of twig
+const uint KIND_CREEPER = 5u; // creeping groundcover and its flowers
+const uint KIND_GRAVEL = 6u;  // small stones
+const uint KIND_STONE = 7u;   // stones of a few centimetres
+
+// Stones are lumps, not ribbons (blade_vertex.glsl, stoneVertex).
+bool isStone(uint kind)
+{
+    return kind == KIND_GRAVEL || kind == KIND_STONE;
+}
 
 // Mirrors Rendering/LayerConstants.cs.
 layout(push_constant) uniform LayerConstants

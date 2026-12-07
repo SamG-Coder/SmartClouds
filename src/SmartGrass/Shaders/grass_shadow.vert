@@ -15,6 +15,6 @@ void main()
     }
 
     // Widened to a texel of the map, so that thin blades do not slip between its samples.
-    BladeVertex vertex = bladeVertex(blade, gl_VertexIndex, layer.minWidth);
+    BladeVertex vertex = isStone(layer.kind) ? stoneVertex(blade, gl_VertexIndex) : bladeVertex(blade, gl_VertexIndex, layer.minWidth);
     gl_Position = frame.sunViewProjection * vec4(vertex.position, 1.0);
 }

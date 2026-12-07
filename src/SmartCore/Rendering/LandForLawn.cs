@@ -52,8 +52,8 @@ internal sealed class LandForLawn(LandAround land, LandImages images) : ILawnLan
 
     private static TileGround Tile(float corner, float alongX, float alongZ, GroundCover.Packed cover)
     {
-        // Nothing grows or lies there, nor can: no cover, no patchiness to make some, no thatch, no weeds, no tussocks.
-        bool bare = (cover.A >> 8) == 0 && (cover.B & 0xFF) == 0 && (cover.C & 0xFF) == 0;
+        // Nothing grows or lies there, nor can: no grass and no patchiness to make some; nothing lying, no other plants.
+        bool bare = ((cover.A >> 8) & 0xFFFF) == 0 && cover.B == 0 && cover.C == 0;
         var slope = new Vector2(alongX - corner, alongZ - corner) / ILawnLand.GrassTileSize;
         return new TileGround(corner, slope, new PackedCover(cover.A, cover.B, cover.C, cover.D), bare);
     }

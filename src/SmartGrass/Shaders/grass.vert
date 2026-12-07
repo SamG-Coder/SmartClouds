@@ -15,7 +15,7 @@ layout(location = 4) flat out vec3 outBaseColour;
 layout(location = 5) flat out vec3 outTipColour;
 layout(location = 6) flat out vec4 outMaterial;         // x = tip start, y = gloss, z = glow, w = canopy height (m)
 layout(location = 7) flat out vec4 outLawn;             // the lawn where it grows: vitality, cover, vigour, thatch
-layout(location = 8) flat out vec2 outGround;           // x = the soil there (land.glsl, Cover), y = the ground's height (m)
+layout(location = 8) flat out vec4 outGround;           // xyz = the colour of the bare ground there (soils.glsl), w = the ground's height (m)
 
 // A blade is never drawn narrower than this many pixels; see bladeVertex().
 const float MIN_PIXELS = 1.2;
@@ -31,7 +31,7 @@ void main()
     }
 
     float pixel = distance(blade.root, frame.cameraPosition.xyz) * frame.timing.z;
-    BladeVertex vertex = bladeVertex(blade, gl_VertexIndex, MIN_PIXELS * pixel);
+    BladeVertex vertex = isStone(layer.kind) ? stoneVertex(blade, gl_VertexIndex) : bladeVertex(blade, gl_VertexIndex, MIN_PIXELS * pixel);
 
     gl_Position = frame.viewProjection * vec4(vertex.position, 1.0);
     outPosition = vertex.position;
@@ -43,5 +43,5 @@ void main()
     outMaterial = vec4(blade.tipStart, blade.gloss, blade.glow, blade.canopy);
     Lawn lawn = sampleLawn(blade.root.xz, slot.cover);
     outLawn = vec4(lawn.vitality, lawn.cover, lawn.vigour, lawn.thatch);
-    outGround = vec2(lawn.soil, blade.ground);
+    outGround = vec4(lawn.soil, blade.ground);
 }

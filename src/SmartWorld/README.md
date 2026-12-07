@@ -39,7 +39,8 @@ kinds of country from ice cap to jungle. A module of [Smart Core](../../README.m
 | --- | --- |
 | ![24 km](../../docs/world/images/world-far.jpg) **24 km across.** Seas with their bays, ranges of mountains with snow on them, dry country and wet, and the rivers drawn in | ![4 km](../../docs/world/images/world-near.jpg) **4 km across.** Streams running together into rivers, hills between the valleys, beaches |
 | ![Desert](../../docs/world/images/land-desert.jpg) **In the game: desert.** A cracked crust, sparse grass, a tussock or two | ![Steppe](../../docs/world/images/land-steppe.jpg) **In the game: cold steppe**, mountains behind |
-| ![Tussocks](../../docs/world/images/land-tussocks.jpg) **Looking down in the desert:** tussocks, green and dead, on the crust | |
+| ![Tussocks](../../docs/world/images/land-tussocks.jpg) **Looking down in the desert:** tussocks, green and dead, on the crust | ![Stones](../../docs/world/images/land-stones.jpg) **Stony desert:** gravel and stones, each a lump of its own |
+| ![Woodland](../../docs/world/images/land-woodland.jpg) **In the game: woodland**, with patches worn, shaded and damp | ![Leaves](../../docs/world/images/land-leaves.jpg) **Looking down in woodland:** fallen gum leaves on patchy grass |
 | ![500 m](../../docs/world/images/world-close.jpg) **500 m across.** Two rivers meeting | ![A bank](../../docs/world/images/world-bank.png) **30 m across, from the side.** The ground every 5 cm; in red the same ground in blocks of a metre. (Heights are drawn four times too tall) |
 
 ## How a spot of the world is made
@@ -86,11 +87,23 @@ new blocks are ready, so nothing is ever drawn half old and half new. [Rendering
 copies what has come in to the GPU, a block at a time.
 
 Each sample holds the ground's height, how deep water stands on it, and what covers it
-([Biomes/GroundCover.cs](Biomes/GroundCover.cs)): how much grass is alive and how much of the
-ground it covers, dead grass lying on it, weeds, how long the grass grows, the kind of bare ground
-(loam, crust, sand, stone, snow), fallen leaves, tussocks, pebbles and cracks in the crust. Every
-biome has one (`Biome.Ground`); a sample's is its biomes' mixed, then made greener near water,
-barer and stonier on steep slopes, and bare under water. The lawn
+([Biomes/GroundCover.cs](Biomes/GroundCover.cs)), sorted into four:
+
+| | |
+| --- | --- |
+| `SoilCover` | the bare ground: loam, crust, grey sandy soil, sand, stone or snow - or two mixed - and how cracked |
+| `GrassCover` | how much grass, how much of it alive, how unevenly, how long, and tussocks |
+| `LitterCover` | what lies on it: dead grass, fallen leaves, bark mulch, gravel, stones |
+| `HerbCover` | other plants: weeds, creeping groundcover |
+
+Every biome has one (`Biome.Ground`), and says how much of its country lies in patches of other
+ground (`Biome.Patches`): worn to bare soil, shaded as under a tree (leaves, bark, creepers, thin
+greener grass), damp hollows (lush, creepers, weeds), stony places (gravel and stones). A sample's
+cover is worked out by [Biomes/GroundCovers.cs](Biomes/GroundCovers.cs): its biomes' covers mixed,
+then its patches - each a field of its own, with wandering soft edges, taken as their average
+where the samples are further apart than the patches are wide - then made greener near water,
+barer and stonier on steep slopes, and bare under water. What the patches hold comes from the
+ground photographs: crust, sand and gravel, leaf litter, bark, creepers, tussocks. The lawn
 ([Smart Grass](../SmartGrass/README.md)) draws the ground from it and grows every plant as it says.
 
 On the land the first fill takes about 0.6 s; then keeping up costs under 0.05 ms a frame walking
@@ -187,11 +200,11 @@ Read before writing it, and what was taken from each:
 ## Known limitations
 
 - No street, buildings or tools on the land yet: see the top of this page.
-- Of the kinds of ground in the photographs, so far only the grasses (living, dead, tussocks), the
-  crust with its cracks and the bare soils are drawn. Pebbles and leaf litter are in the data and not
-  drawn; flowering groundcover, creeping runners, tall weeds, bark mulch and gravel are not there yet.
-- Sand, stone and snow are not matched to a photograph; the crust is (measured against the dead
-  grass beside it in the same photographs).
+- Of the kinds of ground in the photographs, couch grass running in runners and tall weeds
+  (fleabane, crowsfoot) are not drawn yet.
+- Stone and snow are not matched to a photograph. The crust is measured against the dead grass
+  beside it in the same photographs; sand, grey sandy soil and bark take their colour from their
+  photographs and their brightness by judgement.
 - The far ground is a colour worked out from the plants, measured for the lawn only; for other
   kinds of country it was judged, not measured.
 - No terrain shadows: a mountain does not shade the valley beside it.

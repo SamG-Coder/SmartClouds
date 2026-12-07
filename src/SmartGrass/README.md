@@ -71,10 +71,15 @@ longer the plane y = 0 and no longer the same everywhere:
   the sky in it and its bed seen through it.
 - Every tile of the list carries the ground under it, taken as flat, and what covers it there, so a
   blade stands on the slope and grows as that place says (`include/land.glsl`, `Cover`).
-- What covers the ground sets what the lawn map only varied before: how much is alive, covered,
-  thatched and weedy, how long the grass is, and the kind of bare ground - loam, a cracked crust
-  measured from photographs, sand, stone, snow. Tussocks - clumps a hand or two across, fuller,
-  longer and greener than the grass round them - grow where it asks for them.
+- What covers the ground sets what the lawn map only varied before, sorted as the world sorts it:
+  - **grass** - how much is alive and how much of the ground it covers, how long it grows, and
+    tussocks: clumps a hand or two across, fuller, longer and greener than the grass round them;
+  - **litter** - dead grass, fallen gum leaves lying in drifts, bark chips and bits of twig, gravel,
+    and stones of a few centimetres (lumps, not ribbons: each a small uneven dome sitting in the ground);
+  - **herbs** - weeds, and creeping groundcover: a mat of small oval leaves with white flower heads;
+  - **soil** - loam, a cracked crust, grey sandy soil, sand, stone or snow, or two of them mixed.
+- Each kind is drawn only on the tiles where there is some of it (a tile list of its own), and as
+  it fades out with distance the ground takes over its colour, as much of the ground as it hides.
 - Without land everything is as before: the same lawn, measured the same.
 
 ## The passes
@@ -101,8 +106,13 @@ The shaders, one topic per file under `Shaders/include/`:
 | `lawn.glsl` | The lawn map and the noise texture |
 | `paving.glsl` | The strips and patches of ground that are not lawn (mirrors `Lawn/PavedStrip.cs`, `Lawn/PavedPatch.cs`) |
 | `daylight.glsl` | The sky as the lawn sees it: its picture, and the sunlight and skylight at each spot |
-| `materials.glsl` | Every colour: leaf, straw, soil |
-| `plants.glsl` | WHAT grows: tufts, thatch, weeds |
+| `materials.glsl` | Every colour: leaf, straw, soil, fallen leaves, bark, creepers, stones |
+| `land.glsl` | The land, when there is one: its shape, and what covers it - sorted into grass, litter, herbs and soil |
+| `soils.glsl` | The kinds of bare ground: loam, crust, grey sandy soil, sand, stone, snow |
+| `plants.glsl` | What all the things that grow or lie share; it includes the three below |
+| `grasses.glsl` | The grass: tufts, and tussocks made of them |
+| `litter.glsl` | What lies on the ground: dead grass, fallen leaves, bark mulch, gravel and stones |
+| `herbs.glsl` | Plants other than grass: weeds, creeping groundcover and its flowers |
 | `blade.glsl` | A blade's shape: a ribbon bent along a curve |
 | `wind.glsl` | Gusts, ripples and trembling |
 | `layer.glsl`, `blade_vertex.glsl` | From instance and vertex number to a corner of a blade |
@@ -129,9 +139,13 @@ src/SmartGrass/
 - **A lawn parameter**: add it to `Lawn/LawnSettings.cs`, to `Rendering/FrameUniforms.cs` and to
   `Shaders/include/frame.glsl` (the last two must stay field-for-field identical), and to
   `LawnPreset` and `LawnSystem.LawnValues` if presets should drive it.
-- **A kind of plant**: write a function in `Shaders/include/plants.glsl` that returns a `Blade`, give
-  it a `KIND_` number in `layer.glsl`, call it from `growBlade()` in `blade_vertex.glsl` and add a
-  `GrassLayer` for it in `Rendering/GrassLayer.cs`.
+- **A kind of thing on the ground**: put it with its kind - `grasses.glsl`, `litter.glsl` or
+  `herbs.glsl` - as a function that returns a `Blade`; give it a `KIND_` number in `layer.glsl`, call
+  it from `growBlade()` in `blade_vertex.glsl`, add a `GrassLayer` for it in `Rendering/GrassLayer.cs`
+  (with the `TileGroup` whose tiles it is drawn on), and a byte for how much of it there is in
+  `LawnCover` and `land.glsl` (`Cover`) - and in whoever makes land. Give the ground its colour where
+  it fades out (`litterOver` in `ground.glsl`).
+- **A kind of soil**: a row in `soils.glsl` and in `Soil` in Smart World's `GroundCover.cs`.
 - **A colour**: all of them are in `Shaders/include/materials.glsl`.
 
 ## Tuning against real lawns

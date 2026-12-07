@@ -3,6 +3,7 @@
 
 #include "frame.glsl"
 #include "common.glsl"
+#include "soils.glsl"
 
 // The land the lawn grows on, when it is handed one (frame.land.x = 1): the shape of the ground
 // and what covers it, as squares of samples one inside the other round the camera - each twice as
@@ -14,32 +15,72 @@
 layout(set = 1, binding = 4) uniform sampler2D landHeights;   // x = the ground's height (m), y = how deep water stands on it (m)
 layout(set = 1, binding = 5) uniform usampler2D landCovers;   // what covers the ground, packed (see Cover)
 
-// What covers the ground at a spot.
-struct Cover
+// What covers the ground at a spot, sorted as SmartWorld sorts it (Biomes/GroundCover.cs): the
+// grass, what lies on the ground, the other plants, and the bare ground between.
+struct Grass
 {
     float living;       // share of the grass that is alive
-    float cover;        // share of the ground with a plant on it
+    float cover;        // share of the ground with grass on it
     float patchiness;   // how unevenly both are spread
-    float thatch;       // dead grass lying on it
-    float weeds;        // broad-leaved weeds
-    float grassHeight;  // how long a full-grown blade is (m)
-    float soil;         // what the bare ground is: 0 loam, 0.25 crust, 0.5 sand, 0.75 stone, 1 snow (materials.glsl)
-    float litter;       // fallen leaves
-    float tussocks;     // clumps of grass a hand or two across standing out of the rest
-    float pebbles;      // small stones lying on the bare ground
-    float cracks;       // how cracked the bare ground's crust is
+    float height;       // how long a full-grown blade is (m)
+    float tussocks;     // clumps a hand or two across standing out of the rest
+};
+
+struct Litter
+{
+    float thatch;   // dead grass lying on the ground
+    float leaves;   // fallen leaves
+    float mulch;    // chips of bark and bits of twig
+    float gravel;   // small stones
+    float stones;   // stones of a few centimetres
+};
+
+struct Herbs
+{
+    float weeds;     // rosettes of broad leaves pressed to the ground
+    float creepers;  // a low mat of small leaves on creeping stems, flowering
+};
+
+struct Cover
+{
+    Grass grass;
+    Litter litter;
+    Herbs herbs;
+    Soil soil;       // the bare ground (soils.glsl)
 };
 
 // The longest grass that can be told (m). Mirrors LawnCover.TallestGrass.
 const float TALLEST_GRASS = 0.4;
 
-// Four whole numbers of a byte a number, in the order of the struct (Lawn/LawnLand.cs, LawnCover.Pack).
+// Four whole numbers of a byte a number (Lawn/LawnLand.cs, LawnCover): grass living, cover,
+// patchiness, height; tussocks, thatch, leaves, mulch; gravel, stones, weeds, creepers; the soil's
+// main kind and other kind (as numbers), how much of the other, cracks.
 Cover unpackCover(uvec4 packed)
 {
     vec4 a = unpackUnorm4x8(packed.x);
     vec4 b = unpackUnorm4x8(packed.y);
     vec4 c = unpackUnorm4x8(packed.z);
-    return Cover(a.x, a.y, a.z, a.w, b.x, b.y * TALLEST_GRASS, b.z, b.w, c.x, c.y, c.z);
+    vec4 d = unpackUnorm4x8(packed.w);
+    Soil soil = mixSoil(soilKind(int(packed.w & 0xFFu)), soilKind(int((packed.w >> 8) & 0xFFu)), d.z);
+    soil.cracks = d.w;
+    return Cover(
+        Grass(a.x, a.y, a.z, a.w * TALLEST_GRASS, b.x),
+        Litter(b.y, b.z, b.w, c.x, c.y),
+        Herbs(c.z, c.w),
+        soil);
+}
+
+Cover mixCover(Cover a, Cover b, float share)
+{
+    return Cover(
+        Grass(mix(a.grass.living, b.grass.living, share), mix(a.grass.cover, b.grass.cover, share),
+              mix(a.grass.patchiness, b.grass.patchiness, share), mix(a.grass.height, b.grass.height, share),
+              mix(a.grass.tussocks, b.grass.tussocks, share)),
+        Litter(mix(a.litter.thatch, b.litter.thatch, share), mix(a.litter.leaves, b.litter.leaves, share),
+               mix(a.litter.mulch, b.litter.mulch, share), mix(a.litter.gravel, b.litter.gravel, share),
+               mix(a.litter.stones, b.litter.stones, share)),
+        Herbs(mix(a.herbs.weeds, b.herbs.weeds, share), mix(a.herbs.creepers, b.herbs.creepers, share)),
+        mixSoil(a.soil, b.soil, share));
 }
 
 bool landShaped()
@@ -47,10 +88,14 @@ bool landShaped()
     return frame.land.x > 0.5;
 }
 
-// The lawn's own cover, the same everywhere: from its settings.
+// The lawn's own cover, the same everywhere: from its settings, on loam.
 Cover settingsCover()
 {
-    return Cover(frame.lawn.x, frame.lawn.y, frame.lawn.z, frame.growth.y, frame.growth.z, frame.growth.x, 0.0, 0.0, 0.0, 0.0, 0.0);
+    return Cover(
+        Grass(frame.lawn.x, frame.lawn.y, frame.lawn.z, frame.growth.x, 0.0),
+        Litter(frame.growth.y, 0.0, 0.0, 0.0, 0.0),
+        Herbs(frame.growth.z, 0.0),
+        loam());
 }
 
 // ---- Finding a spot in the squares ----
@@ -128,19 +173,7 @@ Cover coverOnLevel(int level, vec2 grid)
     Cover b = unpackCover(texelFetch(landCovers, landTexel(level, i + ivec2(1, 0)), 0));
     Cover c = unpackCover(texelFetch(landCovers, landTexel(level, i + ivec2(0, 1)), 0));
     Cover d = unpackCover(texelFetch(landCovers, landTexel(level, i + ivec2(1, 1)), 0));
-    float wa = (1.0 - f.x) * (1.0 - f.y), wb = f.x * (1.0 - f.y), wc = (1.0 - f.x) * f.y, wd = f.x * f.y;
-    return Cover(
-        a.living * wa + b.living * wb + c.living * wc + d.living * wd,
-        a.cover * wa + b.cover * wb + c.cover * wc + d.cover * wd,
-        a.patchiness * wa + b.patchiness * wb + c.patchiness * wc + d.patchiness * wd,
-        a.thatch * wa + b.thatch * wb + c.thatch * wc + d.thatch * wd,
-        a.weeds * wa + b.weeds * wb + c.weeds * wc + d.weeds * wd,
-        a.grassHeight * wa + b.grassHeight * wb + c.grassHeight * wc + d.grassHeight * wd,
-        a.soil * wa + b.soil * wb + c.soil * wc + d.soil * wd,
-        a.litter * wa + b.litter * wb + c.litter * wc + d.litter * wd,
-        a.tussocks * wa + b.tussocks * wb + c.tussocks * wc + d.tussocks * wd,
-        a.pebbles * wa + b.pebbles * wb + c.pebbles * wc + d.pebbles * wd,
-        a.cracks * wa + b.cracks * wb + c.cracks * wc + d.cracks * wd);
+    return mixCover(mixCover(a, b, f.x), mixCover(c, d, f.x), f.y);
 }
 
 // The same spot of the next coarser square: its grid is every other sample of this one's.
@@ -209,13 +242,7 @@ Cover coverAt(vec2 xz)
     Cover here = coverOnLevel(spot.level, spot.grid);
     if (spot.keep < 1.0)
     {
-        Cover next = coverOnLevel(spot.level + 1, coarser(spot));
-        float k = spot.keep;
-        here = Cover(
-            mix(next.living, here.living, k), mix(next.cover, here.cover, k), mix(next.patchiness, here.patchiness, k),
-            mix(next.thatch, here.thatch, k), mix(next.weeds, here.weeds, k), mix(next.grassHeight, here.grassHeight, k),
-            mix(next.soil, here.soil, k), mix(next.litter, here.litter, k),
-            mix(next.tussocks, here.tussocks, k), mix(next.pebbles, here.pebbles, k), mix(next.cracks, here.cracks, k));
+        here = mixCover(coverOnLevel(spot.level + 1, coarser(spot)), here, spot.keep);
     }
 
     return here;

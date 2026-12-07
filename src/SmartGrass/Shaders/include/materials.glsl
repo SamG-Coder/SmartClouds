@@ -20,31 +20,30 @@ const vec3 SOIL = vec3(0.105, 0.086, 0.078);         // dry, crumbly earth
 const vec3 SOIL_PALE = vec3(0.175, 0.150, 0.133);    // dust, and the tops of clods
 const vec3 LITTER = vec3(0.480, 0.380, 0.210);       // chaff: crumbs of dead grass lying on the surface
 
-// The kinds of bare ground, as what covers a spot says (land.glsl, Cover.soil: from 0 to 1 along
-// this list, some of each between two). Each is the average colour of that ground; the soil's own
-// light and dark (SOIL, SOIL_PALE, the relief in ground.glsl) are scaled to it.
-const vec3 GROUND_LOAM = 0.5 * (SOIL + SOIL_PALE);     // dark crumbly earth: the lawn photographs
-const vec3 GROUND_CRUST = vec3(0.235, 0.200, 0.150);   // pale sandy clay baked into a crust, where a dry lawn wears through:
-                                                       // the later ground photographs, as a share of the dead grass beside it
-const vec3 GROUND_SAND = vec3(0.420, 0.360, 0.260);    // loose sand (not matched to a photograph)
-const vec3 GROUND_STONE = vec3(0.200, 0.190, 0.180);   // rock and scree (not matched to a photograph)
-const vec3 GROUND_SNOW = vec3(0.800, 0.830, 0.870);    // snow (not matched to a photograph)
+// The average colour of the loam the lawn grows on (soils.glsl): the bare ground of any other
+// kind is the soil's own light and dark scaled by its colour over this.
+const vec3 GROUND_LOAM = 0.5 * (SOIL + SOIL_PALE);
 
-// The average colour of a kind of bare ground.
-vec3 groundColour(float soil)
+vec3 soilTint(vec3 colour)
 {
-    float at = saturate(soil) * 4.0;
-    if (at < 1.0) return mix(GROUND_LOAM, GROUND_CRUST, at);
-    if (at < 2.0) return mix(GROUND_CRUST, GROUND_SAND, at - 1.0);
-    if (at < 3.0) return mix(GROUND_SAND, GROUND_STONE, at - 2.0);
-    return mix(GROUND_STONE, GROUND_SNOW, at - 3.0);
+    return colour / GROUND_LOAM;
 }
 
-// What the soil's colours are multiplied by, for a kind of bare ground: 1 for loam.
-vec3 soilTint(float soil)
-{
-    return groundColour(soil) / GROUND_LOAM;
-}
+// ---- What lies on the ground, and the plants other than grass (litter.glsl, herbs.glsl) ----
+
+const vec3 LEAF_LITTER_PALE = vec3(0.46, 0.35, 0.22);   // fallen leaves, dried pale (the ground photographs: gum leaves)
+const vec3 LEAF_LITTER_RED = vec3(0.34, 0.19, 0.11);    // ... reddened
+const vec3 LEAF_LITTER_GREY = vec3(0.30, 0.27, 0.22);   // ... weathered grey
+const vec3 BARK_PALE = vec3(0.26, 0.24, 0.21);          // bark chips, the weathered faces (ground photograph 15)
+const vec3 BARK_DARK = vec3(0.07, 0.055, 0.045);        // ... and the fresh or damp ones
+const vec3 CREEPER_DEEP = vec3(0.060, 0.130, 0.040);    // the small leaves of creeping groundcover (ground photograph 11)
+const vec3 CREEPER_BRIGHT = vec3(0.130, 0.235, 0.065);
+const vec3 FLOWER_WHITE = vec3(0.72, 0.68, 0.74);       // its flower heads, white tinged lilac (ground photographs 01, 05)
+const vec3 GRAVEL_OCHRE = vec3(0.42, 0.28, 0.12);       // small stones: rounded, ochre and orange (ground photographs 19, 20)
+const vec3 GRAVEL_GREY = vec3(0.30, 0.29, 0.27);
+const vec3 STONE_QUARTZ = vec3(0.48, 0.46, 0.42);       // stones of a few centimetres: white quartz, dusty (ground photograph 12)
+const vec3 STONE_YELLOW = vec3(0.44, 0.33, 0.17);       // ... stained yellow
+const vec3 STONE_RUST = vec3(0.28, 0.16, 0.08);         // ... and rust
 
 // One of the colours dead grass takes; 'pick' in [0, 1).
 vec3 strawColour(float pick)

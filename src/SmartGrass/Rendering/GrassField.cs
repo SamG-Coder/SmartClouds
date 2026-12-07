@@ -11,6 +11,29 @@ namespace SmartGrass.Rendering;
 internal readonly record struct TileRun(uint First, uint Count);
 
 /// <summary>
+/// The kinds of thing that grow or lie on the ground, as far as which tiles to draw them on goes:
+/// each has a list of its own, of the tiles where what covers the ground has any of it, so that a
+/// kind costs nothing where there is none.
+/// </summary>
+internal enum TileGroup
+{
+    /// <summary>Grass, the dead grass lying in it, and weeds: wherever there is lawn.</summary>
+    Lawn,
+
+    /// <summary>Fallen leaves.</summary>
+    Leaves,
+
+    /// <summary>Bark mulch.</summary>
+    Mulch,
+
+    /// <summary>Creeping groundcover.</summary>
+    Creepers,
+
+    /// <summary>Gravel and stones.</summary>
+    Stones,
+}
+
+/// <summary>
 /// Decides which parts of the lawn are drawn. The lawn is endless and exists only as a recipe
 /// (see <c>Shaders/include/plants.glsl</c>); the ground is cut into square tiles, and every frame
 /// this class lists the tiles the camera can see, sorted into levels of detail by distance, and
@@ -77,10 +100,17 @@ internal sealed class GrassField : IDisposable
     }
 
     private readonly GpuBuffer[] _buffers = new GpuBuffer[FrameLoop.SlotCount];
-    private readonly List<Tile>[] _view = new List<Tile>[Levels];
-    private readonly List<Tile>[] _shadow = new List<Tile>[Levels];
-    private readonly TileRun[] _viewRuns = new TileRun[Levels];
-    private readonly TileRun[] _shadowRuns = new TileRun[Levels];
+    /// <summary>How many lists of tiles there are: one for each <see cref="TileGroup"/>.</summary>
+    public const int Groups = 5;
+
+    /// <summary>How far from the camera each group is drawn (m): no further than the last of its kind fades out (GrassLayer).</summary>
+    private static readonly float[] GroupDistance = [DrawDistance, 22f, 10f, 18f, 20f];
+
+    // Each list is a group's tiles at one level of detail: list g * Levels + level.
+    private readonly List<Tile>[] _view = new List<Tile>[Groups * Levels];
+    private readonly List<Tile>[] _shadow = new List<Tile>[Groups * Levels];
+    private readonly TileRun[] _viewRuns = new TileRun[Groups * Levels];
+    private readonly TileRun[] _shadowRuns = new TileRun[Groups * Levels];
 
     /// <summary>Tiles in view, one run per level of detail.</summary>
     public ReadOnlySpan<TileRun> View => _viewRuns;
@@ -101,7 +131,7 @@ internal sealed class GrassField : IDisposable
             _buffers[i] = new GpuBuffer(ctx, (ulong)(Capacity * sizeof(Tile)), BufferUsageFlags.StorageBufferBit);
         }
 
-        for (int i = 0; i < Levels; i++)
+        for (int i = 0; i < _view.Length; i++)
         {
             _view[i] = [];
             _shadow[i] = [];
@@ -185,7 +215,7 @@ internal sealed class GrassField : IDisposable
 
                 if (frustum.Sees(min, max))
                 {
-                    _view[level].Add(tile);
+                    AddTo(_view, tile, level, distance);
                 }
 
                 // A tile casts a shadow into view if the box swept by its shadow is in view.
@@ -195,7 +225,7 @@ internal sealed class GrassField : IDisposable
                     Vector3 sweptMax = max + new Vector3(Math.Max(shadowReach.X, 0f), 0f, Math.Max(shadowReach.Y, 0f));
                     if (frustum.Sees(sweptMin, sweptMax))
                     {
-                        _shadow[level].Add(tile);
+                        AddTo(_shadow, tile, level, distance);
                         boundsMin = Vector3.Min(boundsMin, min);
                         boundsMax = Vector3.Max(boundsMax, max);
                     }
@@ -242,19 +272,45 @@ internal sealed class GrassField : IDisposable
         Write(tiles, count, _shadow, _shadowRuns);
     }
 
-    private static int Write(Span<Tile> tiles, int count, List<Tile>[] levels, TileRun[] runs)
+    private static int Write(Span<Tile> tiles, int count, List<Tile>[] lists, TileRun[] runs)
     {
         for (int level = 0; level < Levels; level++)
         {
-            List<Tile> list = levels[level];
-            int fitting = Math.Min(list.Count, tiles.Length - count);
-            CollectionsMarshal.AsSpan(list)[..fitting].CopyTo(tiles[count..]);
-            runs[level] = new TileRun((uint)count, (uint)fitting);
-            count += fitting;
+            for (int group = 0; group < Groups; group++)
+            {
+                List<Tile> list = lists[group * Levels + level];
+                int fitting = Math.Min(list.Count, tiles.Length - count);
+                CollectionsMarshal.AsSpan(list)[..fitting].CopyTo(tiles[count..]);
+                runs[group * Levels + level] = new TileRun((uint)count, (uint)fitting);
+                count += fitting;
+            }
         }
 
         return count;
     }
+
+    /// <summary>Puts a tile on the list of every group that has something on it, and is drawn as far.</summary>
+    private static void AddTo(List<Tile>[] lists, in Tile tile, int level, float distance)
+    {
+        for (int group = 0; group < Groups; group++)
+        {
+            if (distance < GroupDistance[group] && Holds((TileGroup)group, tile.Cover))
+            {
+                lists[group * Levels + level].Add(tile);
+            }
+        }
+    }
+
+    /// <summary>True if what covers a tile's ground has anything of a group.</summary>
+    private static bool Holds(TileGroup group, in PackedCover cover) => group switch
+    {
+        TileGroup.Lawn => LawnCover.Get(cover, LawnCover.GrassCover) != 0 || LawnCover.Get(cover, LawnCover.GrassPatchiness) != 0
+            || LawnCover.Get(cover, LawnCover.Tussocks) != 0 || LawnCover.Get(cover, LawnCover.Thatch) != 0 || LawnCover.Get(cover, LawnCover.Weeds) != 0,
+        TileGroup.Leaves => LawnCover.Get(cover, LawnCover.Leaves) != 0,
+        TileGroup.Mulch => LawnCover.Get(cover, LawnCover.Mulch) != 0,
+        TileGroup.Creepers => LawnCover.Get(cover, LawnCover.Creepers) != 0,
+        _ => LawnCover.Get(cover, LawnCover.Gravel) != 0 || LawnCover.Get(cover, LawnCover.Stones) != 0,
+    };
 
     /// <summary>True if a whole rectangle of ground lies on one of the strips or one of the patches.</summary>
     private static bool IsPaved(ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches, Vector2 min, Vector2 max)

@@ -51,31 +51,39 @@ public readonly record struct TileGround(float Height, Vector2 Slope, PackedCove
 public readonly record struct PackedCover(uint A, uint B, uint C, uint D);
 
 /// <summary>
-/// What covers the ground at a spot, as numbers of a byte each in four whole numbers: what the
-/// lawn's shaders read (include/land.glsl, Cover). Whoever makes land hands them on in this layout.
+/// What covers the ground at a spot, as sixteen numbers of a byte each in four whole numbers: what
+/// the lawn's shaders read (include/land.glsl, Cover). Whoever makes land hands them on in this
+/// layout - the grass, then what lies on the ground, the other plants, and the bare ground.
 /// </summary>
 public static class LawnCover
 {
     /// <summary>The longest grass that can be told (m): what a grass height of 255 means.</summary>
     public const float TallestGrass = 0.4f;
 
-    /// <summary>
-    /// Packs them a byte each, four to a number, in this order: share of the grass alive, share of
-    /// the ground covered, patchiness, thatch; weeds, grass height as a share of <see cref="TallestGrass"/>,
-    /// soil (0 loam, 0.25 crust, 0.5 sand, 0.75 stone, 1 snow), fallen leaves; tussocks, pebbles,
-    /// cracks in the crust; and the rest kept for kinds of cover to come.
-    /// </summary>
-    public static PackedCover Pack(
-        float living, float cover, float patchiness, float thatch, float weeds, float grassHeight, float soil, float litter,
-        float tussocks = 0f, float pebbles = 0f, float cracks = 0f) => new(
-        Byte(living) | Byte(cover) << 8 | Byte(patchiness) << 16 | Byte(thatch) << 24,
-        Byte(weeds) | Byte(grassHeight / TallestGrass) << 8 | Byte(soil) << 16 | Byte(litter) << 24,
-        Byte(tussocks) | Byte(pebbles) << 8 | Byte(cracks) << 16,
-        0u);
+    /// <summary>Where each number is: its byte, counting from the lowest of the first whole number.</summary>
+    public const int GrassLiving = 0, GrassCover = 1, GrassPatchiness = 2, GrassHeight = 3,
+        Tussocks = 4, Thatch = 5, Leaves = 6, Mulch = 7,
+        Gravel = 8, Stones = 9, Weeds = 10, Creepers = 11,
+        SoilMain = 12, SoilOther = 13, SoilOtherShare = 14, Cracks = 15;
+
+    /// <summary>The kinds of soil, by the numbers they are told by (include/soils.glsl).</summary>
+    public const byte Loam = 0;
+
+    /// <summary>One of the numbers, 0 to 255.</summary>
+    public static int Get(in PackedCover cover, int at)
+    {
+        uint word = (at >> 2) switch { 0 => cover.A, 1 => cover.B, 2 => cover.C, _ => cover.D };
+        return (int)((word >> (8 * (at & 3))) & 0xFF);
+    }
 
     /// <summary>The lawn's own cover, the same everywhere: from its settings, on loam.</summary>
-    public static PackedCover Of(LawnSettings lawn) =>
-        Pack(lawn.Vitality, lawn.Cover, lawn.Patchiness, lawn.Thatch, lawn.Weeds, lawn.BladeLength, 0f, 0f);
+    public static PackedCover Of(LawnSettings lawn) => new(
+        Bytes(lawn.Vitality, lawn.Cover, lawn.Patchiness, lawn.BladeLength / TallestGrass),
+        Bytes(0f, lawn.Thatch, 0f, 0f),
+        Bytes(0f, 0f, lawn.Weeds, 0f),
+        Loam | Loam << 8);
+
+    private static uint Bytes(float a, float b, float c, float d) => Byte(a) | Byte(b) << 8 | Byte(c) << 16 | Byte(d) << 24;
 
     private static uint Byte(float share) => (uint)Math.Clamp((int)(share * 255f + 0.5f), 0, 255);
 }

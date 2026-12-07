@@ -91,6 +91,7 @@ public sealed class LandAround : IGround, IDisposable
     }
 
     private readonly IWorldMap _map;
+    private readonly GroundCovers _covers;
     private readonly Square[] _squares;
     private readonly ConcurrentDictionary<BlockAt, Block?> _made = new();   // null while still being made
     private readonly BlockingCollection<BlockAt> _jobs = [];
@@ -104,6 +105,7 @@ public sealed class LandAround : IGround, IDisposable
     public LandAround(IWorldMap map, Vector2 around, int levels = DefaultLevels)
     {
         _map = map;
+        _covers = new GroundCovers(map is BiomeMap seeded ? seeded.Seed : 0);
         _squares = new Square[levels];
         for (int level = 0; level < levels; level++)
         {
@@ -317,65 +319,13 @@ public sealed class LandAround : IGround, IDisposable
                 slope /= 2f * spacing;
                 block.Ground[to] = ground;
                 block.Depth[to] = depth;
-                block.Cover[to] = CoverAt(tile, from, slope.Length(), depth).Pack();
+                block.Cover[to] = _covers.At(
+                    tile.Spot(column + 1, row + 1), Biome.All[tile.Biome[from]], Biome.All[tile.Other[from]], tile.OtherShare[from] / 254f,
+                    tile.Wet[from] / 255f, slope.Length(), depth, spacing).Pack();
             }
         }
 
         return block;
-    }
-
-    /// <summary>What covers the ground at a sample: what its biomes have, then what the place does to it.</summary>
-    private static GroundCover CoverAt(WorldTile tile, int at, float steep, float depth)
-    {
-        Biome main = Biome.All[tile.Biome[at]], other = Biome.All[tile.Other[at]];
-        GroundCover cover = GroundCover.Mix(main.Ground, other.Ground, tile.OtherShare[at] / 254f);
-
-        // Near water the grass is greener and grows more thickly, less of it lies dead, and the ground does not dry to a cracked crust.
-        float wet = tile.Wet[at] / 255f;
-        cover = cover with
-        {
-            Living = MathF.Min(cover.Living + 0.35f * wet, 1f),
-            Cover = MathF.Min(cover.Cover + 0.15f * wet * cover.Cover, 1f),
-            Thatch = MathF.Max(cover.Thatch - 0.35f * wet, 0f),
-            Cracks = cover.Cracks * (1f - wet),
-        };
-
-        // On a steep slope the soil does not stay: rock shows, and less grows on it.
-        float bare = Smooth(0.7f, 1.25f, steep);
-        if (bare > 0f)
-        {
-            cover = cover with
-            {
-                Cover = cover.Cover * (1f - 0.85f * bare),
-                Thatch = cover.Thatch * (1f - 0.7f * bare),
-                Litter = cover.Litter * (1f - bare),
-                Soil = cover.Soil < GroundCover.Stone ? cover.Soil + (GroundCover.Stone - cover.Soil) * bare : cover.Soil,
-            };
-        }
-
-        // Under water nothing of it grows or lies, and the crust of dry ground is not there.
-        if (depth > 0.02f)
-        {
-            float under = Smooth(0.02f, 0.15f, depth);
-            cover = cover with
-            {
-                Cover = cover.Cover * (1f - under),
-                Patchiness = cover.Patchiness * (1f - under),
-                Thatch = cover.Thatch * (1f - under),
-                Weeds = cover.Weeds * (1f - under),
-                Litter = cover.Litter * (1f - under),
-                Tussocks = cover.Tussocks * (1f - under),
-                Cracks = cover.Cracks * (1f - under),
-            };
-        }
-
-        return cover;
-    }
-
-    private static float Smooth(float from, float to, float x)
-    {
-        float t = Math.Clamp((x - from) / (to - from), 0f, 1f);
-        return t * t * (3f - 2f * t);
     }
 
     // ---- Asking about a spot ----

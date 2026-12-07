@@ -18,7 +18,7 @@ struct Lawn
     float cover;     // 0 = bare ground, 1 = a plant on every bit of it
     float vigour;    // how tall and full the plants are, around 1
     float thatch;    // 0 = clean soil, 1 = a thick mat of dead grass lying on it
-    float soil;      // what the bare ground is (land.glsl, Cover)
+    vec3 soil;       // the colour of the bare ground (soils.glsl)
 };
 
 // The lawn at a spot: what covers the ground there, as a whole, made uneven by the lawn map - green
@@ -27,13 +27,13 @@ struct Lawn
 Lawn sampleLawn(vec2 xz, Cover cover)
 {
     vec4 map = textureLod(lawnMap, xz / frame.lawn.w, 0.0);
-    float spread = 2.0 * cover.patchiness;
+    float spread = 2.0 * cover.grass.patchiness;
     return Lawn(
-        saturate(cover.living + (map.r - 0.5) * spread),
-        saturate(cover.cover + (map.g - 0.5) * spread),
+        saturate(cover.grass.living + (map.r - 0.5) * spread),
+        saturate(cover.grass.cover + (map.g - 0.5) * spread),
         map.b * 2.0,
-        saturate(cover.thatch + (map.a - 0.5) * 0.6 * spread),
-        cover.soil);
+        saturate(cover.litter.thatch + (map.a - 0.5) * 0.6 * spread),
+        cover.soil.colour);
 }
 
 #endif

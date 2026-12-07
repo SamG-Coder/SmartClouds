@@ -101,7 +101,7 @@ public sealed class BiomeMap : IWorldMap
                 float turned = MathF.Tau * n / round;
                 Vector2 spot = near + ring * new Vector2(MathF.Cos(turned), MathF.Sin(turned));
                 GroundPoint point = At(spot);
-                if (point.UnderWater || point.Height < 2f || point.Biomes.Main.Ground.Cover < 0.3f)
+                if (point.UnderWater || point.Height < 2f || point.Biomes.Main.Ground.Grass.Cover < 0.3f)
                 {
                     continue;
                 }

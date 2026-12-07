@@ -396,7 +396,7 @@ internal sealed class Application : IDisposable
         Vector3 position = _camera.Position;
         if (options.East is { } east) position.X = east;
         if (options.South is { } south) position.Z = south;
-        if (options.EyeHeight is { } eyeHeight) position.Y = eyeHeight;
+        if (options.EyeHeight is { } eyeHeight) position.Y = _ground.HeightAt(new Vector2(position.X, position.Z)) + eyeHeight;
         _camera.Position = position;
 
         if (options.YawDegrees is { } yaw) _camera.Yaw = yaw * DegreesToRadians;

@@ -15,7 +15,7 @@ namespace SmartGrass.Rendering;
 /// <param name="FadeStart">Distance from the camera (m) at which this kind of plant starts to thin out.</param>
 /// <param name="FadeEnd">Distance at which the last of it is gone and the ground has taken over its colour.</param>
 internal readonly record struct GrassLayer(
-    uint Kind, uint CellsPerSide, uint Slots, uint Segments, float FadeStart, float FadeEnd)
+    uint Kind, uint CellsPerSide, uint Slots, uint Segments, float FadeStart, float FadeEnd, TileGroup Group = TileGroup.Lawn)
 {
     /// <summary>
     /// Dead grass lying on the ground: many short strands, 4 cm cells. A strand is a millimetre or
@@ -33,7 +33,30 @@ internal readonly record struct GrassLayer(
         Kind: 2, CellsPerSide: 2, Slots: 12, Segments: 8, GrassField.ThinningStart, GrassField.DrawDistance);
 
     /// <summary>Drawn in this order.</summary>
-    public static readonly GrassLayer[] All = [Thatch, Tufts, Weeds];
+    /// <summary>Fallen leaves. (The fade mirrors LEAVES_FADE_ in include/ground.glsl, where the ground takes over their colour.)</summary>
+    public static readonly GrassLayer Leaves = new(
+        Kind: 3, CellsPerSide: 2, Slots: 10, Segments: 4, FadeStart: 10f, FadeEnd: 22f, TileGroup.Leaves);
+
+    /// <summary>Chips of bark and bits of twig. (Mirrors MULCH_FADE_.)</summary>
+    public static readonly GrassLayer Mulch = new(
+        Kind: 4, CellsPerSide: 10, Slots: 6, Segments: 2, FadeStart: 5f, FadeEnd: 10f, TileGroup.Mulch);
+
+    /// <summary>Creeping groundcover and its flowers. (Mirrors CREEPERS_FADE_.)</summary>
+    public static readonly GrassLayer Creepers = new(
+        Kind: 5, CellsPerSide: 8, Slots: 24, Segments: 3, FadeStart: 8f, FadeEnd: 18f, TileGroup.Creepers);
+
+    /// <summary>Small stones: lumps, not ribbons - 27 vertices each, as 13 "segments". (Mirrors GRAVEL_FADE_.)</summary>
+    public static readonly GrassLayer Gravel = new(
+        Kind: 6, CellsPerSide: 16, Slots: 3, Segments: 13, FadeStart: 4f, FadeEnd: 9f, TileGroup.Stones);
+
+    /// <summary>Stones of a few centimetres. (Mirrors STONES_FADE_.)</summary>
+    public static readonly GrassLayer Stones = new(
+        Kind: 7, CellsPerSide: 4, Slots: 6, Segments: 13, FadeStart: 10f, FadeEnd: 20f, TileGroup.Stones);
+
+    public static readonly GrassLayer[] All = [Thatch, Tufts, Weeds, Leaves, Mulch, Creepers, Gravel, Stones];
+
+    /// <summary>True for the kinds drawn as lumps, whose shape does not thin with distance.</summary>
+    public bool IsStone => Kind is 6 or 7;
 
     public float CellSize => GrassField.TileSize / CellsPerSide;
 
@@ -43,6 +66,11 @@ internal readonly record struct GrassLayer(
     /// <summary>Distant blades are also cut into fewer pieces, down to two.</summary>
     public uint SegmentsAt(int level)
     {
+        if (IsStone)
+        {
+            return Segments;
+        }
+
         const uint levels = GrassField.Levels;
         return Math.Max((Segments * (levels - (uint)level) + levels - 1) / levels, 2);
     }
@@ -57,10 +85,10 @@ internal readonly record struct GrassLayer(
     {
         foreach (GrassLayer layer in All)
         {
-            for (int level = 0; level < runs.Length; level++)
+            for (int level = 0; level < GrassField.Levels; level++)
             {
                 // Levels of detail that lie wholly beyond where this kind of plant ends are skipped.
-                TileRun run = runs[level];
+                TileRun run = runs[(int)layer.Group * GrassField.Levels + level];
                 if (run.Count == 0 || GrassField.LevelStart(level) >= layer.FadeEnd)
                 {
                     continue;
