@@ -18,6 +18,9 @@ namespace SmartGrass.Rendering;
 [StructLayout(LayoutKind.Sequential)]
 internal struct FrameUniforms
 {
+    /// <summary>The most squares of land the lawn can be handed (include/frame.glsl, landLevels).</summary>
+    public const int MostLandLevels = 16;
+
     /// <summary>World to the camera's clip space.</summary>
     public Matrix4x4 ViewProjection;
 
@@ -111,6 +114,41 @@ internal struct FrameUniforms
 
     /// <summary>xy = middle of the ground that map covers (m).</summary>
     public Vector4 ShadeMiddle;
+
+    // ---- The land the lawn grows on (include/land.glsl) ----
+
+    /// <summary>x = 1 if the ground has a shape (land), 0 if it is level lawn; y = samples along a square's side; z = how many squares; w = the highest the ground stands (m).</summary>
+    public Vector4 Land;
+
+    /// <summary>Each square: xy = its first sample's place in the world's grid at its spacing, z = the spacing (m), w = 1 if it holds anything.</summary>
+    public LandSquares LandLevels;
+
+    /// <summary>What covers level ground (include/land.glsl, settingsCover): the lawn's settings, or the kind a swatch is made of.</summary>
+    public PackedCover FlatCover;
+
+    /// <summary>x = 1 while a swatch is drawn (straight down, without perspective), y = half the side of the square drawn (m).</summary>
+    public Vector4 Bake;
+
+    // ---- The far tiles (Rendering/FarTiles.cs, include/far_tiles.glsl) ----
+
+    /// <summary>
+    /// While a far tile's picture is drawn: x = 1, y and z = how far off the middle of the view the
+    /// picture's middle is, to the right and up (as tangents of the angle: its view is off-centre),
+    /// w = the share of its distance everything counts as at, for its detail (FarTiles.DetailScale).
+    /// </summary>
+    public Vector4 Capture;
+
+    /// <summary>
+    /// x = where the lawn drawn every frame ends (m), and the far tiles' pictures are shown from; y = side of the smallest far tile (m),
+    /// z = how many sizes there are, w = how far the tiles reach (m), 0 if none is shown.
+    /// </summary>
+    public Vector4 FarTiles;
+}
+
+[InlineArray(FrameUniforms.MostLandLevels)]
+internal struct LandSquares
+{
+    private Vector4 _first;
 }
 
 /// <summary>One <see cref="Vector4"/> for each strip the lawn can leave bare: a fixed-size array for the uniform block.</summary>

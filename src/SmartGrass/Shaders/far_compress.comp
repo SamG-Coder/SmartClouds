@@ -1,0 +1,166 @@
+#version 460
+
+// Compresses a far tile's picture (Rendering/FarTiles.cs) to BC6H, the GPU's own format for colours
+// brighter than white: each block of 4 x 4 texels becomes 16 bytes - two colours at its ends, and for
+// each texel one of sixteen steps between them. It is done as the simplest of BC6H's kinds of block
+// (mode 11: one line of colours, its ends kept to 10 bits a channel), the line laid through the
+// block's colours where they spread the most.
+//
+// BC6H works on the bits of half floats taken as whole numbers - roughly the logarithm of the light -
+// so the line and the steps are worked out there too.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D picture;
+layout(set = 0, binding = 1, std430) writeonly buffer Blocks
+{
+    uvec4 blocks[];
+};
+
+layout(push_constant) uniform Compress
+{
+    ivec2 blocksAcross;  // blocks along x and along y
+} compress;
+
+// How far along the line each of the sixteen steps is, in 64ths (the BC6H weights for 4-bit steps).
+const float STEPS[16] = float[](0.0, 4.0, 9.0, 13.0, 17.0, 21.0, 26.0, 30.0, 34.0, 38.0, 43.0, 47.0, 51.0, 55.0, 60.0, 64.0);
+
+const float LARGEST = 31743.0;   // the bits of the largest half float, 65504
+
+vec3 asBits(vec3 colour)
+{
+    vec3 c = clamp(colour, vec3(0.0), vec3(65504.0));
+    return vec3(packHalf2x16(vec2(c.r, 0.0)) & 0xFFFFu, packHalf2x16(vec2(c.g, 0.0)) & 0xFFFFu, packHalf2x16(vec2(c.b, 0.0)) & 0xFFFFu);
+}
+
+// A channel's end as kept (10 bits), and what it stands for when the block is read back.
+uint keep(float bits)
+{
+    return uint(clamp(round((bits - 15.5) / 31.0), 0.0, 1023.0));
+}
+
+float readBack(uint kept)
+{
+    if (kept == 0u)
+    {
+        return 0.0;
+    }
+
+    if (kept == 1023u)
+    {
+        return LARGEST;
+    }
+
+    uint widened = ((kept << 16) + 0x8000u) >> 10;
+    return float((widened * 31u) >> 6);
+}
+
+void put(inout uvec4 block, inout uint at, uint value, uint count)
+{
+    for (uint n = 0u; n < count; n++)
+    {
+        block[at >> 5] |= ((value >> n) & 1u) << (at & 31u);
+        at++;
+    }
+}
+
+void main()
+{
+    ivec2 blockAt = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(blockAt, compress.blocksAcross)))
+    {
+        return;
+    }
+
+    vec3 texels[16];
+    vec3 mean = vec3(0.0);
+    for (int n = 0; n < 16; n++)
+    {
+        texels[n] = asBits(texelFetch(picture, blockAt * 4 + ivec2(n & 3, n >> 2), 0).rgb);
+        mean += texels[n];
+    }
+
+    mean /= 16.0;
+
+    // The way the colours spread the most: a few steps of power iteration on their spread.
+    vec3 spreadX = vec3(0.0), spreadY = vec3(0.0), spreadZ = vec3(0.0);
+    for (int n = 0; n < 16; n++)
+    {
+        vec3 d = texels[n] - mean;
+        spreadX += d * d.x;
+        spreadY += d * d.y;
+        spreadZ += d * d.z;
+    }
+
+    vec3 axis = vec3(1.0, 1.0, 1.0);
+    for (int k = 0; k < 6; k++)
+    {
+        vec3 next = spreadX * axis.x + spreadY * axis.y + spreadZ * axis.z;
+        float length_ = length(next);
+        axis = length_ > 1e-6 ? next / length_ : vec3(0.57735);
+    }
+
+    float low = 1e9, high = -1e9;
+    for (int n = 0; n < 16; n++)
+    {
+        float along = dot(texels[n] - mean, axis);
+        low = min(low, along);
+        high = max(high, along);
+    }
+
+    uvec3 first = uvec3(keep((mean + axis * low).r), keep((mean + axis * low).g), keep((mean + axis * low).b));
+    uvec3 last = uvec3(keep((mean + axis * high).r), keep((mean + axis * high).g), keep((mean + axis * high).b));
+    vec3 from = vec3(readBack(first.r), readBack(first.g), readBack(first.b));
+    vec3 to = vec3(readBack(last.r), readBack(last.g), readBack(last.b));
+
+    // Each texel: the step nearest it along the line.
+    uint steps[16];
+    vec3 line = to - from;
+    float lineSquared = max(dot(line, line), 1e-6);
+    for (int n = 0; n < 16; n++)
+    {
+        float t = clamp(dot(texels[n] - from, line) / lineSquared, 0.0, 1.0) * 64.0;
+        uint best = 0u;
+        float bestOff = 1e9;
+        for (uint s = 0u; s < 16u; s++)
+        {
+            float off = abs(STEPS[s] - t);
+            if (off < bestOff)
+            {
+                bestOff = off;
+                best = s;
+            }
+        }
+
+        steps[n] = best;
+    }
+
+    // The first texel's step is kept in three bits: its top bit must be 0, so the ends are swapped if it is not.
+    if (steps[0] >= 8u)
+    {
+        uvec3 swap = first;
+        first = last;
+        last = swap;
+        for (int n = 0; n < 16; n++)
+        {
+            steps[n] = 15u - steps[n];
+        }
+    }
+
+    uvec4 block = uvec4(0u);
+    uint at = 0u;
+    put(block, at, 3u, 5u);   // mode 11
+    put(block, at, first.r, 10u);
+    put(block, at, first.g, 10u);
+    put(block, at, first.b, 10u);
+    put(block, at, last.r, 10u);
+    put(block, at, last.g, 10u);
+    put(block, at, last.b, 10u);
+    put(block, at, steps[0], 3u);
+    for (int n = 1; n < 16; n++)
+    {
+        put(block, at, steps[n], 4u);
+    }
+
+    blocks[blockAt.y * compress.blocksAcross.x + blockAt.x] = block;
+}

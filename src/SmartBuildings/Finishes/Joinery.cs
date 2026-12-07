@@ -40,7 +40,7 @@ public static class Joinery
 
     /// <summary>The gap left round a door so that it can swing (m), and under it.</summary>
     private const float Clearance = 0.003f;
-    private const float UnderDoor = 0.005f;
+    private const float UnderDoor = 0.012f;   // (enough to swing over a carpet)
 
     /// <summary>How far an open door swings (radians): a little past square to the wall it is in.</summary>
     private const float FullyOpen = 1.66f;

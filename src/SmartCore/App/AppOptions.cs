@@ -68,6 +68,27 @@ internal sealed record AppOptions
     /// </summary>
     public string? EarthPath { get; init; }
 
+    /// <summary>The map: level ground for ever, or an endless land made from <see cref="Seed"/>.</summary>
+    public MapKind Map { get; init; } = MapKind.Flat;
+
+    /// <summary>The number a land is made from: the same number, the same land.</summary>
+    public int Seed { get; init; } = 1;
+
+    /// <summary>A file to draw the map to, from above, in place of starting the game; or null.</summary>
+    public string? WorldPicturePath { get; init; }
+
+    /// <summary>The side of the square of the map that is drawn (m).</summary>
+    public float WorldSpan { get; init; } = 24000f;
+
+    /// <summary>Draw the lawn in full detail far out, with no stand-ins: a reference for stills (slow).</summary>
+    public float FullDetail { get; init; }
+
+    /// <summary>Time each part of every frame on the GPU, and log the averages.</summary>
+    public bool Profile { get; init; }
+
+    /// <summary>Draw the far ground into kept pictures of it, tile by tile, with the lawn's own passes (on), or shade it from what covers it (off).</summary>
+    public bool FarTiles { get; init; } = true;
+
     /// <summary>State the road starts in.</summary>
     public RoadPreset RoadState { get; init; } = RoadPreset.Worn;
 
@@ -151,7 +172,8 @@ internal sealed record AppOptions
           --buildings <name>     {string.Join(", ", Neighbourhood.All.Select(n => n.Name))} (default Street)
           --no-buildings         Leave the buildings out
           --build                Start with the hammer in hand: build mode (B, or 1, takes it up and puts it away)
-          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush, 3 the spade, 4 the rake
+          --item <1-8>           Start with that slot of the hand in hand: 1 is the hammer, 2 the brush, 3 the spade, 4 the rake,
+                                 5 the flooring tool
           --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
                                  (default: drawn, except in a --screenshot that starts with nothing in hand)
           --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:
@@ -159,6 +181,15 @@ internal sealed record AppOptions
           --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
                                  (the ground as it has been dug, and what is carried, are kept beside it)
           --earth <file|sample>  Start from ground written to a file, or from a sample garden: a hole, heaps, a raked bed
+
+        World
+          --map <flat|biomes>    The map: level ground for ever (default), or an endless land of seas, rivers,
+                                 mountains and kinds of country made from a seed, each with its own grass and ground.
+                                 On the land there is no street or house, and the tools are not handed out yet
+          --seed <n>             The number a land is made from: the same number, the same land (default 1)
+          --world-picture <png>  Draw the map from above to a PNG and exit, without opening a window: the square
+                                 round where the camera would stand (--east, --south)
+          --world-span <m>       The side of that square (default 24000)
 
         Time
           --paused               Start with everything paused
@@ -177,12 +208,27 @@ internal sealed record AppOptions
 
         Capture
           --frames <n>           Exit after n rendered frames
-          --screenshot <png>     Save the last frame to a PNG, then exit (default 6 frames, 30 path traced)
+          --screenshot <png>     Save the last frame to a PNG, then exit (default 20 frames, 30 path traced)
+          --full-detail [m]      Draw every blade, strand, leaf and stone at full density out to so far (default 300 m), with no stand-in
+                                 colours: a reference to measure the far ground against. Slow - for stills with a narrow view
+          --profile              Time each part of every frame on the GPU and log the averages (every 300 frames, and at the end)
+          --no-far-tiles         Shade the far ground from what covers it instead of drawing it into kept pictures, tile by tile
 
           -h, --help             Show this help
         """;
 
-    private const int DefaultScreenshotFrames = 6;
+    private static MapKind ParseMap(string[] args, ref int index)
+    {
+        string name = CommandLine.Value(args, ref index);
+        return name.ToLowerInvariant() switch
+        {
+            "flat" or "plane" => MapKind.Flat,
+            "biomes" or "biome" or "seed" => MapKind.Biomes,
+            _ => throw new ArgumentException($"Unknown map '{name}': flat or biomes."),
+        };
+    }
+
+    private const int DefaultScreenshotFrames = 20;   // (enough for the ground swatches, made one a frame, to be ready)
     private const int DefaultPathTracedScreenshotFrames = 30;
 
     /// <returns>False if the app should not start; <paramref name="error"/> is null when help was requested.</returns>
@@ -308,6 +354,35 @@ internal sealed record AppOptions
                     case "--turn":
                         options = options with { TurnDegreesPerSecond = CommandLine.Float(args, ref i) };
                         break;
+                    case "--map":
+                        options = options with { Map = ParseMap(args, ref i) };
+                        break;
+                    case "--seed":
+                        options = options with { Seed = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--world-picture":
+                        options = options with { WorldPicturePath = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--world-span":
+                        options = options with { WorldSpan = CommandLine.Float(args, ref i) };
+                        break;
+                    case "--full-detail":
+                        // An optional reach in metres may follow.
+                        float reach = 300f;
+                        if (i + 1 < args.Length && float.TryParse(args[i + 1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float given))
+                        {
+                            reach = given;
+                            i++;
+                        }
+
+                        options = options with { FullDetail = reach };
+                        break;
+                    case "--profile":
+                        options = options with { Profile = true };
+                        break;
+                    case "--no-far-tiles":
+                        options = options with { FarTiles = false };
+                        break;
                     case "--frames":
                         options = options with { FrameLimit = CommandLine.Int(args, ref i) };
                         break;
@@ -331,6 +406,12 @@ internal sealed record AppOptions
         if (options.Width <= 0 || options.Height <= 0 || options.FrameLimit < 0 || options.AdvanceSeconds < 0)
         {
             error = "--width and --height must be positive; --frames and --advance must not be negative.";
+            return false;
+        }
+
+        if (options.WorldSpan is not (>= 1f and <= 1e6f))
+        {
+            error = "--world-span must be between 1 and 1000000 metres.";
             return false;
         }
 
@@ -397,4 +478,14 @@ internal sealed record AppOptions
             ?? throw new ArgumentException(
                 $"Unknown lawn '{value}'. Choose one of: {string.Join(", ", LawnPreset.All.Select(p => p.Name))}.");
     }
+}
+
+/// <summary>The maps a game can be played on.</summary>
+public enum MapKind
+{
+    /// <summary>Level ground for ever.</summary>
+    Flat,
+
+    /// <summary>An endless land made from a seed: seas, rivers, mountains, kinds of country.</summary>
+    Biomes,
 }

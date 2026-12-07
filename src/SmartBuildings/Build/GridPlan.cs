@@ -48,7 +48,11 @@ public enum WallOpening
 /// True for a cell of tiled roof, with its ceiling: it lies across the tops of walls as a slab
 /// does, but nothing stands on it. The cells of roof that touch are one roof, hipped all round.
 /// </param>
-public readonly record struct FloorPiece(float Height, bool Path, int TopPaint = -1, int UnderPaint = -1, bool Roof = false)
+/// <param name="Covering">
+/// What is laid on its top - a carpet (its number in <see cref="Finishes.FloorCovering.All"/>) - or -1 for nothing: the
+/// layer a floor is finished with, over whatever it is painted.
+/// </param>
+public readonly record struct FloorPiece(float Height, bool Path, int TopPaint = -1, int UnderPaint = -1, bool Roof = false, int Covering = -1)
 {
     /// <summary>True if another floor is the same slab, whatever either is painted with.</summary>
     public bool SameSlab(FloorPiece other) => Height == other.Height && Path == other.Path && Roof == other.Roof;
@@ -60,7 +64,10 @@ public readonly record struct FloorPiece(float Height, bool Path, int TopPaint =
 /// </summary>
 /// <param name="Rises">The side of its cell it climbs towards.</param>
 /// <param name="Quarter">Which quarter of the way up it is: 0 for the one that starts on the floor, 3 for the one that arrives at the level above.</param>
-public readonly record struct StairPiece(CellSide Rises, int Quarter, int TopPaint = -1, int UnderPaint = -1);
+/// <param name="TopPaint">What its treads and risers are painted with (its number in <see cref="Finishes.Paint.Colours"/>), or -1 for bare concrete.</param>
+/// <param name="UnderPaint">What it is painted with underneath and down its sides, or -1.</param>
+/// <param name="Covering">What is laid on its steps - a carpet (its number in <see cref="Finishes.FloorCovering.All"/>) - or -1 for nothing.</param>
+public readonly record struct StairPiece(CellSide Rises, int Quarter, int TopPaint = -1, int UnderPaint = -1, int Covering = -1);
 
 /// <summary>
 /// A piece of wall on the line along one side of a cell, from one corner of the grid to the next:
@@ -652,7 +659,7 @@ public sealed class GridPlan
         (int x, int z) = Outward(rises);
         if (stair.Quarter > 0 && _stairs.TryGetValue(cell with { X = cell.X - x, Z = cell.Z - z }, out StairPiece before))
         {
-            stair = stair with { TopPaint = before.TopPaint, UnderPaint = before.UnderPaint };
+            stair = stair with { TopPaint = before.TopPaint, UnderPaint = before.UnderPaint, Covering = before.Covering };
         }
 
         _stairs[cell] = stair;
@@ -663,8 +670,8 @@ public sealed class GridPlan
     }
 
     /// <summary>
-    /// Paints a flight of stairs - every piece of the flight a piece belongs to: its top (treads
-    /// and risers), or what is under and beside them.
+    /// Paints a piece of stair - the four steps in one square, and no more of the flight than
+    /// that: its top (treads and risers), or what is under and beside them.
     /// </summary>
     /// <returns>False if there is no stair there.</returns>
     public bool PaintStair(Cell cell, bool underside, int paint)
@@ -675,25 +682,56 @@ public sealed class GridPlan
         }
 
         paint = Math.Clamp(paint, -1, Finishes.Paint.Colours.Count - 1);
-        (int x, int z) = Outward(stair.Rises);
-        Cell first = cell with { X = cell.X - x * stair.Quarter, Z = cell.Z - z * stair.Quarter };
-        for (int quarter = 0; quarter < 4; quarter++)
-        {
-            Cell each = first with { X = first.X + x * quarter, Z = first.Z + z * quarter };
-            if (!_stairs.TryGetValue(each, out StairPiece piece) || piece.Rises != stair.Rises || piece.Quarter != quarter)
-            {
-                continue;
-            }
+        ChangeStair(cell, stair, underside ? stair with { UnderPaint = paint } : stair with { TopPaint = paint });
+        return true;
+    }
 
-            StairPiece painted = underside ? piece with { UnderPaint = paint } : piece with { TopPaint = paint };
-            if (painted != piece)
-            {
-                _stairs[each] = painted;
-                _changed.Add(ChunkOf(each));
-                Version++;
-            }
+    private void ChangeStair(Cell cell, StairPiece was, StairPiece now)
+    {
+        if (now != was)
+        {
+            _stairs[cell] = now;
+            _changed.Add(ChunkOf(cell));
+            Version++;
+        }
+    }
+
+    /// <summary>True if a covering can be laid on the floor of a cell: on the slab of a house, not on a path or a roof.</summary>
+    public bool CanCoverFloor(Cell cell) => _floors.TryGetValue(cell, out FloorPiece floor) && !floor.Path && !floor.Roof;
+
+    /// <summary>Lays a covering on the floor of a cell - one square of it - or with -1 takes up what is there.</summary>
+    /// <param name="covering">Its number in <see cref="Finishes.FloorCovering.All"/>, or -1 for none.</param>
+    /// <returns>False if there is no floor there that takes one.</returns>
+    public bool CoverFloor(Cell cell, int covering)
+    {
+        if (!CanCoverFloor(cell))
+        {
+            return false;
         }
 
+        FloorPiece floor = _floors[cell];
+        FloorPiece covered = floor with { Covering = Math.Clamp(covering, -1, Finishes.FloorCovering.All.Count - 1) };
+        if (covered != floor)
+        {
+            TouchFloor(cell);
+            _floors[cell] = covered;
+            TouchFloor(cell);
+            Version++;
+        }
+
+        return true;
+    }
+
+    /// <summary>Lays a covering on a piece of stair - the four steps in one square - or with -1 takes up what is there.</summary>
+    /// <returns>False if there is no stair there.</returns>
+    public bool CoverStair(Cell cell, int covering)
+    {
+        if (!_stairs.TryGetValue(cell, out StairPiece stair))
+        {
+            return false;
+        }
+
+        ChangeStair(cell, stair, stair with { Covering = Math.Clamp(covering, -1, Finishes.FloorCovering.All.Count - 1) });
         return true;
     }
 
@@ -1838,6 +1876,7 @@ public sealed class GridPlan
         float width = CellSize;
         Paint? top = floor.TopPaint >= 0 ? Paint.Colours[floor.TopPaint] : null;
         Paint? under = floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null;
+        FloorCovering? covering = FloorCovering.Numbered(floor.Covering);
         if (floor.Path && first.Level == 0)
         {
             return new Slab(corner, Vector2.UnitX, length, width, floor.Height, PathConcrete)
@@ -1865,6 +1904,10 @@ public sealed class GridPlan
             Base = LevelBase(first.Level),
             TopPaint = top,
             UnderPaint = under,
+
+            // (What is laid on it covers its cells and no more: not the part that reaches under the walls.)
+            Covering = covering,
+            CoveringInset = new Vector4(west, south, east, north),
         };
     }
 
@@ -1888,6 +1931,7 @@ public sealed class GridPlan
             Pour = 9001,
             TopPaint = stair.TopPaint >= 0 ? Paint.Colours[stair.TopPaint] : null,
             UnderPaint = stair.UnderPaint >= 0 ? Paint.Colours[stair.UnderPaint] : null,
+            Covering = FloorCovering.Numbered(stair.Covering),
         });
     }
 
@@ -1917,8 +1961,10 @@ public sealed class GridPlan
         CultureInfo plain = CultureInfo.InvariantCulture;
         foreach ((Cell cell, FloorPiece floor) in _floors.OrderBy(f => (f.Key.Z, f.Key.X)))
         {
-            bool more = cell.Level != 0 || floor.TopPaint >= 0 || floor.UnderPaint >= 0;
-            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Roof ? "roof" : floor.Path ? "path" : "slab")}{(more ? $" {cell.Level} {floor.TopPaint} {floor.UnderPaint}" : "")}"));
+            // (What is laid on it comes last, and only if anything is.)
+            bool more = cell.Level != 0 || floor.TopPaint >= 0 || floor.UnderPaint >= 0 || floor.Covering >= 0;
+            string laid = floor.Covering >= 0 ? $" {floor.Covering}" : "";
+            text.AppendLine(string.Create(plain, $"floor {cell.X} {cell.Z} {floor.Height} {(floor.Roof ? "roof" : floor.Path ? "path" : "slab")}{(more ? $" {cell.Level} {floor.TopPaint} {floor.UnderPaint}{laid}" : "")}"));
         }
 
         foreach (((Cell cell, CellSide side), WallPiece wall) in _walls.OrderBy(w => (w.Key.Cell.Z, w.Key.Cell.X, w.Key.Side)))
@@ -1933,7 +1979,9 @@ public sealed class GridPlan
 
         foreach ((Cell cell, StairPiece stair) in _stairs.OrderBy(s => (s.Key.Level, s.Key.Z, s.Key.X)))
         {
-            string paints = stair.TopPaint >= 0 || stair.UnderPaint >= 0 ? $" {stair.TopPaint} {stair.UnderPaint}" : "";
+            string paints = stair.TopPaint >= 0 || stair.UnderPaint >= 0 || stair.Covering >= 0
+                ? $" {stair.TopPaint} {stair.UnderPaint}{(stair.Covering >= 0 ? $" {stair.Covering}" : "")}"
+                : "";
             text.AppendLine(string.Create(plain, $"stair {cell.X} {cell.Z} {cell.Level} {stair.Rises} {stair.Quarter}{paints}"));
         }
 
@@ -1992,13 +2040,15 @@ public sealed class GridPlan
                     case "floor":
                         plan._floors[cell] = new FloorPiece(
                             float.Parse(words[3], plain), words[4] == "path", words.Length > 6 ? int.Parse(words[6], plain) : -1, words.Length > 7 ? int.Parse(words[7], plain) : -1,
-                            Roof: words[4] == "roof");
+                            Roof: words[4] == "roof",
+                            Covering: words.Length > 8 ? Math.Clamp(int.Parse(words[8], plain), -1, Finishes.FloorCovering.All.Count - 1) : -1);
                         break;
                     case "stair":
                         plan._stairs[cell] = new StairPiece(
                             Enum.Parse<CellSide>(words[4]), Math.Clamp(int.Parse(words[5], plain), 0, 3),
                             words.Length > 6 ? Math.Clamp(int.Parse(words[6], plain), -1, Finishes.Paint.Colours.Count - 1) : -1,
-                            words.Length > 7 ? Math.Clamp(int.Parse(words[7], plain), -1, Finishes.Paint.Colours.Count - 1) : -1);
+                            words.Length > 7 ? Math.Clamp(int.Parse(words[7], plain), -1, Finishes.Paint.Colours.Count - 1) : -1,
+                            words.Length > 8 ? Math.Clamp(int.Parse(words[8], plain), -1, Finishes.FloorCovering.All.Count - 1) : -1);
                         break;
                     case "wall":
                         int brick = Math.Clamp(int.Parse(words[4], plain), 0, Brickwork.Kinds.Count - 1);

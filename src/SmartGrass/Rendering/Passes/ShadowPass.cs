@@ -32,13 +32,28 @@ internal sealed unsafe class ShadowPass : IDisposable
     /// <summary>The set that goes with <see cref="SampleLayout"/>.</summary>
     public DescriptorSet SampleSet => _sampleSet;
 
+    /// <summary>The map's side in texels.</summary>
+    public uint MapSize { get; }
+
     /// <param name="solidShadeMap">The map of the shade of solid things, which is sampled together with the lawn's own.</param>
-    public ShadowPass(VulkanContext ctx, DescriptorSetLayout frameLayout, LawnResources lawn, GpuImage solidShadeMap)
+    /// <param name="mapSize">The map's side in texels.</param>
+    public ShadowPass(VulkanContext ctx, DescriptorSetLayout frameLayout, LawnResources lawn, GpuImage solidShadeMap, uint mapSize = SunShadow.MapSize)
     {
         _ctx = ctx;
+        MapSize = mapSize;
         Map = new GpuImage(
-            ctx, new Extent3D(SunShadow.MapSize, SunShadow.MapSize, 1), DepthFormat,
-            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit);
+            ctx, new Extent3D(mapSize, mapSize, 1), DepthFormat,
+            ImageUsageFlags.DepthStencilAttachmentBit | ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
+
+        // Until shadows are first drawn into it, it is read as all lit (a far tile's picture may be
+        // drawn with none, and still has it bound).
+        CommandBuffer cmd = ctx.BeginImmediate();
+        Map.Transition(cmd, ImageLayout.TransferDstOptimal);
+        ClearDepthStencilValue far = new(1f, 0);
+        ImageSubresourceRange all = new(ImageAspectFlags.DepthBit, 0, 1, 0, 1);
+        ctx.Vk.CmdClearDepthStencilImage(cmd, Map.Handle, ImageLayout.TransferDstOptimal, &far, 1, &all);
+        Map.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+        ctx.SubmitImmediate(cmd);
 
         _layout = PipelineFactory.CreateLayout(
             ctx, ShaderStageFlags.VertexBit, (uint)sizeof(LayerConstants), frameLayout, lawn.Layout);
@@ -59,17 +74,18 @@ internal sealed unsafe class ShadowPass : IDisposable
     }
 
     /// <param name="texelSize">Metres one texel of the map covers this frame.</param>
-    public void Record(CommandBuffer cmd, DescriptorSet frameSet, DescriptorSet lawnSet, GrassField field, float texelSize)
+    /// <param name="casters">The tiles that cast shadows, a run per group and level.</param>
+    public void Record(CommandBuffer cmd, DescriptorSet frameSet, DescriptorSet lawnSet, ReadOnlySpan<TileRun> casters, Fades fades, float texelSize, GpuTimer? timer = null)
     {
         Vk vk = _ctx.Vk;
         DescriptorSet* sets = stackalloc DescriptorSet[] { frameSet, lawnSet };
 
         Map.Transition(cmd, ImageLayout.DepthStencilAttachmentOptimal);
-        SceneTarget.Begin(vk, cmd, new Extent2D(SunShadow.MapSize, SunShadow.MapSize), color: null, Map, clear: true, keepDepth: true);
+        SceneTarget.Begin(vk, cmd, new Extent2D(MapSize, MapSize), color: null, Map, clear: true, keepDepth: true);
 
         vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 2, sets, 0, (uint*)null);
-        GrassLayer.DrawAll(vk, cmd, _layout, field.ShadowCasters, minWidth: texelSize);
+        GrassLayer.DrawAll(vk, cmd, _layout, casters, minWidth: texelSize, timer, timer is null ? "" : "shadow ", fades);
 
         SceneTarget.End(vk, cmd);
         Map.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);

@@ -27,6 +27,8 @@ const uint KIND_PAINT = 2u;     // painted timber, or the painted lining of a wa
 const uint KIND_METAL = 3u;     // bright metal: unit = its colour, bond = its shape
 const uint KIND_TILE = 4u;      // a roof tile or a capping tile: not a flat face but a shaped piece, drawn by tile.vert (tile_shape.glsl)
 
+const uint KIND_CARPET = 6u;    // carpet: unit.rgb = the colour of its yarn, pattern.w = 1 for its edge (carpet.glsl)
+
 const uint KIND_GLASS = 5u;     // window glass: unit.x = how much of it its dust covers; drawn by glass.frag, over what is behind it
 
 const int OPEN_AIR = 8;         // in origin.w: the face is out in the open air - the tiles of a roof, the lining under its eaves

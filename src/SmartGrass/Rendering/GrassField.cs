@@ -11,6 +11,59 @@ namespace SmartGrass.Rendering;
 internal readonly record struct TileRun(uint First, uint Count);
 
 /// <summary>
+/// Where the lists one far tile's picture is drawn from are: the tiles it sees and those that cast shadows
+/// into it, a run per group and level; the box round the shadow casters (empty if none); and whether it
+/// has shadows from a shadow map at all (not while the sun is down).
+/// </summary>
+internal readonly record struct FarTileLists(TileRun[] View, TileRun[] ShadowCasters, Vector3 ShadowBoundsMin, Vector3 ShadowBoundsMax, bool Shadows)
+{
+    /// <summary>About how many blades drawing them makes, once for the picture and once for its shadows: what they cost.</summary>
+    public long Instances()
+    {
+        long sum = 0;
+        foreach (GrassLayer layer in GrassLayer.All)
+        {
+            GrassLayer fading = layer.Fading(Fades.GrassToTheEnd);
+            for (int level = 0; level < GrassField.Levels; level++)
+            {
+                if (GrassField.LevelStart(level) >= fading.FadeEnd)
+                {
+                    continue;
+                }
+
+                int at = (int)layer.Group * GrassField.Levels + level;
+                sum += layer.Instances(level, View[at].Count) + layer.Instances(level, ShadowCasters[at].Count);
+            }
+        }
+
+        return sum;
+    }
+}
+
+/// <summary>
+/// The kinds of thing that grow or lie on the ground, as far as which tiles to draw them on goes:
+/// each has a list of its own, of the tiles where what covers the ground has any of it, so that a
+/// kind costs nothing where there is none.
+/// </summary>
+internal enum TileGroup
+{
+    /// <summary>Grass, the dead grass lying in it, and weeds: wherever there is lawn.</summary>
+    Lawn,
+
+    /// <summary>Fallen leaves.</summary>
+    Leaves,
+
+    /// <summary>Bark mulch.</summary>
+    Mulch,
+
+    /// <summary>Creeping groundcover.</summary>
+    Creepers,
+
+    /// <summary>Gravel and stones.</summary>
+    Stones,
+}
+
+/// <summary>
 /// Decides which parts of the lawn are drawn. The lawn is endless and exists only as a recipe
 /// (see <c>Shaders/include/plants.glsl</c>); the ground is cut into square tiles, and every frame
 /// this class lists the tiles the camera can see, sorted into levels of detail by distance, and
@@ -22,20 +75,33 @@ internal sealed class GrassField : IDisposable
     public const float TileSize = 0.4f;
 
     /// <summary>Number of levels of detail. Each has half the blades of the one before.</summary>
-    public const int Levels = 4;
+    public const int Levels = 8;
 
-    /// <summary>Distance from the camera (m) at which each level of detail ends. The last is where the lawn stops being drawn as blades.</summary>
-    private static readonly float[] LevelEnd = [4f, 8f, ThinningStart, DrawDistance];
+    /// <summary>The levels the lawn is drawn with near the camera; the rest are only for the far tiles' pictures (FarTiles).</summary>
+    public const int NearLevels = 4;
+
+    /// <summary>
+    /// Distance from the camera (m) at which each level of detail ends. The fourth is where the lawn
+    /// near the camera stops being drawn as blades; past it they are drawn only into the far tiles'
+    /// pictures, and the last ends where those do.
+    /// </summary>
+    private static readonly float[] LevelEnd = [4f, 8f, ThinningStart, DrawDistance, 40f, 80f, 160f, 320f];
+
+    /// <summary>From this level on, only one cell in two by two is drawn (GrassLayer.StrideAt): the same blades, a quarter as many.</summary>
+    private const int FirstSparseLevel = 7;
+
+    /// <summary>Only one cell in stride x stride is drawn at a level.</summary>
+    public static uint StrideAt(int level) => level >= FirstSparseLevel ? 2u : 1u;
 
     /// <summary>Distance from the camera (m) at which shadows start to fade, and at which there are none.</summary>
-    public const float ShadowFadeStart = 7f;
-    public const float ShadowEnd = 9f;
+    public const float ShadowFadeStart = DrawDistance - 2f;
+    public const float ShadowEnd = DrawDistance;
 
     /// <summary>Distance (m) at which the ground starts to take over the colour of the thinning blades.</summary>
-    public const float ThinningStart = 16f;
+    public const float ThinningStart = 12f;
 
     /// <summary>Distance (m) beyond which no blades are drawn.</summary>
-    public const float DrawDistance = 32f;
+    public const float DrawDistance = 20f;
 
     /// <summary>Distance from the camera (m) within which every blade is drawn, exactly as it is.</summary>
     private const float FullDetailDistance = 2.5f;
@@ -46,6 +112,9 @@ internal sealed class GrassField : IDisposable
     /// <summary>Tallest thing that grows on the lawn (m); bounds what a tile can contain.</summary>
     public const float MaxPlantHeight = 0.35f;
 
+    /// <summary>... and on land, where the grass may grow as long as <see cref="LawnCover.TallestGrass"/>.</summary>
+    private const float MaxPlantHeightOnLand = 0.5f;
+
     /// <summary>How far plants reach beyond the tile they are rooted in (m).</summary>
     private const float Overhang = 0.15f;
 
@@ -53,6 +122,21 @@ internal sealed class GrassField : IDisposable
     private const float MaxShadowLength = 2.5f;
 
     private const int Capacity = 32768;
+
+    /// <summary>
+    /// How far everything is drawn, and how many tiles there may be, when the lawn is drawn in full
+    /// detail: every blade, strand, leaf and stone at its full number out to this distance, with no
+    /// stand-in colours - a reference to measure the stand-ins against. Slow: for stills, with a
+    /// narrow view of the ground being measured.
+    /// </summary>
+    public const float FullDetailReach = 300f;
+
+    /// <summary>How far full detail reaches here (m).</summary>
+    private readonly float _fullReach;
+    private const int FullDetailCapacity = 1 << 20;
+
+    /// <summary>True if everything is drawn at full detail out to <see cref="FullDetailReach"/>.</summary>
+    public bool FullDetail { get; }
 
     /// <summary>One entry of the tile list. Mirrors <c>Tile</c> in <c>Shaders/include/layer.glsl</c>.</summary>
     [StructLayout(LayoutKind.Sequential)]
@@ -64,14 +148,32 @@ internal sealed class GrassField : IDisposable
         /// <summary>Share of its level's blade slots that are drawn.</summary>
         public float Keep;
 
-        public float Unused;
+        /// <summary>The ground under it, taken as flat: its height at the tile's corner (m), and its rise for a metre along x and along z.</summary>
+        public float Height;
+        public float SlopeX;
+        public float SlopeZ;
+
+        /// <summary>What covers the ground there, packed (Lawn/LawnLand.cs, LawnCover).</summary>
+        public PackedCover Cover;
     }
 
     private readonly GpuBuffer[] _buffers = new GpuBuffer[FrameLoop.SlotCount];
-    private readonly List<Tile>[] _view = new List<Tile>[Levels];
-    private readonly List<Tile>[] _shadow = new List<Tile>[Levels];
-    private readonly TileRun[] _viewRuns = new TileRun[Levels];
-    private readonly TileRun[] _shadowRuns = new TileRun[Levels];
+    /// <summary>How many lists of tiles there are: one for each <see cref="TileGroup"/>.</summary>
+    public const int Groups = 5;
+
+    /// <summary>How far from the camera each group is drawn (m): no further than the last of its kind fades out (GrassLayer).</summary>
+    private static readonly float[] GroupDistance = [DrawDistance, 22f, 10f, 18f, 20f];
+
+    /// <summary>... and in a far tile's picture, where the grass goes on as far as the picture does.</summary>
+    private static readonly float[] FarGroupDistance = [float.MaxValue, 22f, 10f, 18f, 20f];
+
+    private const int FarCapacity = 1 << 19;
+
+    // Each list is a group's tiles at one level of detail: list g * Levels + level.
+    private readonly List<Tile>[] _view = new List<Tile>[Groups * Levels];
+    private readonly List<Tile>[] _shadow = new List<Tile>[Groups * Levels];
+    private readonly TileRun[] _viewRuns = new TileRun[Groups * Levels];
+    private readonly TileRun[] _shadowRuns = new TileRun[Groups * Levels];
 
     /// <summary>Tiles in view, one run per level of detail.</summary>
     public ReadOnlySpan<TileRun> View => _viewRuns;
@@ -85,14 +187,18 @@ internal sealed class GrassField : IDisposable
     /// <inheritdoc cref="ShadowBoundsMin"/>
     public Vector3 ShadowBoundsMax { get; private set; }
 
-    public unsafe GrassField(VulkanContext ctx)
+    /// <param name="forFarTiles">True for the lists the far tiles' pictures are drawn from (<see cref="ListFarTile"/>), one after another in one buffer.</param>
+    public unsafe GrassField(VulkanContext ctx, bool fullDetail = false, float fullReach = FullDetailReach, bool forFarTiles = false)
     {
+        FullDetail = fullDetail;
+        _fullReach = fullReach;
+        int capacity = forFarTiles ? FarCapacity : fullDetail ? FullDetailCapacity : Capacity;
         for (int i = 0; i < _buffers.Length; i++)
         {
-            _buffers[i] = new GpuBuffer(ctx, (ulong)(Capacity * sizeof(Tile)), BufferUsageFlags.StorageBufferBit);
+            _buffers[i] = new GpuBuffer(ctx, (ulong)(capacity * sizeof(Tile)), BufferUsageFlags.StorageBufferBit);
         }
 
-        for (int i = 0; i < Levels; i++)
+        for (int i = 0; i < _view.Length; i++)
         {
             _view[i] = [];
             _shadow[i] = [];
@@ -114,9 +220,11 @@ internal sealed class GrassField : IDisposable
     /// <summary>Rebuilds the tile lists for a camera and writes them to the frame slot's buffer.</summary>
     /// <param name="toSun">Unit vector towards the sun; shadows are skipped when it is below the horizon.</param>
     /// <param name="paved">The strips of ground that are not lawn; tiles wholly on one are left out.</param>
+    /// <param name="land">The land the lawn grows on, or null for level lawn that is the same everywhere.</param>
+    /// <param name="flatCover">What covers level lawn (<see cref="LawnCover.Of"/>); with land, the land says.</param>
     public void Update(
         int frameSlot, Vector3 eye, in Matrix4x4 viewProjection, Vector3 toSun, ReadOnlySpan<PavedStrip> paved,
-        ReadOnlySpan<PavedPatch> patches = default)
+        ReadOnlySpan<PavedPatch> patches, ILawnLand? land, PackedCover flatCover)
     {
         foreach (List<Tile> list in _view) list.Clear();
         foreach (List<Tile> list in _shadow) list.Clear();
@@ -125,13 +233,15 @@ internal sealed class GrassField : IDisposable
         // A plant's shadow lands up to this far from it, on the side away from the sun.
         bool sunUp = toSun.Y > 0.02f;
         Vector2 awayFromSun = new Vector2(-toSun.X, -toSun.Z);
-        float shadowLength = sunUp ? Math.Min(MaxPlantHeight * awayFromSun.Length() / toSun.Y, MaxShadowLength) : 0f;
+        float tallest = land is null ? MaxPlantHeight : MaxPlantHeightOnLand;
+        float shadowLength = sunUp ? Math.Min(tallest * awayFromSun.Length() / toSun.Y, MaxShadowLength) : 0f;
         Vector2 shadowReach = awayFromSun.LengthSquared() > 1e-8f ? Vector2.Normalize(awayFromSun) * shadowLength : Vector2.Zero;
 
         Vector3 boundsMin = new(float.MaxValue);
         Vector3 boundsMax = new(float.MinValue);
 
-        int range = (int)MathF.Ceiling(DrawDistance / TileSize);
+        float reach = FullDetail ? _fullReach : DrawDistance;
+        int range = (int)MathF.Ceiling(reach / TileSize);
         int centreX = (int)MathF.Floor(eye.X / TileSize);
         int centreZ = (int)MathF.Floor(eye.Z / TileSize);
 
@@ -139,30 +249,51 @@ internal sealed class GrassField : IDisposable
         {
             for (int x = centreX - range; x <= centreX + range; x++)
             {
-                Vector3 min = new(x * TileSize - Overhang, 0f, z * TileSize - Overhang);
-                Vector3 max = new((x + 1) * TileSize + Overhang, MaxPlantHeight, (z + 1) * TileSize + Overhang);
-                float distance = Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, 0f, (z + 0.5f) * TileSize));
-                if (distance >= DrawDistance || IsPaved(paved, patches, new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
+                // Level lawn, or the ground under the tile, taken as flat; the tile's box reaches from
+                // its lowest corner to the tallest plant over its highest.
+                float flatAway = Vector2.Distance(new Vector2(eye.X, eye.Z), new Vector2((x + 0.5f) * TileSize, (z + 0.5f) * TileSize));
+                if (flatAway >= reach)
                 {
                     continue;
                 }
 
-                int level = LevelAt(distance);
-                Tile tile = new() { X = x, Z = z, Keep = KeepAt(distance, level) };
+                TileGround ground = new(0f, Vector2.Zero, flatCover, false);
+                if (land is not null && (!land.TryTile(x, z, out ground) || ground.Bare))
+                {
+                    continue;
+                }
+
+                float rise = TileSize * (MathF.Abs(ground.Slope.X) + MathF.Abs(ground.Slope.Y));
+                float middle = ground.Height + 0.5f * TileSize * (ground.Slope.X + ground.Slope.Y);
+                Vector3 min = new(x * TileSize - Overhang, middle - 0.5f * rise - Overhang * rise / TileSize, z * TileSize - Overhang);
+                Vector3 max = new((x + 1) * TileSize + Overhang, middle + 0.5f * rise + Overhang * rise / TileSize + tallest, (z + 1) * TileSize + Overhang);
+                float distance = Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, middle, (z + 0.5f) * TileSize));
+                if (distance >= reach || IsPaved(paved, patches, new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
+                {
+                    continue;
+                }
+
+                int level = FullDetail ? 0 : LevelAt(distance);
+                Tile tile = new()
+                {
+                    X = x, Z = z, Keep = FullDetail ? 1f : KeepAt(distance, level),
+                    Height = ground.Height, SlopeX = ground.Slope.X, SlopeZ = ground.Slope.Y,
+                    Cover = ground.Cover,
+                };
 
                 if (frustum.Sees(min, max))
                 {
-                    _view[level].Add(tile);
+                    AddTo(_view, tile, level, FullDetail ? 0f : distance);
                 }
 
                 // A tile casts a shadow into view if the box swept by its shadow is in view.
-                if (sunUp && distance < ShadowEnd + shadowLength)
+                if (sunUp && distance < (FullDetail ? reach : ShadowEnd + shadowLength))
                 {
                     Vector3 sweptMin = min + new Vector3(Math.Min(shadowReach.X, 0f), 0f, Math.Min(shadowReach.Y, 0f));
                     Vector3 sweptMax = max + new Vector3(Math.Max(shadowReach.X, 0f), 0f, Math.Max(shadowReach.Y, 0f));
                     if (frustum.Sees(sweptMin, sweptMax))
                     {
-                        _shadow[level].Add(tile);
+                        AddTo(_shadow, tile, level, FullDetail ? 0f : distance);
                         boundsMin = Vector3.Min(boundsMin, min);
                         boundsMax = Vector3.Max(boundsMax, max);
                     }
@@ -175,7 +306,120 @@ internal sealed class GrassField : IDisposable
         Upload(frameSlot);
     }
 
-    private static int LevelAt(float distance)
+    // ---- The far tiles' pictures ----
+
+    private int _farSlot = -1;
+    private int _farCount;
+
+    /// <summary>Starts this frame's lists for the far tiles' pictures: they follow one another in the frame slot's buffer.</summary>
+    public void BeginFarTiles(int frameSlot)
+    {
+        _farSlot = frameSlot;
+        _farCount = 0;
+    }
+
+    /// <summary>
+    /// Lists the tiles of lawn one far tile's picture is drawn from, after the lists already made this
+    /// frame, and returns where they are: every tile in a stretch of ground (the far tile and the strip
+    /// in front of it whose plants stand in front of its ground) that the picture's camera sees, at the
+    /// level of detail its distance from the camera calls for, with the grass and weeds going on to the
+    /// end; and every tile that casts a shadow into it. False if the buffer is full.
+    /// </summary>
+    /// <param name="detailScale">The share of its distance each tile counts as at, for its level of detail (FarTiles.DetailScale).</param>
+    public bool ListFarTile(
+        Vector3 eye, in Matrix4x4 viewProjection, float detailScale, Vector3 toSun, ILawnLand? land, PackedCover flatCover, Vector2 regionMin, Vector2 regionMax,
+        ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches, out FarTileLists lists)
+    {
+        foreach (List<Tile> list in _view) list.Clear();
+        foreach (List<Tile> list in _shadow) list.Clear();
+        var frustum = new Frustum(in viewProjection);
+
+        bool sunUp = toSun.Y > 0.02f;
+        Vector2 awayFromSun = new Vector2(-toSun.X, -toSun.Z);
+        float tallest = land is null ? MaxPlantHeight : MaxPlantHeightOnLand;
+        float shadowLength = sunUp ? Math.Min(tallest * awayFromSun.Length() / toSun.Y, MaxShadowLength) : 0f;
+        Vector2 shadowReach = awayFromSun.LengthSquared() > 1e-8f ? Vector2.Normalize(awayFromSun) * shadowLength : Vector2.Zero;
+
+        // Shadows from its own map all through, as the lawn near has them - while the sun is up.
+        bool shadows = sunUp;
+
+        // What casts a shadow into the stretch stands up to a shadow's length sunwards of it.
+        Vector2 castersMin = shadows ? Vector2.Min(regionMin, regionMin - shadowReach) : regionMin;
+        Vector2 castersMax = shadows ? Vector2.Max(regionMax, regionMax - shadowReach) : regionMax;
+        Vector3 boundsMin = new(float.MaxValue), boundsMax = new(float.MinValue);
+
+        int x0 = (int)MathF.Floor(castersMin.X / TileSize), x1 = (int)MathF.Floor(castersMax.X / TileSize);
+        int z0 = (int)MathF.Floor(castersMin.Y / TileSize), z1 = (int)MathF.Floor(castersMax.Y / TileSize);
+        for (int z = z0; z <= z1; z++)
+        {
+            for (int x = x0; x <= x1; x++)
+            {
+                TileGround ground = new(0f, Vector2.Zero, flatCover, false);
+                if (land is not null && (!land.TryTile(x, z, out ground) || ground.Bare))
+                {
+                    continue;
+                }
+
+                float rise = TileSize * (MathF.Abs(ground.Slope.X) + MathF.Abs(ground.Slope.Y));
+                float middle = ground.Height + 0.5f * TileSize * (ground.Slope.X + ground.Slope.Y);
+                Vector3 min = new(x * TileSize - Overhang, middle - 0.5f * rise - Overhang * rise / TileSize, z * TileSize - Overhang);
+                Vector3 max = new((x + 1) * TileSize + Overhang, middle + 0.5f * rise + Overhang * rise / TileSize + tallest, (z + 1) * TileSize + Overhang);
+                if (IsPaved(paved, patches, new Vector2(min.X, min.Z), new Vector2(max.X, max.Z)))
+                {
+                    continue;
+                }
+
+                // (As far as it looks on the screen: the picture's detail is the lawn near's at the same size of pixel.)
+                float distance = detailScale * Vector3.Distance(eye, new Vector3((x + 0.5f) * TileSize, middle, (z + 0.5f) * TileSize));
+                int level = LevelAt(distance);
+                Tile tile = new()
+                {
+                    X = x, Z = z, Keep = KeepAt(distance, level),
+                    Height = ground.Height, SlopeX = ground.Slope.X, SlopeZ = ground.Slope.Y,
+                    Cover = ground.Cover,
+                };
+
+                bool inStretch = max.X > regionMin.X && min.X < regionMax.X && max.Z > regionMin.Y && min.Z < regionMax.Y;
+                if (inStretch && frustum.Sees(min, max))
+                {
+                    AddTo(_view, tile, level, distance, FarGroupDistance);
+                }
+
+                if (shadows)
+                {
+                    Vector3 sweptMin = min + new Vector3(Math.Min(shadowReach.X, 0f), 0f, Math.Min(shadowReach.Y, 0f));
+                    Vector3 sweptMax = max + new Vector3(Math.Max(shadowReach.X, 0f), 0f, Math.Max(shadowReach.Y, 0f));
+                    bool shadesStretch = sweptMax.X > regionMin.X && sweptMin.X < regionMax.X && sweptMax.Z > regionMin.Y && sweptMin.Z < regionMax.Y;
+                    if (shadesStretch && frustum.Sees(sweptMin, sweptMax))
+                    {
+                        AddTo(_shadow, tile, level, distance, FarGroupDistance);
+                        boundsMin = Vector3.Min(boundsMin, min);
+                        boundsMax = Vector3.Max(boundsMax, max);
+                    }
+                }
+            }
+        }
+
+        var viewRuns = new TileRun[Groups * Levels];
+        var shadowRuns = new TileRun[Groups * Levels];
+        Span<Tile> tiles = MemoryMarshal.Cast<byte, Tile>(_buffers[_farSlot].Bytes);
+        int needed = 0;
+        foreach (List<Tile> list in _view) needed += list.Count;
+        foreach (List<Tile> list in _shadow) needed += list.Count;
+        if (_farCount + needed > tiles.Length)
+        {
+            lists = default;
+            return false;
+        }
+
+        _farCount = Write(tiles, _farCount, _view, viewRuns);
+        _farCount = Write(tiles, _farCount, _shadow, shadowRuns);
+        lists = new FarTileLists(viewRuns, shadowRuns, boundsMin, boundsMax, shadows);
+        return true;
+    }
+
+    /// <summary>The level of detail a tile this far from the camera (m) is drawn at.</summary>
+    public static int LevelAt(float distance)
     {
         int level = 0;
         while (level < Levels - 1 && distance >= LevelEnd[level])
@@ -209,19 +453,46 @@ internal sealed class GrassField : IDisposable
         Write(tiles, count, _shadow, _shadowRuns);
     }
 
-    private static int Write(Span<Tile> tiles, int count, List<Tile>[] levels, TileRun[] runs)
+    private static int Write(Span<Tile> tiles, int count, List<Tile>[] lists, TileRun[] runs)
     {
         for (int level = 0; level < Levels; level++)
         {
-            List<Tile> list = levels[level];
-            int fitting = Math.Min(list.Count, tiles.Length - count);
-            CollectionsMarshal.AsSpan(list)[..fitting].CopyTo(tiles[count..]);
-            runs[level] = new TileRun((uint)count, (uint)fitting);
-            count += fitting;
+            for (int group = 0; group < Groups; group++)
+            {
+                List<Tile> list = lists[group * Levels + level];
+                int fitting = Math.Min(list.Count, tiles.Length - count);
+                CollectionsMarshal.AsSpan(list)[..fitting].CopyTo(tiles[count..]);
+                runs[group * Levels + level] = new TileRun((uint)count, (uint)fitting);
+                count += fitting;
+            }
         }
 
         return count;
     }
+
+    /// <summary>Puts a tile on the list of every group that has something on it, and is drawn as far.</summary>
+    private static void AddTo(List<Tile>[] lists, in Tile tile, int level, float distance, float[]? groupDistance = null)
+    {
+        groupDistance ??= GroupDistance;
+        for (int group = 0; group < Groups; group++)
+        {
+            if (distance < groupDistance[group] && Holds((TileGroup)group, tile.Cover))
+            {
+                lists[group * Levels + level].Add(tile);
+            }
+        }
+    }
+
+    /// <summary>True if what covers a tile's ground has anything of a group.</summary>
+    private static bool Holds(TileGroup group, in PackedCover cover) => group switch
+    {
+        TileGroup.Lawn => LawnCover.Get(cover, LawnCover.GrassCover) != 0 || LawnCover.Get(cover, LawnCover.GrassPatchiness) != 0
+            || LawnCover.Get(cover, LawnCover.Tussocks) != 0 || LawnCover.Get(cover, LawnCover.Thatch) != 0 || LawnCover.Get(cover, LawnCover.Weeds) != 0,
+        TileGroup.Leaves => LawnCover.Get(cover, LawnCover.Leaves) != 0,
+        TileGroup.Mulch => LawnCover.Get(cover, LawnCover.Mulch) != 0,
+        TileGroup.Creepers => LawnCover.Get(cover, LawnCover.Creepers) != 0,
+        _ => LawnCover.Get(cover, LawnCover.Gravel) != 0 || LawnCover.Get(cover, LawnCover.Stones) != 0,
+    };
 
     /// <summary>True if a whole rectangle of ground lies on one of the strips or one of the patches.</summary>
     private static bool IsPaved(ReadOnlySpan<PavedStrip> paved, ReadOnlySpan<PavedPatch> patches, Vector2 min, Vector2 max)

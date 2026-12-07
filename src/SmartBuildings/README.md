@@ -15,6 +15,8 @@ casts shadows on everything else and stops whoever walks into it.
 | ![The build wheel](../../docs/buildings/images/build-wheel.jpg) **The build wheel: hold the key, push the mouse to a piece, let go** | ![The wheel of bricks](../../docs/buildings/images/brick-wheel.jpg) **Brickwork is one thing on the build wheel, and opens a wheel of its own** |
 | ![A fitted room](../../docs/buildings/images/fitted-room.jpg) **Fitted out: doors in their frames, a pair of them, skirtings, walls lined and painted** | ![Both faces of a door](../../docs/buildings/images/door-faces.jpg) **A door's two faces: bolection mouldings outside, sunk panels inside** |
 | ![The wheel of openings](../../docs/buildings/images/openings-wheel.jpg) **Openings have a wheel of their own on the build wheel** | ![The wheel of paints](../../docs/buildings/images/paint-wheel.jpg) **The brush, and its wheel of paints** |
+| ![A carpeted room](../../docs/buildings/images/carpet-room.jpg) **A room carpeted: lighter and darker where the pile leans one way or another** | ![The pile](../../docs/buildings/images/carpet-pile.jpg) **The pile from a hand's breadth away** |
+| ![Carpet on stairs](../../docs/buildings/images/carpet-stairs.jpg) **Stairs take carpet a square at a time - here a different one on each** | ![The wheel of carpets](../../docs/buildings/images/carpet-wheel.jpg) **The flooring tool, and its wheel of carpets** |
 
 ![Kinds of brick](../../docs/buildings/images/kinds.jpg)
 **Kinds of brick: buff, red, brown, cream, blue engineering, and red laid with burnt headers**
@@ -116,6 +118,13 @@ casts shadows on everything else and stops whoever walks into it.
   boards: flat boxes, with the mouldings - a bolection standing proud, a sunk panel, a rounded
   edge - worked out per pixel as relief, like the bricks' joints, and every piece can be painted
   another colour with the brush.
+- **Floors take a layer.** A floor is finished with something laid on it, a square at a time: one
+  cell of a slab, or the four steps of a stair in one cell. Carpet so far - a short cut pile, every
+  tuft a soft bundle of fibres leaning the way it was last brushed, so that a plain carpet is
+  lighter here and darker there - in colours of its own, not the paints'. It lies 9 mm thick on
+  the concrete, wraps over each tread and down each riser of a stair, and shows its edge where it
+  stops. Other layers - a varnish, boards, tiles - are other kinds of the same thing
+  (`Finishes/FloorCovering.cs`).
 - **Lit from outside.** Buildings have no sun or sky of their own; cloud shadows cross them.
 - **Tuned against photographs.** Colours, joints and the spread from brick to brick were set by
   measuring renders against photos of a real brick wall with `tools/compare_wall.py`, and the face
@@ -220,6 +229,7 @@ The brick itself is in four files under `Shaders/include`:
 | `brick_face.glsl` | The face of one brick as relief: skin, wire lines, cracks, pits, specks |
 | `mortar.glsl` | The joint: how far the mortar is set back, its sand, the shadow of the brick's edge |
 | `brickwork.glsl` | The brick as a whole - colour, where it was laid, its outline - and the putting together, near and far |
+| `carpet.glsl` | Carpet: the tops of the tufts as they lie over one another, the strands and fibres along their lean, which way the pile leans from place to place and how that lightens and darkens it |
 | `painted.glsl` | Paint and bright metal: the shape worked into a face - a door's panels and mouldings, an architrave, a skirting, a wall's flat lining - as height, from which follow its lean, its hollows and the shade of one moulding on the next; the marks of brush and roller; a handle's plate and lever |
 
 Concrete is one more file, `concrete_slab.glsl`, which divides a face into its slabs and hands
@@ -341,7 +351,13 @@ Three things, each knowing nothing of the others' insides:
   swings over half a second, its chunk made again each frame of that.
 - **`PaintBrush`** is the second item: it finds what is looked at (`GridPlan.LookAt`,
   `FloorLookedAt`), says what it is - a door, its frame, a window, a skirting, a cornice, a lined wall, the top of
-  a slab, a ceiling, a flight of stairs (its steps, or what is under and beside them), bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number.
+  a slab, a ceiling, a piece of stair (its steps, or what is under and beside them: the four steps in one cell, not the whole flight), bare brick - and changes its paint in the plan. Paints are a list (`Finishes/Paint.cs`), kept in the plan by number. What is carpeted it leaves alone.
+- **`Flooring`** is the item that lays what a floor is finished with: it finds the square of floor or
+  of stair looked down on (`FloorLookedAt`, `StairLookedAt`) and lays the covering on the tool there
+  (`GridPlan.CoverFloor`, `CoverStair`), or takes up what is there. Coverings are a list of their own
+  (`Finishes/FloorCovering.cs`), kept in the plan by number, last on a floor's or a stair's line; a
+  row of floor is cut into slabs where its covering changes, and a covered slab or stair has the
+  faces of its covering besides its own (`Structure/Slab.cs`, `Steps.cs`).
 - **`Hammer`** is the item that builds (`SmartEngine/Items`): in the hand's first slot, and build
   mode for as long as it is in hand. Build mode takes its orders as a `HandInput`, as every item
   does, so it does not care which keys they came from; `HandKeys` tells it what to call them.

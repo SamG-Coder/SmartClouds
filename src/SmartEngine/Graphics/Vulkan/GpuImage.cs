@@ -28,10 +28,18 @@ public sealed unsafe class GpuImage : IDisposable
     /// <summary>Layout the image will be in once the commands recorded so far have executed.</summary>
     public ImageLayout Layout { get; private set; } = ImageLayout.Undefined;
 
+    /// <summary>How many mip levels it has (each half the size of the one before), and how many layers.</summary>
+    public uint MipLevels { get; }
+    public uint Layers { get; }
+
+    /// <param name="mipLevels">Mip levels; 1 for none.</param>
+    /// <param name="layers">Layers: more than 1 makes it an array of 2D images, viewed as one.</param>
     public GpuImage(
         VulkanContext ctx, Extent3D extent, Format format, ImageUsageFlags usage,
-        SampleCountFlags samples = SampleCountFlags.Count1Bit)
+        SampleCountFlags samples = SampleCountFlags.Count1Bit, uint mipLevels = 1, uint layers = 1)
     {
+        MipLevels = mipLevels;
+        Layers = layers;
         _ctx = ctx;
         Extent = extent;
         Format = format;
@@ -46,8 +54,8 @@ public sealed unsafe class GpuImage : IDisposable
             ImageType = volume ? ImageType.Type3D : ImageType.Type2D,
             Format = format,
             Extent = extent,
-            MipLevels = 1,
-            ArrayLayers = 1,
+            MipLevels = mipLevels,
+            ArrayLayers = layers,
             Samples = samples,
             Tiling = ImageTiling.Optimal,
             Usage = usage,
@@ -70,11 +78,43 @@ public sealed unsafe class GpuImage : IDisposable
         {
             SType = StructureType.ImageViewCreateInfo,
             Image = _handle,
-            ViewType = volume ? ImageViewType.Type3D : ImageViewType.Type2D,
+            ViewType = volume ? ImageViewType.Type3D : layers > 1 ? ImageViewType.Type2DArray : ImageViewType.Type2D,
             Format = format,
-            SubresourceRange = new ImageSubresourceRange(Aspect, 0, 1, 0, 1),
+            SubresourceRange = new ImageSubresourceRange(Aspect, 0, mipLevels, 0, layers),
         };
         vk.CreateImageView(ctx.Device, &viewInfo, null, out _view).Check();
+    }
+
+    /// <summary>Says what layout the whole image is in, after barriers recorded by hand (mip by mip).</summary>
+    public void AssumeLayout(ImageLayout layout) => Layout = layout;
+
+    /// <summary>
+    /// Fills mip levels 1 and on of every layer from level 0, each from the one before, halving it
+    /// with a linear filter. Leaves the whole image ready to be sampled.
+    /// </summary>
+    public void GenerateMips(CommandBuffer cmd)
+    {
+        Vk vk = _ctx.Vk;
+        Transition(cmd, ImageLayout.TransferDstOptimal);
+        int width = (int)Extent.Width, height = (int)Extent.Height;
+        for (uint level = 1; level < MipLevels; level++)
+        {
+            ImageBarrier.Transition(vk, cmd, _handle, ImageLayout.TransferDstOptimal, ImageLayout.TransferSrcOptimal, Aspect, 1, Layers, level - 1);
+            int nextWidth = Math.Max(width / 2, 1), nextHeight = Math.Max(height / 2, 1);
+            ImageBlit blit = new()
+            {
+                SrcSubresource = new ImageSubresourceLayers(Aspect, level - 1, 0, Layers),
+                DstSubresource = new ImageSubresourceLayers(Aspect, level, 0, Layers),
+            };
+            blit.SrcOffsets[1] = new Offset3D(width, height, 1);
+            blit.DstOffsets[1] = new Offset3D(nextWidth, nextHeight, 1);
+            vk.CmdBlitImage(cmd, _handle, ImageLayout.TransferSrcOptimal, _handle, ImageLayout.TransferDstOptimal, 1, &blit, Filter.Linear);
+            ImageBarrier.Transition(vk, cmd, _handle, ImageLayout.TransferSrcOptimal, ImageLayout.ShaderReadOnlyOptimal, Aspect, 1, Layers, level - 1);
+            (width, height) = (nextWidth, nextHeight);
+        }
+
+        ImageBarrier.Transition(vk, cmd, _handle, ImageLayout.TransferDstOptimal, ImageLayout.ShaderReadOnlyOptimal, Aspect, 1, Layers, MipLevels - 1);
+        Layout = ImageLayout.ShaderReadOnlyOptimal;
     }
 
     /// <summary>Records a transition to <paramref name="layout"/> if the image is not already in it.</summary>
@@ -85,7 +125,7 @@ public sealed unsafe class GpuImage : IDisposable
             return;
         }
 
-        ImageBarrier.Transition(_ctx.Vk, cmd, _handle, Layout, layout, Aspect);
+        ImageBarrier.Transition(_ctx.Vk, cmd, _handle, Layout, layout, Aspect, MipLevels, Layers);
         Layout = layout;
     }
 

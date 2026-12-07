@@ -20,6 +20,9 @@ internal enum MaterialKind : uint
 
     /// <summary>Window glass (<see cref="Finishes.Glass"/>).</summary>
     Glass = 5,
+
+    /// <summary>Carpet (<see cref="Finishes.Carpet"/>).</summary>
+    Carpet = 6,
 }
 
 /// <summary>Which side of its units a face shows.</summary>

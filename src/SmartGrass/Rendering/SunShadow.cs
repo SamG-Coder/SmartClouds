@@ -23,11 +23,12 @@ internal static class SunShadow
     /// <param name="boundsMax">Opposite corner; if it is below <paramref name="boundsMin"/> there are no casters.</param>
     /// <param name="texelSize">Metres one texel of the map covers.</param>
     /// <returns>World to the shadow map's clip space.</returns>
-    public static Matrix4x4 Fit(Vector3 toSun, Vector3 boundsMin, Vector3 boundsMax, out float texelSize)
+    /// <param name="mapSize">The map's side in texels.</param>
+    public static Matrix4x4 Fit(Vector3 toSun, Vector3 boundsMin, Vector3 boundsMax, out float texelSize, uint mapSize = MapSize)
     {
         if (boundsMin.X > boundsMax.X || toSun.Y <= 0f)
         {
-            texelSize = SizeStep / MapSize;
+            texelSize = SizeStep / mapSize;
             return Matrix4x4.Identity;
         }
 
@@ -52,7 +53,7 @@ internal static class SunShadow
         // A square whose size and position only take values on a grid: as the camera moves, the
         // map shifts by whole texels, so the shadows' edges do not crawl.
         float size = MathF.Ceiling(MathF.Max(max.X - min.X, max.Y - min.Y) / SizeStep) * SizeStep;
-        texelSize = size / MapSize;
+        texelSize = size / mapSize;
         float left = MathF.Floor(min.X / texelSize) * texelSize;
         float bottom = MathF.Floor(min.Y / texelSize) * texelSize;
 

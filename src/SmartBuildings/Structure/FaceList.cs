@@ -143,6 +143,35 @@ internal sealed class FaceList(MaterialTable materials)
         });
     }
 
+    /// <summary>
+    /// Adds one face of a floor covering (<see cref="Finishes.FloorCovering"/>): its top, or the edge
+    /// where it stops and its thickness shows.
+    /// </summary>
+    /// <param name="pattern">Where the lower left corner lies on the floor (m): a covering is one surface however many faces it is cut into.</param>
+    /// <param name="edge">True for an edge, false for the top.</param>
+    public void AddCovering(
+        Finishes.FloorCovering covering, Vector3 origin, Vector3 along, float width, Vector3 up, float height, Vector2 pattern, bool edge = false)
+    {
+        if (width < Smallest || height < Smallest)
+        {
+            return;
+        }
+
+        (MaterialKind kind, uint index) = materials.Find(covering);
+        _faces.Add(new Face
+        {
+            Origin = new Vector4(origin, 0f),
+            Along = new Vector4(along, width),
+            Up = new Vector4(up, height),
+            Pattern = new Vector4(pattern, 1f, edge ? 1f : 0f),
+            Unit = new Vector4(covering.Swatch, covering.Thickness),
+            Kind = (uint)kind,
+            Material = index,
+            Seed = _seed,
+            Bond = 0u,
+        });
+    }
+
     /// <summary>Adds one face.</summary>
     /// <param name="laying">Which side of its units the face shows.</param>
     /// <param name="origin">Its lower left corner as seen from outside (world, m).</param>

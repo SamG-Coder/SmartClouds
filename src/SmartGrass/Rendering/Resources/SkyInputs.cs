@@ -4,7 +4,7 @@ using SmartEngine.Graphics.Vulkan;
 namespace SmartGrass.Rendering.Resources;
 
 /// <summary>
-/// Descriptor set 3 of the shaders that light the lawn: the three pictures of the sky it is
+/// Descriptor set 3 of the shaders that light the lawn: the four pictures of the sky it is
 /// handed (see <see cref="SkyOverLawn"/> and <c>Shaders/include/daylight.glsl</c>).
 /// </summary>
 internal sealed unsafe class SkyInputs : IDisposable
@@ -19,7 +19,7 @@ internal sealed unsafe class SkyInputs : IDisposable
         _ctx = ctx;
 
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
-        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled);
+        Layout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled, sampled);
         Set = Descriptors.Allocate(ctx, Layout);
         Update(in sky);
     }
@@ -30,6 +30,7 @@ internal sealed unsafe class SkyInputs : IDisposable
         Descriptors.WriteSampledImage(_ctx, Set, 0, sky.Image, _ctx.Samplers.LinearClamp);
         Descriptors.WriteSampledImage(_ctx, Set, 1, sky.SunOnGround, _ctx.Samplers.LinearClamp);
         Descriptors.WriteSampledImage(_ctx, Set, 2, sky.SkyOnGround, _ctx.Samplers.LinearClamp);
+        Descriptors.WriteSampledImage(_ctx, Set, 3, sky.ClearSky, _ctx.Samplers.LinearRepeatUClampV);
     }
 
     public void Dispose() => _ctx.Vk.DestroyDescriptorSetLayout(_ctx.Device, Layout, null);

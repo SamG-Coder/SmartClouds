@@ -77,6 +77,13 @@ public sealed unsafe class CloudSky : IDisposable
     /// </summary>
     public GpuImage Image { get; private set; }
 
+    /// <summary>
+    /// The sky without its clouds: radiance by direction, as a table (heading across, elevation down;
+    /// Shaders/include/sky_view.glsl). What far land fades into, through the air - the clouds are
+    /// behind it. Ready when <see cref="Image"/> is.
+    /// </summary>
+    public GpuImage ClearSky => _skyViewPass.Lut;
+
     /// <summary>The light reaching the ground. Ready when <see cref="Image"/> is.</summary>
     public GroundLight GroundLight =>
         new(_groundLightPass.Sun, _groundLightPass.Sky, _groundLightCentre, GroundLightPass.AreaSize);

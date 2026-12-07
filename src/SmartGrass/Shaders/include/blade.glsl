@@ -27,6 +27,7 @@ struct Blade
     float gloss;      // 0 = matt, 1 = waxy
     float glow;       // share of the light falling on its back that shines through
     float canopy;     // height (m) of the plants around it: below that, part of the sky is hidden
+    float ground;     // height (m) of the ground it grows out of or lies on
 };
 
 // A point on a blade's centre line and the ribbon's orientation there.

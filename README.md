@@ -14,7 +14,7 @@ by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from five modules that know nothing of each other:
+One application, `SmartCore`, built from six modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
@@ -24,6 +24,7 @@ One application, `SmartCore`, built from five modules that know nothing of each 
 | **Smart Buildings** | Walls, piers, slabs and the houses made of them, set out in whole bricks; every brick and joint worked out where it lies. What it builds is solid: it stops the camera and casts shadows | [src/SmartBuildings](src/SmartBuildings/README.md) |
 
 | **Smart Earth** | Ground that can be worked: dug with a spade, heaped up, raked. Topsoil and the gravelly earth under it, every clod and stone a lump of its own; the lawn gives way where it has been | [src/SmartEarth](src/SmartEarth/README.md) |
+| **Smart World** | The maps a game is played on: level ground for ever, or an endless land made from a seed - seas, mountains, rivers that run down to the sea, kinds of country from ice cap to jungle - with the ground every 5 cm. Walked on with `--map biomes`, each biome with its own grass and bare ground | [src/SmartWorld](src/SmartWorld/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -58,6 +59,7 @@ Every image here is an unedited screenshot from the application (1600x900).
 | ![The street](docs/road/images/street.jpg) **A worn street** | ![Footpath](docs/road/images/footpath.jpg) **Footpath and brick edging** |
 | ![A brick wall](docs/buildings/images/corner.jpg) **Brick walls, bonded round the corner** | ![One brick](docs/buildings/images/one-brick.jpg) **One brick and its joints** |
 | ![A garden](docs/earth/images/garden.jpg) **Heaps, a hole and a raked bed** | ![A heap](docs/earth/images/heap.jpg) **A heap of topsoil** |
+| ![A land](docs/world/images/world-far.jpg) **A land made from a seed, 24 km of it** | ![Rivers](docs/world/images/world-near.jpg) **4 km of the same: streams run together and reach the sea** |
 
 More of the sky in the [Smart Clouds README](src/SmartClouds/README.md), more of the lawn in the
 [Smart Grass README](src/SmartGrass/README.md), more of the street in the
@@ -95,6 +97,8 @@ SmartCore --south -12.2 --east -6 --yaw 90 --road tired             # standing o
 SmartCore --buildings yard --time 15 --east -2.6 --south -1.2 --yaw 40   # a step from a brick wall in afternoon sun
 SmartCore --build --plan my-house.plan                               # the hammer in hand: build mode; what is built is kept in the file
 SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, saved to a file
+SmartCore --map biomes --seed 7                                     # walk a land made from a seed: hills, rivers, each biome's ground
+SmartCore --map biomes --seed 7 --world-picture map.png            # the same land drawn from above (no window)
 ```
 
 ### Controls
@@ -108,7 +112,8 @@ SmartCore --time 18.3 --yaw 255 --paused --screenshot evening.png  # a still, sa
 | `1` - `8` | The hand's eight slots: a number takes its slot in hand, or puts it away again. On foot the mouse wheel goes through them. Slot 1 holds the hammer |
 | `B`, or `1` | The hammer: build mode, in the first person. Look where a piece should go and it shows there, see-through, on the grid; left click puts it down and right click takes one up - hold either and look along to lay or lift a row. A wall goes on the nearest line of the grid; two doors, or two windows, side by side are one opening twice as wide. The houses that are there to begin with are made of the same pieces, on the same grid, and can be altered. Looking up from inside, a floor goes across the tops of the walls: a roof, and the floor of the next storey - where it has a wall to rest on or a slab to join. Stairs start on a slab; look where the flight ends for the next piece. A roof goes over what is looked at, on the tops of its walls: the cells of roof that touch become one tiled roof, hipped all round. What something else rests on cannot be taken away, and says so |
 | Hold `Tab` | The build wheel, with the hammer in hand: push the mouse towards a choice and let go - floor, path, stairs, roof, wall, low wall, pier, and three that open a wheel of their own: *Openings* (door, doorway, window), *Finishes* (wallpaper - a wall lined and painted - skirting along its foot and cornice along its top) and *Brickwork* (the kinds of brick). A tap of `Tab` leaves the wheel up to be clicked on; right click goes back |
-| `2` | The brush: left click paints the door, its frame, the window, the skirting, the cornice, the lined wall, the slab, the ceiling or the stairs looked at; right click takes the colour looked at onto the brush; hold `Tab` for the wheel of paints |
+| `2` | The brush: left click paints the door, its frame, the window, the skirting, the cornice, the lined wall, the slab, the ceiling or the stairs looked at (stairs a square at a time: the four steps in one cell); right click takes the colour looked at onto the brush; hold `Tab` for the wheel of paints |
+| `5` | The flooring tool: left click lays carpet on the square looked at - one cell of a floor, or the four steps of a stair in one cell - and right click takes it up; hold either and look along to go on from square to square. Hold `Tab` for the wheel of carpets, which has its own colours; `R` takes the carpet looked at onto the tool |
 | `3` | The spade: left click digs a spadeful out of the ground looked at - the earth goes into the pack, topsoil first and under it gravel - and right click tips a spadeful back out; hold either to go on. `R` changes which earth is tipped. Nothing is dug from under a road, a path or a slab |
 | `4` | The rake: hold left click and it rakes where you look - lawn comes off and leaves the earth bare, heaps are pulled level; hold right click to rake wide |
 | `I` | The pack: 24 places besides the hand's eight. Click picks a thing up and click puts it down; earth of one kind runs together into stacks of up to 120 litres, `Shift` + click takes half. A stack of earth put in a slot of the hand is tipped out with left click |
@@ -181,7 +186,7 @@ SmartCore/
 ├─ tools/                        compare_reference.py (sky), compare_grass.py (lawn), compare_road.py (road) and
 │                                compare_wall.py (brick walls): render against photo; make_ui_font.py bakes the
 │                                user interface's font
-├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/, docs/earth/images/
+├─ docs/images/, docs/grass/images/, docs/road/images/, docs/buildings/images/, docs/earth/images/, docs/world/images/
 │                                Screenshots used in the READMEs
 ├─ artifacts/                    All build output (bin, obj, publish) - not checked in
 └─ src/
@@ -198,7 +203,9 @@ SmartCore/
    │                             and joinery, Build/ the tools for building by hand
    ├─ SmartEarth/                The earth module - EarthRenderer.cs is its front door, Ground/ the ground as it
    │                             has been worked, Tools/ the spade, the rake and earth that is carried
-   └─ SmartEngine/               What all six are built on. Knows nothing about clouds, grass, roads or walls
+   ├─ SmartWorld/                The world module - Maps/ the two maps (BiomeMap.cs is the land made from a seed),
+   │                             Generation/ its layers: land and sea, water, climate; Biomes/ the kinds of country
+   └─ SmartEngine/               What all seven are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
@@ -255,8 +262,9 @@ SmartEngine`. The four modules do not reference each other.
 
 ## Known limitations
 
-- The ground is flat and holds a lawn, one straight street with its footpaths, and brick walls on
-  concrete slabs: no terrain, trees or water.
+- On the flat map the ground is level and holds a lawn, one straight street with its footpaths, and
+  brick walls on concrete slabs. On the land made from a seed (`--map biomes`) there are hills,
+  rivers, seas and each biome's own ground, but no trees, street, buildings or tools yet.
 - Solid things shade everything within 60 m of the camera at 3 cm to a texel of the shade map;
   further off they cast nothing, and close up the edge of a shadow is a few centimetres soft.
 - Lawn and road were tuned separately. Under cloud they are as bright relative to each other as a

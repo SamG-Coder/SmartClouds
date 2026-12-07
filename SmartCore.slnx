@@ -6,6 +6,7 @@
     <Project Path="src/SmartRoads/SmartRoads.csproj" />
     <Project Path="src/SmartBuildings/SmartBuildings.csproj" />
     <Project Path="src/SmartEarth/SmartEarth.csproj" />
+    <Project Path="src/SmartWorld/SmartWorld.csproj" />
     <Project Path="src/SmartEngine/SmartEngine.csproj" />
   </Folder>
   <Folder Name="/build/">

@@ -91,9 +91,16 @@ public sealed class ObstacleField : IObstacles
             foreach (int index in near)
             {
                 ref readonly Obstacle obstacle = ref _obstacles[index];
-                if (obstacle.Top <= reach && obstacle.Top > floor && obstacle.Covers(spot))
+                if (obstacle.Rise == 0f)
                 {
-                    floor = obstacle.Top;
+                    if (obstacle.Top <= reach && obstacle.Top > floor && obstacle.Covers(spot))
+                    {
+                        floor = obstacle.Top;
+                    }
+                }
+                else if (obstacle.Covers(spot) && obstacle.TopAt(spot) is float sloping && sloping <= reach && sloping > floor)
+                {
+                    floor = sloping;   // (something climbed: as high as the spot is up it)
                 }
             }
         }

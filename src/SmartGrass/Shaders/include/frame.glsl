@@ -3,7 +3,8 @@
 
 // Per-frame data, set 0 / binding 0, available to every shader.
 // Mirrors Rendering/FrameUniforms.cs - keep them in sync, field for field (std140).
-// World space is right-handed, +Y up, metres; the ground is the plane y = 0.
+// World space is right-handed, +Y up, metres; the ground is the plane y = 0, unless the lawn is
+// handed land (land.glsl).
 layout(set = 0, binding = 0, std140) uniform FrameUniforms
 {
     mat4 viewProjection;     // world -> the camera's clip space
@@ -15,7 +16,8 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 cameraUp;           // xyz = up,      w = tan(fovY / 2)
     vec4 cameraForward;      // xyz = forward
     vec4 resolution;         // xy = size in pixels, zw = 1 / size
-    vec4 timing;             // x = time (s), z = angle one pixel covers (radians)
+    vec4 timing;             // x = time (s), y = 1 if everything is drawn in full detail (no stand-ins), z = angle one pixel covers (radians),
+                             // w = 1 once the swatches of every kind of ground are made (ground.glsl)
 
     // Light (how much of it there is comes from the sky's maps, see daylight.glsl)
     vec4 sunDirection;       // xyz = unit vector towards the sun
@@ -47,6 +49,31 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     vec4 shade;              // x = 1 / the map's size in texels, y = metres a texel covers, z = how far it reaches (m),
                              // w = 0 if nothing casts shade
     vec4 shadeMiddle;        // xy = middle of the ground the map covers (m)
+
+    // The land the lawn grows on (land.glsl)
+    vec4 land;               // x = 1 if the ground has a shape (land), 0 if it is level lawn; y = samples along a square's side;
+                             // z = how many squares; w = the highest the ground stands (m)
+    vec4 landLevels[16];     // each square: xy = its first sample's place in the world's grid at its spacing, z = the spacing (m),
+                             // w = 1 if it holds anything
+
+    uvec4 flatCover;         // what covers level ground, packed (land.glsl): the lawn's settings, or the kind a swatch is made of
+    vec4 bake;               // x = 1 while a swatch is drawn (straight down, without perspective), y = half the side of the square (m)
+
+    // The far tiles (Rendering/FarTiles.cs, far_tiles.glsl)
+    vec4 capture;            // while a far tile's picture is drawn: x = 1, yz = how far off the middle of the view its middle is,
+                             // to the right and up (tangents: the picture's view is off-centre), w = how much nearer than it is
+                             // everything is drawn, for detail (its pixels are finer than the lawn near's are at that distance)
+    vec4 farTiles;           // x = where the lawn drawn every frame ends (m), and the far tiles' pictures are shown from;
+                             // y = side of the smallest far tile (m), z = how many sizes there are, w = how far the tiles reach (m),
+                             // 0 if none is shown. While a picture is drawn: x = its far distance along its view (m)
 } frame;
+
+// How far a spot (m away) counts as, for the detail it is drawn in - which blades are drawn and how
+// they are lit: its distance; but in a far tile's picture, as far as it looks on the screen (its
+// pixels may be finer than the lawn near's are at that distance).
+float distanceForDetail(float distance)
+{
+    return frame.capture.x > 0.5 ? distance * frame.capture.w : distance;
+}
 
 #endif
