@@ -55,7 +55,7 @@ void main()
 
     // The sun: past whatever solid stands near, and past the lumps on the sun's side of this one.
     Ground ground = groundAt(inWorld.xz);
-    vec3 point = vec3(inWorld.x, inWorld.y - ground.height, inWorld.z);
+    vec3 point = vec3(inWorld.x, inWorld.y - ground.height - landHeight(inWorld.xz), inWorld.z);
     EarthLight light = earthLightAt(inWorld, vec3(0.0, 1.0, 0.0));
     float sun = sunPastGrainsTo(point, bigLumps(loose, gravelly), toSun, big ? inCell : NO_CELL)
         * sunPastGrainsTo(point, lumps(loose, gravelly), toSun, big ? NO_CELL : inCell);

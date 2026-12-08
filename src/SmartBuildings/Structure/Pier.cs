@@ -18,6 +18,9 @@ public sealed record Pier(Vector2 Corner, Vector2 Along, float Width, float Dept
     /// <summary>A number of the pier's own, by which its bricks are told from another's (see <see cref="Wall.Identity"/>); 0 to have it numbered by its place in its building.</summary>
     public int Identity { get; init; }
 
+    /// <summary>The height its foot stands at (m): 0 on level ground; on land, the ground its building stands on.</summary>
+    public float Base { get; init; }
+
     internal override int Piece => Identity;
 
     public Vector2 Along { get; } = Along.LengthSquared() > 1e-12f
@@ -25,12 +28,12 @@ public sealed record Pier(Vector2 Corner, Vector2 Along, float Width, float Dept
         : throw new ArgumentException("A pier needs a direction.", nameof(Along));
 
     public override Part Placed(in Matrix3x2 onto) =>
-        new Pier(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Width, Depth, Height, Material);
+        new Pier(Vector2.Transform(Corner, onto), Vector2.TransformNormal(Along, onto), Width, Depth, Height, Material) { Identity = Identity, Base = Base };
 
     internal override void AddObstacles(List<Obstacle> obstacles)
     {
         Vector2 back = new(Along.Y, -Along.X);
-        obstacles.Add(new Obstacle(Corner + Along * (0.5f * Width) + back * (0.5f * Depth), Along, 0.5f * Width, 0.5f * Depth, 0f, Height));
+        obstacles.Add(new Obstacle(Corner + Along * (0.5f * Width) + back * (0.5f * Depth), Along, 0.5f * Width, 0.5f * Depth, Base, Base + Height));
     }
 
     internal override void AddFaces(FaceList faces)
@@ -44,7 +47,7 @@ public sealed record Pier(Vector2 Corner, Vector2 Along, float Width, float Dept
         Vector3 up = Vector3.UnitY;
         Vector3 outward = new(-along.Z, 0f, along.X);
         Vector3 back = -outward;
-        Vector3 corner = new(Corner.X, 0f, Corner.Y);
+        Vector3 corner = new(Corner.X, Base, Corner.Y);
         Coursing coursing = Material.Coursing;
 
         // The four sides in the order one walks round them with the pier on the left; each is

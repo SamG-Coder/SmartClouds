@@ -6,8 +6,8 @@ namespace SmartEarth.Rendering;
 /// <summary>
 /// Descriptor set 1 of the earth's shaders: the picture of the worked ground, the list of blocks
 /// to draw, the three pictures of the sky the earth is handed (see <see cref="SkyOverEarth"/>) and
-/// the map of the shade of solid things. There is one set per frame slot, because each slot has
-/// its own list of blocks.
+/// the map of the shade of solid things, and the heights of the land the earth lies on. There is one
+/// set per frame slot, because each slot has its own list of blocks.
 /// </summary>
 internal sealed unsafe class EarthResources : IDisposable
 {
@@ -17,7 +17,8 @@ internal sealed unsafe class EarthResources : IDisposable
     public DescriptorSetLayout Layout { get; }
 
     /// <param name="shadeMap">The map of the shade of solid things (<see cref="SolidShadows.Map"/>).</param>
-    public EarthResources(VulkanContext ctx, EarthMap map, EarthBlocks blocks, in SkyOverEarth sky, GpuImage shadeMap)
+    /// <param name="landHeights">The land's heights (IEarthLand.Heights): what the earth lies on (include/earth_land.glsl).</param>
+    public EarthResources(VulkanContext ctx, EarthMap map, EarthBlocks blocks, in SkyOverEarth sky, GpuImage shadeMap, GpuImage landHeights)
     {
         _ctx = ctx;
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
@@ -25,7 +26,8 @@ internal sealed unsafe class EarthResources : IDisposable
             ctx,
             new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit),
             new DescriptorBinding(DescriptorType.StorageBuffer, ShaderStageFlags.VertexBit),
-            sampled, sampled, sampled, sampled);
+            sampled, sampled, sampled, sampled,
+            new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.VertexBit | ShaderStageFlags.FragmentBit));
 
         for (int slot = 0; slot < _sets.Length; slot++)
         {
@@ -33,6 +35,7 @@ internal sealed unsafe class EarthResources : IDisposable
             Descriptors.WriteSampledImage(ctx, set, 0, map.Image, ctx.Samplers.LinearRepeat);
             Descriptors.WriteStorageBuffer(ctx, set, 1, blocks.List(slot));
             Descriptors.WriteSampledImage(ctx, set, 5, shadeMap, ctx.Samplers.ShadowCompare);
+            Descriptors.WriteSampledImage(ctx, set, 6, landHeights, ctx.Samplers.NearestClamp);
             _sets[slot] = set;
         }
 

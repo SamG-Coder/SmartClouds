@@ -161,6 +161,10 @@ internal sealed class Application : IDisposable
         }
 
         _ground = new DugGround(_land as IGround ?? (options.Road ? RoadLayout.Street : new FlatGround()), _earth);
+
+        // On land the earth lies on the land: what it keeps is how far it has been dug or heaped from that.
+        LandAround? landHere = _land;
+        _earth.Under = landHere is null ? null : spot => landHere.GroundAt(spot);
         ApplyView(ViewPreset.Standing);
         ApplyStartOptions(options);
 
@@ -201,14 +205,18 @@ internal sealed class Application : IDisposable
         _build = new BuildMode(
             options.Buildings?.Standing ?? [], LoadPlan(options.PlanPath) ?? options.Buildings?.Start() ?? new GridPlan(),
             options.Road ? Neighbourhood.UnderFootpath : null);
+        if (_land is not null)
+        {
+            // On land a building goes up only on flat ground, at the height it lies - dug, heaped and raked
+            // as it is; and under every piece of it the ground is made level with it, cut or filled.
+            _build.Plan.Terrain = _ground.HeightAt;
+            _build.Plan.LaidOnGround += (min, max, height) => _earth.LevelTo(min, max, height);
+        }
+
         _hammer = new Hammer(_build);
         _brush = new PaintBrush(_build);
-        bool level = _land is null;   // (the tools that build, dig and lay all work on level ground: on land they are not handed out)
-        if (level)
-        {
-            _hand.Put(0, _hammer);
-            _hand.Put(1, _brush);
-        }
+        _hand.Put(0, _hammer);
+        _hand.Put(1, _brush);
 
         // Working the ground: a spade and a rake, and a pack for the earth that comes out of it.
         _pack = new Inventory(_hand);
@@ -216,18 +224,12 @@ internal sealed class Application : IDisposable
         _groundwork = new Groundwork(_earth, _ground, _pack);
         _spade = new Spade(_groundwork);
         _rake = new Rake(_groundwork);
-        if (level)
-        {
-            _hand.Put(2, _spade);
-            _hand.Put(3, _rake);
-        }
+        _hand.Put(2, _spade);
+        _hand.Put(3, _rake);
 
         // And for floors: what is laid on them, a square at a time.
         _flooring = new Flooring(_build);
-        if (level)
-        {
-            _hand.Put(4, _flooring);
-        }
+        _hand.Put(4, _flooring);
         LoadPack();
         _packSaved = _packSeen = _pack.Version;
         _planSaved = _build.Plan.Version;
@@ -662,6 +664,18 @@ internal sealed class Application : IDisposable
         HandInput input = _options.HandScript?.Next()
             ?? new HandInput(use && _useArmed, alt && _altArmed, menu, captured ? mouseMoved : Vector2.Zero, _turnAsked);
         _turnAsked = false;
+        if (_options.HandScript?.Slot is >= 0 and var slotAsked)
+        {
+            TakeInHand(slotAsked);
+        }
+
+        if (_options.HandScript?.View is { } turned && turned != Vector2.Zero)
+        {
+            // (As the mouse turns it, at once: the look follows where it is told to head.)
+            _view.Look.Turn(turned.X * DegreesToRadians, turned.Y * DegreesToRadians);
+            _camera.Yaw += turned.X * DegreesToRadians;
+            _camera.Pitch = Math.Clamp(_camera.Pitch + turned.Y * DegreesToRadians, -MathF.PI / 2f, MathF.PI / 2f);
+        }
 
         // With the pack up, the mouse is a pointer on it and whatever is in hand is left alone.
         UiInput pointer = new(default, Down: false, Present: false);
@@ -1020,9 +1034,11 @@ internal sealed class Application : IDisposable
             _view.Walk.Obstacles = Obstacles;
 
             // Whatever has just been laid on the ground lies on level ground: no heap pokes through it.
+            // (On land it was laid only on ground made flat where it stands, and the earth's heights are
+            // from the land as it was: levelling them to nothing would bring the slope back under it.)
             Vector2 here = new(_camera.Position.X, _camera.Position.Z);
             estate.PavingNear(here, 10f, _pavedNear);
-            if (_pavedNear.Count > 0 && _earth.ChunkCount > 0)
+            if (_pavedNear.Count > 0 && _earth.ChunkCount > 0 && _land is null)
             {
                 _earth.LevelUnder(spot => _pavedNear.Exists(paved => paved.Beyond(spot) < 0f), here - new Vector2(10f), here + new Vector2(10f));
             }

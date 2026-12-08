@@ -18,7 +18,8 @@ void main()
     ivec2 point = blockGridPoint(gl_VertexIndex);
     float quad = block.size / float(BLOCK_QUADS);
     vec2 xz = block.origin + vec2(point) * quad;
-    float away = length(vec3(xz - frame.camera.xz, frame.camera.y));
+    float above = eyeAboveGround();
+    float away = length(vec3(xz - frame.camera.xz, above));
 
     // Towards the end of the range its size is used in, a block's every other vertex slides onto
     // its neighbour, till the block is the grid of the next size up: whatever block of that size
@@ -28,9 +29,10 @@ void main()
     {
         float slid = smoothstep(SLIDE_FROM * RANGE[level], RANGE[level], away);
         xz -= vec2(point & 1) * quad * slid;
-        away = length(vec3(xz - frame.camera.xz, frame.camera.y));
+        away = length(vec3(xz - frame.camera.xz, above));
     }
 
-    outWorld = vec3(xz.x, smoothGroundAt(xz).height, xz.y);
+    // (On the land, as far over or under it as the earth has been heaped or dug.)
+    outWorld = vec3(xz.x, landHeight(xz) + smoothGroundAt(xz).height, xz.y);
     gl_Position = frame.viewProjection * vec4(outWorld, 1.0);
 }

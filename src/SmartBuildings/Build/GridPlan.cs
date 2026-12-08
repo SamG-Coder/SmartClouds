@@ -149,8 +149,279 @@ public sealed class GridPlan
     public const float StairRise = LevelHeight / 4f;
     public const int StairSteps = 4;
 
-    /// <summary>Height at which a level begins (m): the ground for level 0, the tops of the walls of the level below for the others.</summary>
-    public static float LevelBase(int level) => level * LevelHeight;
+    /// <summary>
+    /// Height at which a cell's level begins (m): the ground its building stands on for level 0
+    /// (<see cref="GroundOf"/>; 0 on level ground), the tops of the walls of the level below for the others.
+    /// </summary>
+    public float LevelBase(Cell cell) => GroundOf(cell.X, cell.Z) + cell.Level * LevelHeight;
+
+    /// <summary>The level a point is on, over the ground of the building whose cells it is over.</summary>
+    public int LevelAt(Vector3 point) =>
+        (int)MathF.Floor((point.Y - GroundOf((int)MathF.Floor(point.X / CellSize), (int)MathF.Floor(point.Z / CellSize))) / LevelHeight);
+
+    // ---- The ground each building stands on ----
+
+    /// <summary>
+    /// The ground under the plan as it lies now - dug, heaped and raked: its height at a spot (m).
+    /// Null for level ground at 0 everywhere, as on the flat map. On land each building stands at the
+    /// height of the flat ground it was begun on (<see cref="GroundOf"/>), and a piece goes down on
+    /// the ground only where that is flat, at that height (<see cref="GroundUnfit(Cell)"/>).
+    /// </summary>
+    public Func<Vector2, float>? Terrain
+    {
+        get => _terrain;
+        set
+        {
+            _terrain = value;
+            GroundsChanged();
+        }
+    }
+
+    private Func<Vector2, float>? _terrain;
+
+    /// <summary>
+    /// How far the ground under the first piece of a building may lie from the height it stands at -
+    /// the ground's mean over its cell - either way (m): roughly flat, as a quick rake leaves it. It is
+    /// made level with the piece as that goes down (<see cref="LaidOnGround"/>), as for every piece.
+    /// </summary>
+    public const float FlatEnough = 0.15f;
+
+    /// <summary>
+    /// How far the ground under a piece joined to a building may lie from the height the building
+    /// stands at (m), either way: the ground there is made level with the building as the piece is put
+    /// down (<see cref="LaidOnGround"/>), cut or filled, so that nothing hangs over it or is sunk into it.
+    /// </summary>
+    public const float LevelledForJoining = 0.5f;
+
+    /// <summary>
+    /// On land, a piece has been put down on the ground: the rectangle of ground it covers (x and z,
+    /// least and most, in metres) and the height its building stands at. Whoever keeps the ground makes
+    /// it level with that there.
+    /// </summary>
+    public event Action<Vector2, Vector2, float>? LaidOnGround;
+
+    /// <summary>The ground each column of cells that has anything built in it stands on (m): its building's.</summary>
+    private readonly Dictionary<(int X, int Z), float> _grounds = [];
+
+    /// <summary>The heights the buildings stand at, each once: what a look is followed through, level by level.</summary>
+    private readonly List<float> _groundHeights = [0f];
+
+    /// <summary>
+    /// The height the ground floor of whatever is built over a column of cells stands at (m): the
+    /// building's own, if the column has something built in it or is beside one that has; otherwise
+    /// where the ground is now, on average over the cell. 0 on level ground.
+    /// </summary>
+    public float GroundOf(int x, int z)
+    {
+        if (Terrain is null)
+        {
+            return 0f;
+        }
+
+        if (_grounds.TryGetValue((x, z), out float own))
+        {
+            return own;
+        }
+
+        return BuildingBeside(x, z) ?? MeasuredGround(x, z);
+    }
+
+    /// <summary>The ground of a building that has something in a column beside this one (or on a corner of it), if there is one.</summary>
+    private float? BuildingBeside(int x, int z)
+    {
+        for (int dz = -1; dz <= 1; dz++)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (_grounds.TryGetValue((x + dx, z + dz), out float ground))
+                {
+                    return ground;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Where the ground is over a cell, on average (m).</summary>
+    private float MeasuredGround(int x, int z)
+    {
+        const int Across = 5;
+        float sum = 0f;
+        for (int b = 0; b < Across; b++)
+        {
+            for (int a = 0; a < Across; a++)
+            {
+                sum += Terrain!(new Vector2(x + (a + 0.5f) / Across, z + (b + 0.5f) / Across) * CellSize);
+            }
+        }
+
+        return sum / (Across * Across);
+    }
+
+    /// <summary>Something is built in a column of cells: from now on it stands at its building's ground, whatever the ground round it does.</summary>
+    private void Claim(int x, int z)
+    {
+        if (Terrain is not null && !_grounds.ContainsKey((x, z)))
+        {
+            _grounds[(x, z)] = GroundOf(x, z);
+            GroundsChanged();
+        }
+    }
+
+    /// <summary>Something was taken away from a column of cells: if nothing is left in it, it no longer belongs to a building.</summary>
+    private void Release(int x, int z)
+    {
+        if (!_grounds.ContainsKey((x, z)))
+        {
+            return;
+        }
+
+        for (int level = 0; level <= TopLevel; level++)
+        {
+            var cell = new Cell(x, z, level);
+            if (_floors.ContainsKey(cell) || _stairs.ContainsKey(cell) || _piers.ContainsKey(cell)
+                || _walls.ContainsKey((cell, CellSide.South)) || _walls.ContainsKey((cell, CellSide.East)))
+            {
+                return;
+            }
+        }
+
+        _grounds.Remove((x, z));
+        GroundsChanged();
+    }
+
+    private void GroundsChanged()
+    {
+        _groundHeights.Clear();
+        if (Terrain is null)
+        {
+            _groundHeights.Add(0f);
+            return;
+        }
+
+        foreach (float ground in _grounds.Values)
+        {
+            if (!_groundHeights.Exists(known => MathF.Abs(known - ground) < 1e-4f))
+            {
+                _groundHeights.Add(ground);
+            }
+        }
+    }
+
+    /// <summary>True if a cell is over the column of a building standing at a ground (to within a tenth of a millimetre).</summary>
+    private bool StandsAt(Cell cell, float ground) => MathF.Abs(GroundOf(cell.X, cell.Z) - ground) < 1e-4f;
+
+    /// <summary>
+    /// Why a floor cannot be put down on the ground in a cell - or the first piece of a flight on the
+    /// ground there - or null if it can: the ground under it has to be flat, at the height its building
+    /// stands at, or a new building's.
+    /// </summary>
+    public string? GroundUnfit(Cell cell)
+    {
+        if (Terrain is null || cell.Level != 0)
+        {
+            return null;
+        }
+
+        Span<Vector2> points = stackalloc Vector2[25];
+        for (int b = 0; b < 5; b++)
+        {
+            for (int a = 0; a < 5; a++)
+            {
+                points[a + 5 * b] = new Vector2(cell.X + 0.04f + 0.23f * a, cell.Z + 0.04f + 0.23f * b) * CellSize;
+            }
+        }
+
+        return Unfit(cell.X, cell.Z, points);
+    }
+
+    /// <summary>Why a piece of wall cannot be put down on the ground on a side of a cell, or null if it can (<see cref="GroundUnfit(Cell)"/>).</summary>
+    public string? GroundUnfit(Cell cell, CellSide side)
+    {
+        if (Terrain is null || cell.Level != 0)
+        {
+            return null;
+        }
+
+        (Cell edgeCell, CellSide edgeSide) = Edge(cell, side);
+        Vector2 start = SideStart(edgeCell, edgeSide);
+        (int hx, int hz) = Heading(edgeSide);
+        Span<Vector2> points = stackalloc Vector2[7];
+        for (int n = 0; n < points.Length; n++)
+        {
+            points[n] = start + new Vector2(hx, hz) * (CellSize * (0.02f + 0.16f * n));
+        }
+
+        return Unfit(edgeCell.X, edgeCell.Z, points);
+    }
+
+    /// <summary>Why a pier cannot be put down on the ground on a corner of the grid, or null if it can (<see cref="GroundUnfit(Cell)"/>).</summary>
+    public string? GroundUnfitAtCorner(Cell corner)
+    {
+        if (Terrain is null || corner.Level != 0)
+        {
+            return null;
+        }
+
+        Vector2 middle = new Vector2(corner.X, corner.Z) * CellSize;
+        Span<Vector2> points = stackalloc Vector2[9];
+        for (int n = 0; n < points.Length; n++)
+        {
+            points[n] = middle + new Vector2(n % 3 - 1, n / 3 - 1) * 0.16f;
+        }
+
+        return Unfit(corner.X, corner.Z, points);
+    }
+
+    private string? Unfit(int x, int z, ReadOnlySpan<Vector2> points)
+    {
+        // Built beside two buildings that stand at different heights, it would join them.
+        float? beside = null;
+        for (int dz = -1; dz <= 1; dz++)
+        {
+            for (int dx = -1; dx <= 1; dx++)
+            {
+                if (_grounds.TryGetValue((x + dx, z + dz), out float ground))
+                {
+                    if (beside is { } one && MathF.Abs(one - ground) > 1e-4f)
+                    {
+                        return "two buildings that stand at different heights would meet here";
+                    }
+
+                    beside = ground;
+                }
+            }
+        }
+
+        float at = GroundOf(x, z), furthest = 0f;
+        foreach (Vector2 point in points)
+        {
+            float off = Terrain!(point) - at;
+            furthest = MathF.Abs(off) > MathF.Abs(furthest) ? off : furthest;
+        }
+
+        // The ground under a piece is made level with it as it goes down: joined to a building, by as
+        // much as it takes; a new building begins only on ground that is roughly flat already.
+        if (MathF.Abs(furthest) <= (beside is null ? FlatEnough : LevelledForJoining))
+        {
+            return null;
+        }
+
+        int centimetres = (int)MathF.Round(MathF.Abs(furthest) * 100f);
+        return beside is null ? $"the ground here is not flat ({centimetres} cm out): rake it level"
+            : furthest > 0f ? $"the ground here is {centimetres} cm higher than the building stands, too much to level as it is built: dig it down first"
+            : $"the ground here is {centimetres} cm lower than the building stands, too much to level as it is built: tip earth on it first";
+    }
+
+    /// <summary>Tells whoever keeps the ground that a piece now covers a rectangle of it, at its building's height (<see cref="LaidOnGround"/>).</summary>
+    private void Laid(int x, int z, Vector2 min, Vector2 max)
+    {
+        if (Terrain is not null)
+        {
+            LaidOnGround?.Invoke(min, max, GroundOf(x, z));
+        }
+    }
 
     /// <summary>
     /// Levels are kept apart, for working out walls, by counting rows on from one level to the
@@ -238,9 +509,17 @@ public sealed class GridPlan
             return false;
         }
 
+        Claim(cell.X, cell.Z);
         TouchFloor(cell);
         _floors[cell] = floor;
         TouchFloor(cell);
+        if (cell.Level == 0)
+        {
+            // (As far out as the slab reaches past its cells, under the walls on its edges.)
+            Vector2 corner = new Vector2(cell.X, cell.Z) * CellSize;
+            Laid(cell.X, cell.Z, corner - new Vector2(UnderWall), corner + new Vector2(CellSize + UnderWall));
+        }
+
         Version++;
         return true;
     }
@@ -260,6 +539,7 @@ public sealed class GridPlan
             return false;
         }
 
+        Claim(edge.Cell.X, edge.Cell.Z);
         TouchWall(edge.Cell, edge.Side);
         _walls[edge] = wall;
         if (wall.Opening != WallOpening.Door)
@@ -274,6 +554,15 @@ public sealed class GridPlan
         }
 
         TouchWall(edge.Cell, edge.Side);
+        if (edge.Cell.Level == 0 && WallBase(edge.Cell, edge.Side) <= LevelBase(edge.Cell) + 0.01f)
+        {
+            // A wall that stands on the ground, not on a slab: its line, as thick as the wall.
+            (int hx, int hz) = Heading(edge.Side);
+            Vector2 start = SideStart(edge.Cell, edge.Side), end = start + new Vector2(hx, hz) * CellSize;
+            Vector2 half = new(UnderWall);
+            Laid(edge.Cell.X, edge.Cell.Z, Vector2.Min(start, end) - half, Vector2.Max(start, end) + half);
+        }
+
         Version++;
         return true;
     }
@@ -282,9 +571,12 @@ public sealed class GridPlan
     {
         if (!_piers.TryGetValue(cell, out PierPiece there) || there != pier)
         {
+            Claim(cell.X, cell.Z);
             TouchCorner(cell.X, cell.Z, cell.Level);
             _piers[cell] = pier;
             TouchCorner(cell.X, cell.Z, cell.Level);
+            Vector2 middle = new Vector2(cell.X, cell.Z) * CellSize;
+            Laid(cell.X, cell.Z, middle - new Vector2(0.2f), middle + new Vector2(0.2f));
             Version++;
         }
     }
@@ -299,6 +591,7 @@ public sealed class GridPlan
         TouchFloor(cell);
         _floors.Remove(cell);
         TouchFloor(cell);
+        Release(cell.X, cell.Z);
         Version++;
         return true;
     }
@@ -325,6 +618,7 @@ public sealed class GridPlan
         }
 
         TouchWall(edge.Cell, edge.Side);
+        Release(edge.Cell.X, edge.Cell.Z);
         Version++;
         return true;
     }
@@ -379,7 +673,7 @@ public sealed class GridPlan
 
         Coursing coursing = Brickwork.Kinds[wall.Brick].Brickwork.Coursing;
         float top = WallBase(edge.Cell, edge.Side) + coursing.Top(coursing.CoursesIn(wall.Height));
-        return MathF.Abs(top - LevelBase(edge.Cell.Level + 1)) < 0.02f;
+        return MathF.Abs(top - LevelBase(edge.Cell with { Level = edge.Cell.Level + 1 })) < 0.02f;
     }
 
     /// <summary>
@@ -662,6 +956,7 @@ public sealed class GridPlan
             stair = stair with { TopPaint = before.TopPaint, UnderPaint = before.UnderPaint, Covering = before.Covering };
         }
 
+        Claim(cell.X, cell.Z);
         _stairs[cell] = stair;
         TopLevel = Math.Max(TopLevel, cell.Level);
         _changed.Add(ChunkOf(cell));
@@ -736,7 +1031,7 @@ public sealed class GridPlan
     }
 
     /// <summary>Height at which a piece of stair begins (m): on the slab of its level, and a quarter of a level higher for each piece of its flight before it.</summary>
-    public static float StairFoot(Cell cell, StairPiece stair) => LevelBase(cell.Level) + FloorThickness + stair.Quarter * StairRise;
+    public float StairFoot(Cell cell, StairPiece stair) => LevelBase(cell) + FloorThickness + stair.Quarter * StairRise;
 
     /// <summary>
     /// The piece of stair a line of sight meets first: one that is there, or the place where the
@@ -887,6 +1182,7 @@ public sealed class GridPlan
 
         _stairs.Remove(cell);
         _changed.Add(ChunkOf(cell));
+        Release(cell.X, cell.Z);
         Version++;
         return true;
     }
@@ -913,6 +1209,8 @@ public sealed class GridPlan
             return null;
         }
 
+        // Each building's levels, at the height it stands at.
+        foreach (float ground in _groundHeights)
         for (int level = 0; level <= TopLevel; level++)
         {
             bool fromBelow = look.Y > 0f;
@@ -921,7 +1219,7 @@ public sealed class GridPlan
                 continue;   // nothing is under the ground to look up from
             }
 
-            float far = (LevelBase(level) + (fromBelow ? 0f : FloorThickness) - eye.Y) / look.Y;
+            float far = (ground + level * LevelHeight + (fromBelow ? 0f : FloorThickness) - eye.Y) / look.Y;
             if (far <= 0f || far > reach || (nearest is { } before && before.Item3 <= far))
             {
                 continue;
@@ -929,7 +1227,7 @@ public sealed class GridPlan
 
             Vector3 at = eye + look * far;
             var cell = new Cell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize), level);
-            if (_floors.ContainsKey(cell))
+            if (_floors.ContainsKey(cell) && StandsAt(cell, ground))
             {
                 nearest = (cell, fromBelow, far);
             }
@@ -950,17 +1248,19 @@ public sealed class GridPlan
         float nearestFar = float.PositiveInfinity;
         if (MathF.Abs(look.Y) > 1e-5f)
         {
+            foreach (float ground in _groundHeights)
             for (int level = TopLevel + 1; level >= 1; level--)
             {
                 // Seen from below, a level is its underside; from above, the top of its slab.
-                float far = (LevelBase(level) + (look.Y > 0f ? 0f : FloorThickness) - eye.Y) / look.Y;
+                float far = (ground + level * LevelHeight + (look.Y > 0f ? 0f : FloorThickness) - eye.Y) / look.Y;
                 if (far <= 0f || far > reach || far >= nearestFar)
                 {
                     continue;
                 }
 
                 Vector3 at = eye + look * far;
-                if (willDo(new Cell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize), level)))
+                var cell = new Cell((int)MathF.Floor(at.X / CellSize), (int)MathF.Floor(at.Z / CellSize), level);
+                if (StandsAt(cell, ground) && willDo(cell))
                 {
                     (nearest, nearestFar) = ((new Vector2(at.X, at.Z), level), far);
                 }
@@ -1104,18 +1404,21 @@ public sealed class GridPlan
             }
 
             Vector3 at = eye + look * far;
-            if (at.Y < 0f)
+
+            // The piece of wall on that line there, on the level the line of sight is at - over the
+            // ground the building there stands on - and the face of it this side.
+            int i = (int)MathF.Round((northSouthLine ? at.X : at.Z) / CellSize);
+            float across = (northSouthLine ? at.Z : at.X) / CellSize;
+            int j = (int)MathF.Floor(across);
+            (int cellX, int cellZ) = northSouthLine ? (i - 1, j) : (j, i - 1);
+            float level = MathF.Floor((at.Y - GroundOf(cellX, cellZ)) / LevelHeight);
+            if (level < 0f && Terrain is null)
             {
                 break;   // into the ground
             }
 
-            // The piece of wall on that line there, on the level the line of sight is at, and the face of it this side.
-            int i = (int)MathF.Round((northSouthLine ? at.X : at.Z) / CellSize);
-            float across = (northSouthLine ? at.Z : at.X) / CellSize;
-            int j = (int)MathF.Floor(across);
-            int level = (int)MathF.Floor(at.Y / LevelHeight);
-            (Cell Cell, CellSide Side) edge = northSouthLine ? (new Cell(i - 1, j, level), CellSide.East) : (new Cell(j, i - 1, level), CellSide.South);
-            if (_walls.TryGetValue(edge, out WallPiece wall))
+            (Cell Cell, CellSide Side) edge = (new Cell(cellX, cellZ, (int)level), northSouthLine ? CellSide.East : CellSide.South);
+            if (level >= 0f && _walls.TryGetValue(edge, out WallPiece wall))
             {
                 float along = (across - j) * CellSize;
                 float up = at.Y - WallBase(edge.Cell, edge.Side);
@@ -1405,6 +1708,7 @@ public sealed class GridPlan
         TouchCorner(cell.X, cell.Z, cell.Level);
         _piers.Remove(cell);
         TouchCorner(cell.X, cell.Z, cell.Level);
+        Release(cell.X, cell.Z);
         Version++;
         return true;
     }
@@ -1554,7 +1858,7 @@ public sealed class GridPlan
         }
 
         return new HipRoof(
-            Vector2.Zero, Vector2.UnitX, CellSize, LevelBase(first.Level),
+            Vector2.Zero, Vector2.UnitX, CellSize, LevelBase(first),
             [.. cells.Select(cell => new RoofCell(
                 cell.X, cell.Z, _floors.TryGetValue(cell, out FloorPiece floor) && floor.UnderPaint >= 0 ? Paint.Colours[floor.UnderPaint] : null, EavesOf(cell)))],
             RoofTiles.Terracotta)
@@ -1599,6 +1903,8 @@ public sealed class GridPlan
             _skirtings.Clear();
             _cornices.Clear();
             _swinging.Clear();
+            _grounds.Clear();
+            GroundsChanged();
             Version++;
         }
     }
@@ -1618,7 +1924,7 @@ public sealed class GridPlan
 
     /// <summary>Height a wall on a cell stands at (m): on the cell's slab if it has one, otherwise where its level begins - the ground, for level 0.</summary>
     public float StandingHeight(Cell cell) =>
-        LevelBase(cell.Level) + (FloorAt(cell, out FloorPiece floor) && !floor.Path && !floor.Roof ? floor.Height : 0f);
+        LevelBase(cell) + (FloorAt(cell, out FloorPiece floor) && !floor.Path && !floor.Roof ? floor.Height : 0f);
 
     /// <summary>
     /// The one name a piece of wall is kept by. A line between two cells is the south side of one
@@ -1868,7 +2174,7 @@ public sealed class GridPlan
     /// <summary>A row of floors, so many cells east from one, as a slab.</summary>
     /// <param name="ground">The edges of the row the ground comes up to.</param>
     /// <param name="joined">The edges past which the same concrete goes on.</param>
-    private static Slab FloorPart(Cell first, int cells, FloorPiece floor, SlabEdges ground, SlabEdges joined)
+    private Slab FloorPart(Cell first, int cells, FloorPiece floor, SlabEdges ground, SlabEdges joined)
     {
         // A slab's corner is its front's left one, and its front faces south.
         Vector2 corner = new Vector2(first.X, first.Z + 1) * CellSize;
@@ -1885,6 +2191,7 @@ public sealed class GridPlan
                 GroundAt = ground,
                 JoinedAt = joined,
                 Pour = PourOf(floor, first.Level),
+                Base = LevelBase(first),
                 TopPaint = top,
             };
         }
@@ -1901,7 +2208,7 @@ public sealed class GridPlan
             PatternStart = new Vector2(corner.X, -corner.Y),
             GroundAt = SlabEdges.None,
             Pour = PourOf(floor, first.Level),
-            Base = LevelBase(first.Level),
+            Base = LevelBase(first),
             TopPaint = top,
             UnderPaint = under,
 
@@ -1916,7 +2223,7 @@ public sealed class GridPlan
     /// of a house's slab. The first piece of a flight stands on its slab; the last is a little
     /// short, where the slab it arrives at reaches over the line of the grid.
     /// </summary>
-    private static void AddStair(Cell cell, StairPiece stair, List<Part> parts)
+    private void AddStair(Cell cell, StairPiece stair, List<Part> parts)
     {
         (int east, int south) = Outward(stair.Rises);
         Vector2 climbs = new(east, south), right = new(-south, east);
@@ -1938,7 +2245,7 @@ public sealed class GridPlan
     /// <summary>All floors of a kind and a height are one pour.</summary>
     private static int PourOf(FloorPiece floor, int level) => 1 + (int)MathF.Round(floor.Height * 1000f) * 2 + (floor.Path ? 1 : 0) + level * 4000;
 
-    private static Pier PierPart(Cell cell, PierPiece pier)
+    private Pier PierPart(Cell cell, PierPiece pier)
     {
         Brickwork brick = Brickwork.Kinds[pier.Brick].Brickwork;
         float size = brick.Coursing.Run(3);
@@ -1946,6 +2253,7 @@ public sealed class GridPlan
         return new Pier(corner, Vector2.UnitX, size, size, pier.Height, brick)
         {
             Identity = ((cell.X * 73856093) ^ (cell.Z * 19349663)) | 1,
+            Base = LevelBase(cell),
         };
     }
 

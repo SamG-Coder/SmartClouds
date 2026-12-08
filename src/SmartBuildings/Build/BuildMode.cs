@@ -65,7 +65,7 @@ public sealed class BuildMode
     private bool _menuWasHeld;
     private bool _useWasHeld;
     private bool _altWasHeld;
-    private (BuildPiece? Piece, BuildSpot Spot, int Brick, int Plan) _ghostOf;
+    private (BuildPiece? Piece, BuildSpot Spot, int Brick, int Plan, float Ground) _ghostOf;
     private (BuildPiece? Piece, BuildSpot Spot, int Plan, bool Removing) _refusedOf;   // what the refusal below was worked out for
     private string? _refused;
     private string? _said;                                           // the last refusal to take a piece away ...
@@ -195,7 +195,7 @@ public sealed class BuildMode
         if (door is not null && (wall is not { } before || before.Door || doorAt <= before.Distance))
         {
             Vector2 hingeOrEdge = new(door.Corner.X, door.Corner.Z);
-            return Plan.DoorBy(hingeOrEdge, hingeOrEdge + door.Along * door.Length, (int)MathF.Floor(door.Corner.Y / GridPlan.LevelHeight));
+            return Plan.DoorBy(hingeOrEdge, hingeOrEdge + door.Along * door.Length, Plan.LevelAt(door.Corner));
         }
 
         return wall is { Door: true } hit ? (hit.Face.Cell, hit.Face.Side) : null;
@@ -238,7 +238,7 @@ public sealed class BuildMode
         // Where the piece in hand would go, looking where the camera looks - if anywhere.
         BuildPiece piece = _piece;
         var view = new BuildView(camera, ui.Size);
-        var aim = new BuildAim(camera.Position, camera.Forward, view.AimAhead(Reach), Reach, _turned);
+        var aim = new BuildAim(camera.Position, camera.Forward, view.AimAhead(Reach, Plan.Terrain), Reach, _turned);
         BuildSpot? aimed = piece.Aim(Plan, in aim);
 
         bool working = input.Use || input.AltUse;
@@ -255,7 +255,7 @@ public sealed class BuildMode
             // new place - unless the piece cannot go there, or what is there cannot be taken away.
             if (working && (!_wasWorking || spot != _workedAt))
             {
-                if (input.Use && piece.CannotPlace(Plan, spot) is null)
+                if (input.Use && piece.Refusal(Plan, spot) is null)
                 {
                     piece.Place(Plan, spot, _brick, in aim);
                 }
@@ -280,7 +280,8 @@ public sealed class BuildMode
                 _refused = there ? (input.AltUse ? piece.CannotRemove(Plan, spot) : null) : piece.CannotPlace(Plan, spot);
             }
 
-            refused = _refused;
+            // (Whether the ground is flat enough is asked every frame: it changes as the ground is raked, the plan does not.)
+            refused = _refused ?? (there ? null : piece.NotOnFlatGround(Plan, spot));
 
             // Why a piece stays is said for a moment after the button that asked is let go: a click is too short to read by.
             if (there && input.AltUse && refused is not null)
@@ -291,7 +292,7 @@ public sealed class BuildMode
             {
                 refused = _said;
             }
-            var ghostOf = (piece, spot, _brick, Plan.Version);
+            var ghostOf = (piece, spot, _brick, Plan.Version, Plan.LevelBase(spot.Cell));
             if (ghostOf != _ghostOf)
             {
                 _ghostOf = ghostOf;

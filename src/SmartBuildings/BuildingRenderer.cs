@@ -483,8 +483,10 @@ public sealed unsafe class BuildingRenderer : IDisposable
         // A square of ground round the camera, moved in whole texels so that the edges of roofs do not crawl.
         float texel = 2f * OverheadReach / BuildingResources.OverheadSize;
         Vector2 centre = new(MathF.Floor(camera.Position.X / texel) * texel, MathF.Floor(camera.Position.Z / texel) * texel);
-        Matrix4x4 view = Matrix4x4.CreateLookAt(new Vector3(centre.X, OverheadFrom, centre.Y), new Vector3(centre.X, 0f, centre.Y), -Vector3.UnitZ);
-        Matrix4x4 worldToMap = view * Matrix4x4.CreateOrthographic(2f * OverheadReach, 2f * OverheadReach, 1f, OverheadFrom + 50f);
+        // (From as far over the camera as it looks down past it: on land the buildings stand where the land does.)
+        float from = camera.Position.Y + OverheadFrom;
+        Matrix4x4 view = Matrix4x4.CreateLookAt(new Vector3(centre.X, from, centre.Y), new Vector3(centre.X, from - 1f, centre.Y), -Vector3.UnitZ);
+        Matrix4x4 worldToMap = view * Matrix4x4.CreateOrthographic(2f * OverheadReach, 2f * OverheadReach, 1f, 2f * OverheadFrom);
 
         Vk vk = _ctx.Vk;
         CommandBuffer cmd = frame.CommandBuffer;

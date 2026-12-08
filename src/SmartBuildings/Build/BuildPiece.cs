@@ -51,6 +51,16 @@ public abstract class BuildPiece(string name)
     /// <summary>Why the piece cannot be put down at a place, in a few words - a slab with nothing to rest on - or null if it can.</summary>
     public virtual string? CannotPlace(GridPlan plan, BuildSpot spot) => null;
 
+    /// <summary>
+    /// Why the piece cannot stand on the ground at a place - on land the ground under it has to be
+    /// flat, at the height its building stands at (<see cref="GridPlan.GroundUnfit(Cell)"/>) - or null
+    /// if it can, or does not stand on the ground.
+    /// </summary>
+    public virtual string? NotOnFlatGround(GridPlan plan, BuildSpot spot) => null;
+
+    /// <summary>Why the piece cannot be put down at a place, for whatever reason, or null if it can.</summary>
+    public string? Refusal(GridPlan plan, BuildSpot spot) => CannotPlace(plan, spot) ?? NotOnFlatGround(plan, spot);
+
     /// <summary>Why the piece that is at a place cannot be taken up - something rests on it - or null if it can.</summary>
     public virtual string? CannotRemove(GridPlan plan, BuildSpot spot) => null;
 
@@ -133,8 +143,8 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
         (Vector2 spot, int level) = plan.GroundLookedAt(aim.Eye, aim.Look, aim.Reach, aim.Ground, cell => plan.Floors.ContainsKey(cell) || plan.CanRest(cell));
         if (level == 0 && aim.Look.Y > 0.05f)
         {
-            int overhead = Math.Max((int)MathF.Floor(aim.Eye.Y / GridPlan.LevelHeight), 0) + 1;
-            float far = (GridPlan.LevelBase(overhead) - aim.Eye.Y) / aim.Look.Y;
+            int overhead = Math.Max(plan.LevelAt(aim.Eye), 0) + 1;
+            float far = (plan.LevelBase(CellAt(new Vector2(aim.Eye.X, aim.Eye.Z), overhead)) - aim.Eye.Y) / aim.Look.Y;
             if (far <= aim.Reach)
             {
                 Vector3 at = aim.Eye + aim.Look * far;
@@ -153,6 +163,8 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
         : plan.WallBelowStopsShort(spot.Cell) ? "the wall below does not reach up here: it is low, or stands on the ground and not on a slab"
         : "up here a slab rests on the top of a wall or of a flight of stairs, or joins another slab";
 
+    public override string? NotOnFlatGround(GridPlan plan, BuildSpot spot) => plan.GroundUnfit(spot.Cell);
+
     public override string? CannotRemove(GridPlan plan, BuildSpot spot) =>
         plan.CanRemoveFloor(spot.Cell) ? null : "something stands or rests on this slab";
 
@@ -165,7 +177,7 @@ public sealed class FloorBuild(string name, float height, bool path) : BuildPiec
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {
         Vector2 corner = new Vector2(spot.Cell.X, spot.Cell.Z) * GridPlan.CellSize;
-        float foot = GridPlan.LevelBase(spot.Cell.Level);
+        float foot = plan.LevelBase(spot.Cell);
         return (new Vector3(corner.X, foot, corner.Y),
                 new Vector3(corner.X + GridPlan.CellSize, foot + MathF.Max(height, 0.03f), corner.Y + GridPlan.CellSize));
     }
@@ -192,8 +204,8 @@ public sealed class RoofBuild(string name) : BuildPiece(name)
         // Looking up, the level overhead where the look meets it.
         if (aim.Look.Y > 0.05f)
         {
-            int overhead = Math.Max((int)MathF.Floor(aim.Eye.Y / GridPlan.LevelHeight), 0) + 1;
-            float far = (GridPlan.LevelBase(overhead) - aim.Eye.Y) / aim.Look.Y;
+            int overhead = Math.Max(plan.LevelAt(aim.Eye), 0) + 1;
+            float far = (plan.LevelBase(CellAt(new Vector2(aim.Eye.X, aim.Eye.Z), overhead)) - aim.Eye.Y) / aim.Look.Y;
             if (far <= aim.Reach)
             {
                 Vector3 at = aim.Eye + aim.Look * far;
@@ -239,7 +251,7 @@ public sealed class RoofBuild(string name) : BuildPiece(name)
     public override (Vector3 Min, Vector3 Max) Room(GridPlan plan, BuildSpot spot)
     {
         Vector2 corner = new Vector2(spot.Cell.X, spot.Cell.Z) * GridPlan.CellSize;
-        float foot = GridPlan.LevelBase(spot.Cell.Level);
+        float foot = plan.LevelBase(spot.Cell);
         return (new Vector3(corner.X, foot, corner.Y), new Vector3(corner.X + GridPlan.CellSize, foot + 0.45f, corner.Y + GridPlan.CellSize));
     }
 }
@@ -294,7 +306,7 @@ public sealed class StairBuild(string name) : BuildPiece(name)
     {
         StairPiece stair = plan.Stairs.TryGetValue(spot.Cell, out StairPiece there) ? there : plan.StairFor(spot.Cell, spot.Side);
         Vector2 corner = new Vector2(spot.Cell.X, spot.Cell.Z) * GridPlan.CellSize;
-        float foot = GridPlan.StairFoot(spot.Cell, stair);
+        float foot = plan.StairFoot(spot.Cell, stair);
         float under = stair.Quarter == 0 ? 0f : GridPlan.StairRise / GridPlan.StairSteps;
         return (new Vector3(corner.X, foot - under, corner.Y), new Vector3(corner.X + GridPlan.CellSize, foot + GridPlan.StairRise, corner.Y + GridPlan.CellSize));
     }
@@ -320,6 +332,11 @@ public class WallBuild(string name, float height, WallOpening opening) : BuildPi
 
     public override string? CannotRemove(GridPlan plan, BuildSpot spot) =>
         plan.CanRemoveWall(spot.Cell, spot.Side) ? null : "this wall holds up the slab above it";
+
+    // (A wall that stands on a slab stands on that; one in place of a wall that stands, where that one does.)
+    public override string? NotOnFlatGround(GridPlan plan, BuildSpot spot) =>
+        plan.TryGetWall(spot.Cell, spot.Side, out _) || plan.WallBase(spot.Cell, spot.Side) > plan.LevelBase(spot.Cell) + 0.01f ? null
+        : plan.GroundUnfit(spot.Cell, spot.Side);
 
     public override void Place(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) =>
         plan.Set(spot.Cell, spot.Side, new WallPiece(brick, Height, opening));
@@ -484,6 +501,8 @@ public sealed class PierBuild(string name, float height) : BuildPiece(name)
 
     public override bool IsThere(GridPlan plan, BuildSpot spot) => plan.Piers.ContainsKey(spot.Cell);
 
+    public override string? NotOnFlatGround(GridPlan plan, BuildSpot spot) => plan.GroundUnfitAtCorner(spot.Cell);
+
     public override void Place(GridPlan plan, BuildSpot spot, int brick, in BuildAim aim) => plan.Set(spot.Cell, new PierPiece(brick, height));
 
     public override void Remove(GridPlan plan, BuildSpot spot) => plan.RemovePier(spot.Cell);
@@ -494,6 +513,7 @@ public sealed class PierBuild(string name, float height) : BuildPiece(name)
     {
         Vector2 middle = new Vector2(spot.Cell.X, spot.Cell.Z) * GridPlan.CellSize;
         float half = 0.5f * Brickwork.StandardBrick.Run(3);
-        return (new Vector3(middle.X - half, 0f, middle.Y - half), new Vector3(middle.X + half, height, middle.Y + half));
+        float foot = plan.LevelBase(spot.Cell);
+        return (new Vector3(middle.X - half, foot, middle.Y - half), new Vector3(middle.X + half, foot + height, middle.Y + half));
     }
 }

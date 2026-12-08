@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
 namespace SmartEarth.Rendering;
@@ -33,4 +34,19 @@ internal struct EarthUniforms
 
     /// <summary>xy = middle of the ground that map covers (m).</summary>
     public Vector4 ShadeMiddle;
+
+    /// <summary>x = 1 on land (IEarthLand), y = samples along a side of its squares, z = how many squares, w = the height of the ground under the camera (m).</summary>
+    public Vector4 Land;
+
+    /// <summary>Each square of the land: xy = its first sample's place in the grid at its spacing, z = the spacing (m), w = 1 if it holds anything.</summary>
+    public LandWindows LandLevels;
+
+    /// <summary>The most squares of land the earth can be handed (include/earth_frame.glsl, landLevels).</summary>
+    public const int MostLandLevels = 16;
+}
+
+[InlineArray(EarthUniforms.MostLandLevels)]
+internal struct LandWindows
+{
+    private Vector4 _first;
 }

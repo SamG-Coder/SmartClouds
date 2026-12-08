@@ -8,9 +8,12 @@ namespace SmartEarth.Tools;
 
 /// <summary>
 /// The rake. Drawn over lawn it tears the grass off and leaves the earth bare; drawn over earth
-/// that has been dug or tipped out it pulls the heaps into the hollows and leaves it level. With
-/// it in hand the main button rakes where the player looks, for as long as it is held; the other
-/// rakes wider, for spreading a heap.
+/// it levels it - to the level of the ground where the stroke began, for as long as the button is
+/// held, wherever the rake is drawn to: heaps are pulled down and hollows filled, and on a slope the
+/// high side is cut and the low side filled till the ground is flat, as a building needs it. Earth
+/// is not made or lost: what is cut beyond what is filled goes into the pack, and what is filled
+/// beyond what is cut comes out of it - dig first, to have earth to fill with. The main button
+/// rakes where the player looks; the other rakes wider.
 /// </summary>
 public sealed class Rake(Groundwork work) : IItem
 {
@@ -22,6 +25,9 @@ public sealed class Rake(Groundwork work) : IItem
 
     private long _last;
 
+    /// <summary>The level this stroke rakes to (m): set where it began; null between strokes.</summary>
+    private float? _level;
+
     public string Name => "Rake";
 
     public bool InHand(UiContext ui, Camera camera, in HandInput input)
@@ -32,17 +38,28 @@ public sealed class Rake(Groundwork work) : IItem
 
         Vector3? at = work.LookedAt(camera);
         float radius = input.AltUse ? Wide : Width;
-        if (at is { } spot && (input.Use || input.AltUse) && seconds > 0f)
+        bool raking = input.Use || input.AltUse;
+        if (!raking)
         {
-            work.Earth.Rake(new Vector2(spot.X, spot.Z), radius, PullsPerSecond * seconds);
+            _level = null;
+        }
+        else if (at is { } spot && seconds > 0f)
+        {
+            Vector2 on = new(spot.X, spot.Z);
+            float level = _level ??= work.Earth.LevelAround(on, radius);
+            work.RakeTo(on, radius, PullsPerSecond * seconds, level);
         }
 
         work.Show(ui, camera, at, radius, ui.Format(
-            $"Rake       hold {work.Keys.Use}: rake - lawn off, heaps level     hold {work.Keys.AltUse}: rake wide, to spread a heap"));
+            $"Rake       hold {work.Keys.Use}: rake level - to where you began, earth from and to the pack     hold {work.Keys.AltUse}: rake wide"));
         return false;
     }
 
-    public void PutAway() => _last = 0;
+    public void PutAway()
+    {
+        _last = 0;
+        _level = null;
+    }
 
     public void DrawIcon(UiDrawList draw, UiRect within, UiColour ink)
     {

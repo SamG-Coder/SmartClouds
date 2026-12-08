@@ -93,9 +93,14 @@ internal sealed class EarthBlocks : IDisposable
         Array.Clear(_sized);
     }
 
+    /// <summary>The lowest and highest the land goes under each square of the ground that has been asked (m): the land does not change.</summary>
+    private readonly Dictionary<(int X, int Z), (float Low, float High)> _land = [];
+
     /// <summary>Lists the blocks for a camera and writes them to the frame slot's buffer.</summary>
     /// <param name="map">The picture of the ground as the GPU has it: only the squares in it are drawn.</param>
-    public void Select(int frameSlot, EarthMap map, Vector3 eye, in Matrix4x4 viewProjection)
+    /// <param name="under">The land the earth lies on (Earth.Under), or null for level ground at 0.</param>
+    /// <param name="eyeAbove">How high the camera is over the ground under it: the measure of distance the shaders use as well.</param>
+    public void Select(int frameSlot, EarthMap map, Vector3 eye, in Matrix4x4 viewProjection, Func<Vector2, float>? under, float eyeAbove)
     {
         foreach (List<Block> blocks in _view)
         {
@@ -107,9 +112,11 @@ internal sealed class EarthBlocks : IDisposable
         Vector2 spot = new(eye.X, eye.Z);
         foreach (EarthMap.Square square in map.Squares)
         {
+            (float landLow, float landHigh) = LandUnder(square.Chunk, under);
             var node = new Node(
-                square.Chunk.Worked, square.Chunk.X * Earth.BlocksAcross, square.Chunk.Z * Earth.BlocksAcross, square.Low - 0.05f, square.High + 0.08f);
-            Visit(in node, 0, 0, Levels - 1, eye, in frustum);
+                square.Chunk.Worked, square.Chunk.X * Earth.BlocksAcross, square.Chunk.Z * Earth.BlocksAcross,
+                square.Low + landLow - 0.05f, square.High + landHigh + 0.08f);
+            Visit(in node, 0, 0, Levels - 1, eye with { Y = eyeAbove }, in frustum);
             if (square.High - square.Low > ShadeRelief)
             {
                 CastShade(in node, spot);
@@ -160,9 +167,39 @@ internal sealed class EarthBlocks : IDisposable
         }
     }
 
+    /// <summary>The lowest and highest the land goes under a square of the ground (m), with a little to spare: 0 on level ground.</summary>
+    private (float Low, float High) LandUnder(Earth.Chunk chunk, Func<Vector2, float>? under)
+    {
+        if (under is null)
+        {
+            return (0f, 0f);
+        }
+
+        if (_land.TryGetValue((chunk.X, chunk.Z), out (float Low, float High) known))
+        {
+            return known;
+        }
+
+        const int Across = 6;
+        float low = float.MaxValue, high = float.MinValue;
+        for (int b = 0; b <= Across; b++)
+        {
+            for (int a = 0; a <= Across; a++)
+            {
+                float height = under(new Vector2(chunk.X + (float)a / Across, chunk.Z + (float)b / Across) * Earth.ChunkSize);
+                (low, high) = (MathF.Min(low, height), MathF.Max(high, height));
+            }
+        }
+
+        // (Between the samples it may go a little further.)
+        float more = 0.1f + 0.2f * (high - low);
+        return _land[(chunk.X, chunk.Z)] = (low - more, high + more);
+    }
+
     /// <summary>Lists a part of a square for the camera, as one block or as the four it is cut into.</summary>
     /// <param name="x">Where the part starts in the square, in smallest blocks.</param>
     /// <param name="level">The size of the part.</param>
+    /// <param name="eye">The camera, its height taken over the ground under it (the measure of distance).</param>
     private void Visit(in Node node, int x, int z, int level, Vector3 eye, in Frustum frustum)
     {
         int across = 1 << level;
@@ -178,7 +215,7 @@ internal sealed class EarthBlocks : IDisposable
             return;
         }
 
-        // How near the camera comes to it, taking the ground as level: the measure the vertex shader uses as well.
+        // How near the camera comes to it, taking the ground as level at the height under the camera: the measure the vertex shader uses as well.
         float nearX = Math.Clamp(eye.X, corner.X, corner.X + size) - eye.X, nearZ = Math.Clamp(eye.Z, corner.Y, corner.Y + size) - eye.Z;
         float away = MathF.Sqrt(nearX * nearX + nearZ * nearZ + eye.Y * eye.Y);
         if (level > 0 && away < Range[level - 1])

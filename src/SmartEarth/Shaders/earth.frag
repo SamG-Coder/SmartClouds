@@ -69,7 +69,7 @@ void main()
     vec3 view = toCamera / viewDistance;
     vec3 toSun = frame.sun.xyz;
 
-    vec2 lie = groundSlopeAt(xz);
+    vec2 lie = groundSlopeAt(xz) + landSlope(xz);
     vec3 smoothNormal = normalize(vec3(-lie.x, 1.0, -lie.y));
     float footprint = viewDistance * frame.camera.w / max(dot(smoothNormal, view), FLATTEST_VIEW);
 
@@ -80,7 +80,7 @@ void main()
     float gravelly = gravelAt(xz, ground.gravel);
 
     // (Near the camera the clods and stones are lumps drawn on their own: here they are then only the dark they cast.)
-    float away = length(vec3(xz - frame.camera.xz, frame.camera.y));
+    float away = length(vec3(xz - frame.camera.xz, eyeAboveGround()));
     vec2 shaped = vec2(smoothstep(0.75 * LUMPS_TO, LUMPS_TO, away), smoothstep(0.75 * BIG_LUMPS_TO, BIG_LUMPS_TO, away));
     Soil soil = soilAt(xz, gravelly, ground.loose, litter, footprint, toSun, shaped);
 
