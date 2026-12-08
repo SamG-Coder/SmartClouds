@@ -78,8 +78,29 @@ internal sealed class Renderer : IDisposable
     private long _upscaledFrames;
     private readonly Stopwatch _frameClock = Stopwatch.StartNew();
 
-    /// <summary>Each pixel's depth and motion, made for an upscaler that asks for them; null while the one in use does not.</summary>
+    /// <summary>Each pixel's depth and motion, made for an upscaler that asks for them or for frame generation; null while neither does.</summary>
     private SceneMotion? _motion;
+
+    /// <summary>
+    /// NVIDIA's frame generation (SmartDlss, through Streamline), if it was asked for when the game
+    /// started: Vulkan is then taken from Streamline. Null if not.
+    /// </summary>
+    private readonly FrameGeneration? _frameGeneration;
+
+    /// <summary>The picture on screen before the interface is laid over it, for frame generation to make frames from; null while it is off.</summary>
+    private GpuImage? _hudless;
+
+    /// <summary>
+    /// With Streamline, the picture is drawn here (sRGB) and copied to the swapchain's image, which is
+    /// in the plain format with the same bytes (Streamline takes no sRGB swapchain); null without.
+    /// </summary>
+    private GpuImage? _picture;
+
+    /// <summary>The format the picture and the interface are drawn in: the swapchain's, or its sRGB twin with Streamline.</summary>
+    private Format DrawnFormat => _frameGeneration is null ? _swapchain.Format : Swapchain.SrgbOf(_swapchain.Format);
+
+    /// <summary>Vertical sync as asked for: off whatever is asked while frames are generated (Streamline cannot wait for the display on Vulkan).</summary>
+    private bool _vsyncAsked;
 
     /// <summary>
     /// What the renderer makes for an upscaler besides the scene's colour and depth: the camera moved by
@@ -103,19 +124,64 @@ internal sealed class Renderer : IDisposable
     /// <summary>Uses another upscaler from the next frame on (the scene is made again at its size).</summary>
     public void ChooseUpscaler(string id) => _upscalerAsked = id;
 
-    /// <summary>True if presenting waits for the display's refresh; a change is taken up at the next frame.</summary>
+    /// <summary>True if presenting waits for the display's refresh (as asked; never while frames are generated); a change is taken up at the next frame.</summary>
     public bool VSync
     {
-        get => _swapchain.VSync;
+        get => _vsyncAsked;
         set
         {
-            if (value != _swapchain.VSync)
+            _vsyncAsked = value;
+            TakeUpVSync();
+        }
+    }
+
+    private void TakeUpVSync()
+    {
+        bool vsync = _vsyncAsked && !FrameGenerating;
+        if (vsync != _swapchain.VSync)
+        {
+            _swapchain.VSync = vsync;
+            _swapchainDirty = true;
+        }
+    }
+
+    /// <summary>True while frames are generated between those drawn.</summary>
+    private bool FrameGenerating => _frameGeneration is { Active: true };
+
+    /// <summary>Null if frames can be generated this run; otherwise why not.</summary>
+    public string? FrameGenerationUnavailable =>
+        _frameGeneration is null ? "it was off when the game started" : _frameGeneration.Unavailable;
+
+    /// <summary>The most frames shown for each one drawn (1 where none can be generated).</summary>
+    public int MostFrameGeneration => _frameGeneration is { Unavailable: null } generation ? generation.MostMultiplier : 1;
+
+    /// <summary>Frames shown for each one drawn: 1 for none generated. Taken up at the next frame.</summary>
+    public int FrameGenerationMultiplier
+    {
+        get => _frameGeneration?.Multiplier ?? 1;
+        set
+        {
+            if (_frameGeneration is null || value == _frameGeneration.Multiplier)
             {
-                _swapchain.VSync = value;
+                return;
+            }
+
+            bool was = FrameGenerating;
+            _frameGeneration.Multiplier = value;
+            if (FrameGenerating != was)
+            {
+                // On or off: the picture before the interface, each pixel's motion and the vertical sync change with it.
                 _swapchainDirty = true;
+                TakeUpVSync();
             }
         }
     }
+
+    /// <summary>How many frames went to the screen since this was last asked, or -1 if frames are not generated this run.</summary>
+    public int TakeFramesShown() => _frameGeneration is { Unavailable: null } generation ? generation.TakeFramesShown() : -1;
+
+    /// <summary>A frame begins, before its input is read (Reflex waits here, while frames are generated).</summary>
+    public void FrameStarts() => _frameGeneration?.FrameStarts();
 
     /// <summary>True if the far ground is drawn into kept pictures, tile by tile (SmartGrass FarTiles).</summary>
     public bool FarTiles
@@ -145,7 +211,8 @@ internal sealed class Renderer : IDisposable
     /// <param name="font">The font of the user interface.</param>
     public Renderer(
         IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings, UiFont font,
-        LandAround? land = null, bool profile = false, float fullDetail = 0f, bool farTiles = true, string? upscaler = null)
+        LandAround? land = null, bool profile = false, float fullDetail = 0f, bool farTiles = true, string? upscaler = null,
+        int frameGeneration = 1)
     {
         _window = window;
 
@@ -154,11 +221,34 @@ internal sealed class Renderer : IDisposable
             throw new PlatformNotSupportedException("The window was not created with Vulkan support.");
         }
 
-        // The device is made with what the upscaler modules ask of it, where the GPU has it (DLSS: NVIDIA's extensions).
-        _ctx = new VulkanContext("Smart Core", window.VkSurface, validation, allowRayTracing, Dlss.InstanceExtensions, Dlss.DeviceExtensions);
+        // Frame generation, if asked for, starts before anything of Vulkan's: Vulkan is then taken from it.
+        VulkanLoader? loader = null;
+        if (frameGeneration > 1)
+        {
+            _frameGeneration = FrameGeneration.Start(out string? notStarted);
+            if (_frameGeneration is not null && window.Native?.Win32 is { } win32)
+            {
+                loader = new VulkanLoader(_frameGeneration.VulkanLibrary, win32.Hwnd, win32.HInstance);
+            }
+            else
+            {
+                _frameGeneration?.Dispose();
+                _frameGeneration = null;
+                Log.Warn($"Frame generation: {notStarted ?? "it needs a window of Windows' own"}; the game runs without.");
+            }
+        }
 
+        // The device is made with what the upscaler modules ask of it, where the GPU has it (DLSS: NVIDIA's extensions).
+        _ctx = new VulkanContext("Smart Core", window.VkSurface, validation, allowRayTracing, Dlss.InstanceExtensions, Dlss.DeviceExtensions, loader);
+        if (_frameGeneration is not null)
+        {
+            _frameGeneration.DeviceReady(_ctx);
+            _frameGeneration.Multiplier = frameGeneration;
+        }
+
+        _vsyncAsked = vsync;
         Vector2D<int> size = window.FramebufferSize;
-        _swapchain = new Swapchain(_ctx, (uint)size.X, (uint)size.Y, vsync);
+        _swapchain = new Swapchain(_ctx, (uint)size.X, (uint)size.Y, vsync && !FrameGenerating, plainFormat: _frameGeneration is not null);
         _frameLoop = new FrameLoop(_ctx, _swapchain);
 
         // The built-in upscalers, then the modules' (SmartDlss: NVIDIA's DLSS, where the GPU and driver have it).
@@ -196,20 +286,38 @@ internal sealed class Renderer : IDisposable
         _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map, _earth.Map, landHere, fullDetail > 0f, fullDetail > 0f ? fullDetail : 300f, farTiles);
         _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
         _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
-        _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
+        _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, DrawnFormat);
         ResizeMotion();
         _upscaler.Resize(_scene, _swapchain.Extent);
         if (_upscaler.Output is { } picture)
         {
             _presentPass.SetUpscaled(picture);
         }
-        _ui = new UiRenderer(_ctx, font, _swapchain.Format);
+        _ui = new UiRenderer(_ctx, font, DrawnFormat);
     }
 
-    /// <summary>Makes each pixel's depth and motion at the scene's size if the upscaler in use asks for them; lets them go if not. The device must be idle.</summary>
+    /// <summary>
+    /// Makes each pixel's depth and motion at the scene's size if the upscaler in use asks for them,
+    /// or frames are generated; lets them go if not. And the picture before the interface, at the
+    /// window's size, while frames are generated. The device must be idle.
+    /// </summary>
     private void ResizeMotion()
     {
-        if ((_upscaler.Needs & UpscalerNeeds.MotionVectors) == 0)
+        _hudless?.Dispose();
+        _picture?.Dispose();
+        _hudless = _picture = null;
+        Extent3D window = new(_swapchain.Extent.Width, _swapchain.Extent.Height, 1);
+        if (_frameGeneration is not null)
+        {
+            _picture = new GpuImage(_ctx, window, DrawnFormat, ImageUsageFlags.ColorAttachmentBit | ImageUsageFlags.TransferSrcBit);
+        }
+
+        if (FrameGenerating)
+        {
+            _hudless = new GpuImage(_ctx, window, _swapchain.Format, ImageUsageFlags.TransferDstBit | ImageUsageFlags.SampledBit);
+        }
+
+        if ((_upscaler.Needs & UpscalerNeeds.MotionVectors) == 0 && !FrameGenerating)
         {
             _motion?.Release();
             return;
@@ -267,6 +375,7 @@ internal sealed class Renderer : IDisposable
             return false;
         }
 
+        _frameGeneration?.RenderingStarts();
         if (!_frameLoop.TryBegin(screenshotPath, out Frame frame))
         {
             _swapchainDirty = true;
@@ -392,21 +501,69 @@ internal sealed class Renderer : IDisposable
 
         _timer?.Mark(cmd, "upscale");
         int block = (int)Math.Max(sceneSize.Width / Math.Max(_swapchain.Extent.Width, 1u), 1u);
-        ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal);
-        ColorTarget.Begin(vk, cmd, frame.SwapchainView, _swapchain.Extent);
-        _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn, block, upscaled);
-        if (ui is not null)
+        if (_picture is not null)
         {
-            _ui.Record(cmd, frame.Slot, ui);
+            // With Streamline: the picture is drawn in sRGB on its own, copied - before the interface is laid
+            // over it - for frames to be generated from, and then, with the interface, to the swapchain's image.
+            ImageCopy copy = new()
+            {
+                SrcSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                DstSubresource = new ImageSubresourceLayers(ImageAspectFlags.ColorBit, 0, 0, 1),
+                Extent = new Extent3D(_swapchain.Extent.Width, _swapchain.Extent.Height, 1),
+            };
+            _picture.Transition(cmd, ImageLayout.ColorAttachmentOptimal);
+            ColorTarget.Begin(vk, cmd, _picture.View, _swapchain.Extent);
+            _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn, block, upscaled);
+            ColorTarget.End(vk, cmd);
+            bool generating = _hudless is not null && _motion?.Depth is not null && _motion.Motion is not null && FrameGenerating;
+            if (generating)
+            {
+                _picture.Transition(cmd, ImageLayout.TransferSrcOptimal);
+                _hudless!.Transition(cmd, ImageLayout.TransferDstOptimal);
+                vk.CmdCopyImage(cmd, _picture.Handle, ImageLayout.TransferSrcOptimal, _hudless.Handle, ImageLayout.TransferDstOptimal, 1, in copy);
+                _hudless.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+                _picture.Transition(cmd, ImageLayout.ColorAttachmentOptimal);
+            }
+
+            if (ui is not null)
+            {
+                ColorTarget.Begin(vk, cmd, _picture.View, _swapchain.Extent, keep: true);
+                _ui.Record(cmd, frame.Slot, ui);
+                ColorTarget.End(vk, cmd);
+            }
+
+            _picture.Transition(cmd, ImageLayout.TransferSrcOptimal);
+            ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.TransferDstOptimal);
+            vk.CmdCopyImage(cmd, _picture.Handle, ImageLayout.TransferSrcOptimal, frame.SwapchainImage, ImageLayout.TransferDstOptimal, 1, in copy);
+            ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.TransferDstOptimal, ImageLayout.ColorAttachmentOptimal);
+            if (generating)
+            {
+                _frameGeneration!.Describe(
+                    cmd, camera, jitter, upscaling.Reset, _motion!.Depth!, _motion.Motion!, sceneSize, _hudless!, ImageLayout.ShaderReadOnlyOptimal);
+            }
         }
-        ColorTarget.End(vk, cmd);
+        else
+        {
+            ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal);
+            ColorTarget.Begin(vk, cmd, frame.SwapchainView, _swapchain.Extent);
+            _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn, block, upscaled);
+            if (ui is not null)
+            {
+                _ui.Record(cmd, frame.Slot, ui);
+            }
+
+            ColorTarget.End(vk, cmd);
+        }
+
         _timer?.Mark(cmd, "present, ui");
 
+        _frameGeneration?.Presenting();
         if (!_frameLoop.End(in frame))
         {
             _swapchainDirty = true;
         }
 
+        _frameGeneration?.Presented();
         return true;
     }
 
@@ -498,18 +655,22 @@ internal sealed class Renderer : IDisposable
             return false;
         }
 
+        // Frame generation is off while the swapchain is made again (Streamline presents on a thread of its own).
+        _frameGeneration?.Pause(true);
         _ctx.WaitIdle();
 
         Format previousFormat = _swapchain.Format;
-        if (!_swapchain.Recreate((uint)size.X, (uint)size.Y))
+        bool made = _swapchain.Recreate((uint)size.X, (uint)size.Y);
+        _frameGeneration?.Pause(false);
+        if (!made)
         {
             return false;
         }
 
         if (_swapchain.Format != previousFormat)
         {
-            _presentPass.SetColorFormat(_swapchain.Format);
-            _ui.SetColorFormat(_swapchain.Format);
+            _presentPass.SetColorFormat(DrawnFormat);
+            _ui.SetColorFormat(DrawnFormat);
         }
 
         ResizeScene();
@@ -564,9 +725,13 @@ internal sealed class Renderer : IDisposable
     {
         _ctx.WaitIdle();
 
+        // What frame generation keeps goes first: DLSS's upscalers shut down the NVIDIA library both use.
+        _frameGeneration?.Release();
         _ui.Dispose();
         _presentPass.Dispose();
         _motion?.Dispose();
+        _hudless?.Dispose();
+        _picture?.Dispose();
         _upscalers.Dispose();
         _buildings?.Dispose();
         _landImages?.Dispose();
@@ -583,6 +748,9 @@ internal sealed class Renderer : IDisposable
         _scene.Dispose();
         _frameLoop.Dispose();
         _swapchain.Dispose();
+
+        // Streamline is shut down after the swapchain it made is let go of, before the device.
+        _frameGeneration?.Dispose();
         _ctx.Dispose();
     }
 }

@@ -6,6 +6,11 @@
     directly, as NVIDIA's static library would call it. Nothing of NVIDIA's is built in or kept in
     the repository; the DLSS runtime (nvngx_dlss.dll) is found beside the game, in a folder named by
     SMARTCORE_DLSS, or where the driver keeps its own.
+
+    NVIDIA DLSS Frame Generation the same way, through NVIDIA Streamline (FrameGeneration): its
+    interposer stands in for Vulkan's loader, and its libraries (sl.interposer, sl.common, sl.dlss_g,
+    sl.reflex, sl.pcl, nvngx_dlssg, NvLowLatencyVk) are found beside the game or in a folder named by
+    SMARTCORE_STREAMLINE - never kept in the repository.
   -->
   <PropertyGroup>
     <RootNamespace>SmartDlss</RootNamespace>

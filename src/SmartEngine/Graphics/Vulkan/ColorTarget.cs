@@ -2,21 +2,22 @@ using Silk.NET.Vulkan;
 
 namespace SmartEngine.Graphics.Vulkan;
 
-/// <summary>Begins and ends dynamic rendering into a single colour attachment that is fully overwritten.</summary>
+/// <summary>Begins and ends dynamic rendering into a single colour attachment: overwritten, or drawn over.</summary>
 public static unsafe class ColorTarget
 {
     /// <summary>
     /// Starts rendering into <paramref name="view"/> (which must be in ColorAttachmentOptimal) and sets the
-    /// viewport and scissor to cover it. Previous contents are discarded.
+    /// viewport and scissor to cover it. Previous contents are discarded, unless <paramref name="keep"/>.
     /// </summary>
-    public static void Begin(Vk vk, CommandBuffer cmd, ImageView view, Extent2D extent)
+    /// <param name="keep">True to draw over what the image holds (kept, not discarded).</param>
+    public static void Begin(Vk vk, CommandBuffer cmd, ImageView view, Extent2D extent, bool keep = false)
     {
         RenderingAttachmentInfo attachment = new()
         {
             SType = StructureType.RenderingAttachmentInfo,
             ImageView = view,
             ImageLayout = ImageLayout.ColorAttachmentOptimal,
-            LoadOp = AttachmentLoadOp.DontCare,
+            LoadOp = keep ? AttachmentLoadOp.Load : AttachmentLoadOp.DontCare,
             StoreOp = AttachmentStoreOp.Store,
         };
         RenderingInfo info = new()

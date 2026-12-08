@@ -32,12 +32,16 @@ public sealed unsafe class GpuImage : IDisposable
     public uint MipLevels { get; }
     public uint Layers { get; }
 
+    /// <summary>What it was made to be used for.</summary>
+    public ImageUsageFlags Usage { get; }
+
     /// <param name="mipLevels">Mip levels; 1 for none.</param>
     /// <param name="layers">Layers: more than 1 makes it an array of 2D images, viewed as one.</param>
     public GpuImage(
         VulkanContext ctx, Extent3D extent, Format format, ImageUsageFlags usage,
         SampleCountFlags samples = SampleCountFlags.Count1Bit, uint mipLevels = 1, uint layers = 1)
     {
+        Usage = usage;
         MipLevels = mipLevels;
         Layers = layers;
         _ctx = ctx;

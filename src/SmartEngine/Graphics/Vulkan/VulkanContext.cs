@@ -103,11 +103,14 @@ public sealed unsafe class VulkanContext : IDisposable
     /// <param name="allowRayQuery">False to ignore the GPU's ray-tracing support (to compare, or to rule it out when diagnosing).</param>
     /// <param name="wantedInstanceExtensions">Instance extensions to enable where they are offered (a module's: an upscaler's); none are required.</param>
     /// <param name="wantedDeviceExtensions">Device extensions to enable where the GPU offers them (see <see cref="HasExtension"/>).</param>
+    /// <param name="loader">A library to take Vulkan from instead of the system's (vulkan-1.dll), or null.</param>
     public VulkanContext(
         string applicationName, IVkSurface windowSurface, bool enableValidation, bool allowRayQuery = true,
-        IReadOnlyList<string>? wantedInstanceExtensions = null, IReadOnlyList<string>? wantedDeviceExtensions = null)
+        IReadOnlyList<string>? wantedInstanceExtensions = null, IReadOnlyList<string>? wantedDeviceExtensions = null,
+        VulkanLoader? loader = null)
     {
-        Vk = Vk.GetApi();
+        Vk = loader is null ? Vk.GetApi() : LoadFrom(loader.Library);
+        Loader = loader;
         _applicationName = applicationName;
         _allowRayQuery = allowRayQuery;
         _wantedInstanceExtensions = wantedInstanceExtensions ?? [];
@@ -131,7 +134,7 @@ public sealed unsafe class VulkanContext : IDisposable
         }
 
         KhrSurface = khrSurface;
-        _surface = windowSurface.Create<AllocationCallbacks>(_instance.ToHandle(), null).ToSurface();
+        _surface = loader is null ? windowSurface.Create<AllocationCallbacks>(_instance.ToHandle(), null).ToSurface() : CreateWin32Surface(loader);
 
         PickPhysicalDevice();
         CreateDevice();
@@ -158,6 +161,55 @@ public sealed unsafe class VulkanContext : IDisposable
 
         CreateDescriptorPool();
         Samplers = new SamplerSet(this);
+    }
+
+    /// <summary>The library Vulkan was taken from instead of the system's, or null.</summary>
+    public VulkanLoader? Loader { get; }
+
+    /// <summary>
+    /// Vulkan taken from a library that stands in for the system's (vulkan-1.dll) and exports the
+    /// same: its own functions where it has them, and every other one through its
+    /// vkGetInstanceProcAddr and vkGetDeviceProcAddr - as Silk.NET's Vk.GetApi takes them from the system's.
+    /// </summary>
+    private static Vk LoadFrom(string library)
+    {
+        nint module = NativeLibrary.Load(library);
+        var context = new MultiNativeContext(
+            new LamdaNativeContext(name => NativeLibrary.TryGetExport(module, name, out nint found) ? found : 0), null);
+        var vk = new Vk(context);
+        context.Contexts[1] = new LamdaNativeContext(name =>
+        {
+            if (name.EndsWith("ProcAddr", StringComparison.Ordinal))
+            {
+                return 0;
+            }
+
+            nint found = vk.GetDeviceProcAddr(vk.CurrentDevice.GetValueOrDefault(), name);
+            return found != 0 ? found : vk.GetInstanceProcAddr(vk.CurrentInstance.GetValueOrDefault(), name);
+        });
+        return vk;
+    }
+
+    /// <summary>
+    /// The window's surface made through Vulkan as it was loaded (<see cref="Loader"/>), not through
+    /// the windowing library's own: a stand-in library must see the surface made.
+    /// </summary>
+    private SurfaceKHR CreateWin32Surface(VulkanLoader loader)
+    {
+        if (!Vk.TryGetInstanceExtension(_instance, out KhrWin32Surface win32))
+        {
+            throw new NotSupportedException("VK_KHR_win32_surface is not available.");
+        }
+
+        Win32SurfaceCreateInfoKHR info = new()
+        {
+            SType = StructureType.Win32SurfaceCreateInfoKhr,
+            Hinstance = loader.Win32Instance,
+            Hwnd = loader.Win32Window,
+        };
+        win32.CreateWin32Surface(_instance, &info, null, out SurfaceKHR surface).Check();
+        win32.Dispose();
+        return surface;
     }
 
     public void WaitIdle() => Vk.DeviceWaitIdle(_device);

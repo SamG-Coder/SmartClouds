@@ -30,6 +30,12 @@ internal sealed record AppOptions
     /// </summary>
     public string? Upscaler { get; init; }
 
+    /// <summary>
+    /// Frames shown for each one drawn, by NVIDIA's frame generation (SmartDlss, through Streamline):
+    /// 1 for none, 2 to 6. More than 1 starts Streamline with the game, which Vulkan is then taken from.
+    /// </summary>
+    public int FrameGeneration { get; init; } = 1;
+
     /// <summary>Start with the settings page up, at a section (Graphics, Display, Controls, World): for stills of it.</summary>
     public string? ShowSettings { get; init; }
 
@@ -166,6 +172,9 @@ internal sealed record AppOptions
                                  dlss-dlaa, dlss-quality, dlss-balanced, dlss-performance, dlss-ultra-performance
                                  (the DLSS runtime nvngx_dlss.dll beside the game, or its folder in SMARTCORE_DLSS)
           --render-scale <1-3>   The same as --upscaler supersample-<n>x (1 = native)
+          --frame-generation <1-6>  Frames shown for each one drawn by NVIDIA's frame generation (1 = off), with an
+                                 RTX 40 or 50 GPU: NVIDIA Streamline's libraries beside the game, or their folder in
+                                 SMARTCORE_STREAMLINE (sl.interposer, sl.common, sl.dlss_g, sl.reflex, sl.pcl, nvngx_dlssg)
           --show-settings <section>  Start with the settings page up at a section: graphics, display, controls, world
           --settings <file|none> Where the settings page's choices are kept (default %APPDATA%\SmartCore\settings.json;
                                  a run with --screenshot uses none unless one is named). Options here win over them
@@ -290,6 +299,9 @@ internal sealed record AppOptions
                         break;
                     case "--upscaler":
                         options = options with { Upscaler = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--frame-generation":
+                        options = options with { FrameGeneration = Math.Clamp(CommandLine.Int(args, ref i), 1, 6) };
                         break;
                     case "--show-settings":
                         options = options with { ShowSettings = CommandLine.Value(args, ref i) };

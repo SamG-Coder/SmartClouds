@@ -16,6 +16,7 @@ internal static class Program
         AppOptions? start = settingsPath is null ? null : new AppOptions
         {
             Upscaler = settings.Upscaler,
+            FrameGeneration = settings.FrameGeneration,
             Samples = settings.Samples,
             VSync = settings.VSync,
             FarTiles = settings.FarTiles,

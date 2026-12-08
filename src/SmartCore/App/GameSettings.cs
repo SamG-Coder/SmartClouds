@@ -18,6 +18,12 @@ internal sealed class GameSettings
     /// <summary>Samples per pixel for anti-aliasing: 2, 4 or 8. Taken up when the game next starts.</summary>
     public int Samples { get; set; } = 8;
 
+    /// <summary>
+    /// Frames shown for each one drawn by NVIDIA's frame generation: 1 for none, 2 to 6. Turning it on
+    /// from off is taken up when the game next starts (Vulkan is then taken from NVIDIA Streamline).
+    /// </summary>
+    public int FrameGeneration { get; set; } = 1;
+
     /// <summary>The far ground drawn into kept pictures, tile by tile (true), or shaded from what covers it.</summary>
     public bool FarTiles { get; set; } = true;
 
@@ -56,7 +62,7 @@ internal sealed class GameSettings
 
     /// <summary>True if every setting is the same as another's.</summary>
     public bool SameAs(GameSettings other) =>
-        Upscaler == other.Upscaler && Samples == other.Samples && FarTiles == other.FarTiles && PathTracedClouds == other.PathTracedClouds
+        Upscaler == other.Upscaler && FrameGeneration == other.FrameGeneration && Samples == other.Samples && FarTiles == other.FarTiles && PathTracedClouds == other.PathTracedClouds
         && VSync == other.VSync && FieldOfView == other.FieldOfView && Brightness == other.Brightness && Hud == other.Hud
         && MouseSensitivity == other.MouseSensitivity && TimeScale == other.TimeScale && Wind == other.Wind;
 }

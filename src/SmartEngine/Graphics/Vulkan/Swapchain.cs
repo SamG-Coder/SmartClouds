@@ -11,6 +11,7 @@ public sealed unsafe class Swapchain : IDisposable
 {
     private readonly VulkanContext _ctx;
     private bool _vsync;
+    private readonly bool _plainFormat;
 
     /// <summary>True if presenting waits for the display's refresh. A change is taken up the next time the swapchain is recreated.</summary>
     public bool VSync
@@ -32,10 +33,15 @@ public sealed unsafe class Swapchain : IDisposable
     /// <summary>True if images can be copied back to the CPU (screenshots).</summary>
     public bool CanReadBack { get; private set; }
 
-    public Swapchain(VulkanContext ctx, uint width, uint height, bool vsync)
+    /// <param name="plainFormat">
+    /// True for an 8-bit format the presentation engine takes as it is (UNORM), not one written as sRGB:
+    /// the picture is then drawn elsewhere, in sRGB, and copied in (NVIDIA's frame generation takes no other).
+    /// </param>
+    public Swapchain(VulkanContext ctx, uint width, uint height, bool vsync, bool plainFormat = false)
     {
         _ctx = ctx;
         _vsync = vsync;
+        _plainFormat = plainFormat;
         if (!Recreate(width, height))
         {
             throw new InvalidOperationException("Cannot create a swapchain for a zero-sized window.");
@@ -144,7 +150,15 @@ public sealed unsafe class Swapchain : IDisposable
         return true;
     }
 
-    /// <summary>Prefers an 8-bit sRGB format so shaders can output linear colour.</summary>
+    /// <summary>The sRGB format with the same bytes as an 8-bit one (as it is, if it is sRGB already).</summary>
+    public static Format SrgbOf(Format format) => format switch
+    {
+        Format.B8G8R8A8Unorm => Format.B8G8R8A8Srgb,
+        Format.R8G8B8A8Unorm => Format.R8G8B8A8Srgb,
+        _ => format,
+    };
+
+    /// <summary>Prefers an 8-bit sRGB format so shaders can output linear colour (or the plain one with the same bytes, if asked).</summary>
     private SurfaceFormatKHR ChooseSurfaceFormat()
     {
         uint count = 0;
@@ -157,7 +171,9 @@ public sealed unsafe class Swapchain : IDisposable
 
         foreach (SurfaceFormatKHR candidate in formats)
         {
-            bool srgb = candidate.Format is Format.B8G8R8A8Srgb or Format.R8G8B8A8Srgb;
+            bool srgb = _plainFormat
+                ? candidate.Format is Format.B8G8R8A8Unorm or Format.R8G8B8A8Unorm
+                : candidate.Format is Format.B8G8R8A8Srgb or Format.R8G8B8A8Srgb;
             if (srgb && candidate.ColorSpace == ColorSpaceKHR.SpaceSrgbNonlinearKhr)
             {
                 return candidate;

@@ -244,7 +244,8 @@ internal sealed class Application : IDisposable
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
-            withBuildings: true, _ui.Draw.Font, _land, options.Profile, options.FullDetail, options.FarTiles, options.Upscaler);
+            withBuildings: true, _ui.Draw.Font, _land, options.Profile, options.FullDetail, options.FarTiles, options.Upscaler,
+            options.FrameGeneration);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -277,6 +278,7 @@ internal sealed class Application : IDisposable
 
         // The settings as this run starts with them: what was kept, with the command line's options over it.
         _settings.Upscaler = _renderer.Upscaler.Id;
+        _settings.FrameGeneration = options.FrameGeneration;
         _settings.Samples = options.Samples;
         _settings.VSync = options.VSync;
         _settings.FarTiles = options.FarTiles;
@@ -314,6 +316,8 @@ internal sealed class Application : IDisposable
 
         while (!_window.IsClosing)
         {
+            // Reflex's wait, while frames are generated: before the input is read.
+            _renderer.FrameStarts();
             _window.DoEvents();
             if (_window.IsClosing)
             {
@@ -364,7 +368,8 @@ internal sealed class Application : IDisposable
             titleTimer += frameSeconds;
             if (titleTimer >= 0.5)
             {
-                UpdateTitle(titleFrames / titleTimer);
+                int shown = _renderer.TakeFramesShown();
+                UpdateTitle(titleFrames / titleTimer, shown >= 0 ? shown / titleTimer : null);
                 titleTimer = 0;
                 titleFrames = 0;
             }
@@ -1082,7 +1087,8 @@ internal sealed class Application : IDisposable
         }
     }
 
-    private void UpdateTitle(double fps)
+    /// <param name="shownFps">Frames a second that went to the screen, drawn and generated, while frames are generated; null if not.</param>
+    private void UpdateTitle(double fps, double? shownFps = null)
     {
         int hours = (int)_sun.TimeOfDay;
         int minutes = (int)((_sun.TimeOfDay - hours) * 60f);
@@ -1090,7 +1096,8 @@ internal sealed class Application : IDisposable
         string lawn = _drawLawn ? _lawn.Target.Name : "no lawn";
 
         _window.Title =
-            $"{Title}  |  {fps:F0} fps  |  {_weather.Target.Name}, {QualityName}  |  {lawn}  |  {hours:00}:{minutes:00}  |  {speed}";
+            $"{Title}  |  {(shownFps is { } shown && _renderer.FrameGenerationMultiplier > 1 ? $"{shown:F0} fps ({fps:F0} drawn)" : $"{fps:F0} fps")}  |  "
+            + $"{_weather.Target.Name}, {QualityName}  |  {lawn}  |  {hours:00}:{minutes:00}  |  {speed}";
     }
 
     /// <summary>
@@ -1132,6 +1139,11 @@ internal sealed class Application : IDisposable
             if (now.Upscaler != was.Upscaler)
             {
                 _renderer.ChooseUpscaler(now.Upscaler);
+            }
+
+            if (now.FrameGeneration != was.FrameGeneration)
+            {
+                _renderer.FrameGenerationMultiplier = now.FrameGeneration;
             }
 
             if (now.FarTiles != was.FarTiles)

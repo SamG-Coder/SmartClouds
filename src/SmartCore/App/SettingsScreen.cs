@@ -157,6 +157,8 @@ internal sealed class SettingsScreen
             ui.Hint(chosen.Description);
         }
 
+        FrameGeneration(ui, settings, facts.Renderer);
+
         ui.Space(6f);
         ui.Label("Anti-aliasing - samples per pixel");
         ui.PushScope(11);
@@ -188,6 +190,42 @@ internal sealed class SettingsScreen
         else
         {
             ui.Hint("Fast (path tracing needs a GPU with ray queries).");
+        }
+    }
+
+    /// <summary>NVIDIA's frame generation: off, or frames shown for each one drawn - as many as this GPU can.</summary>
+    private static void FrameGeneration(UiContext ui, GameSettings settings, Renderer renderer)
+    {
+        ui.Space(6f);
+        ui.Label("Frame generation - frames shown for each one drawn (NVIDIA DLSS)");
+        string? why = renderer.FrameGenerationUnavailable;
+        bool started = renderer.FrameGenerationMultiplier > 1 || why is null;
+
+        // Not started this run: any can be chosen, for the next; started, as many as the GPU can.
+        int most = why is null ? renderer.MostFrameGeneration : 6;
+        ui.PushScope(14);
+        ui.BeginRow(most);
+        for (int multiplier = 1; multiplier <= most; multiplier++)
+        {
+            if (ui.Choice(multiplier == 1 ? "Off" : ui.Format($"{multiplier}x"), settings.FrameGeneration == multiplier))
+            {
+                settings.FrameGeneration = multiplier;
+            }
+        }
+
+        ui.EndRow();
+        ui.PopScope();
+        if (why is not null && !started && settings.FrameGeneration > 1)
+        {
+            ui.Hint("Taken up when the game next starts.");
+        }
+        else if (why is not null && settings.FrameGeneration > 1)
+        {
+            ui.Hint(ui.Format($"Unavailable: {why}."));
+        }
+        else if (settings.FrameGeneration > 1)
+        {
+            ui.Hint("Made between the frames drawn from their motion; vertical sync is off while it is on.");
         }
     }
 
