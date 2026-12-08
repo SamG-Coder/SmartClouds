@@ -104,6 +104,37 @@ public sealed class Groundwork(Earth earth, IGround ground, Inventory pack)
         return down;
     }
 
+    /// <summary>
+    /// Rakes the ground round a spot towards a level (Earth.Rake): earth that is cut beyond what is
+    /// filled goes into the pack - or, with no room there, stays as a heap where it was raked - and
+    /// earth to fill with beyond what is cut comes out of it, topsoil first.
+    /// </summary>
+    public void RakeTo(Vector2 spot, float radius, float strength, float level)
+    {
+        float topsoil = pack.Count(SoilStack.NameOf(Soil.Topsoil)), gravel = pack.Count(SoilStack.NameOf(Soil.Gravel));
+        (_, float brought, float carried) = earth.Rake(spot, radius, strength, level, bring: topsoil + gravel, room: SoilStack.MostLitres);
+        if (brought > 0f)
+        {
+            float fromTopsoil = pack.Take(SoilStack.NameOf(Soil.Topsoil), brought);
+            pack.Take(SoilStack.NameOf(Soil.Gravel), brought - fromTopsoil);
+        }
+        else if (carried > 0f)
+        {
+            float left = pack.Give(new SoilStack(Soil.Topsoil, carried, this));
+            if (left > 0.05f)
+            {
+                earth.Drop(spot, left, Soil.Topsoil);
+                Refuse("The pack is full: what the rake cuts stays where it was.");
+            }
+        }
+
+        // With nothing to fill with, what lies below the level stays below it.
+        if (brought <= 0f && topsoil + gravel <= 0f && level > ground.HeightAt(spot) + 0.01f)
+        {
+            Refuse("No earth in the pack to fill the low side with: dig some first.");
+        }
+    }
+
     /// <summary>Says why something could not be done, on the screen for a moment.</summary>
     public void Refuse(string why)
     {

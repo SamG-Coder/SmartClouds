@@ -186,11 +186,14 @@ internal sealed class Renderer : IDisposable
 
         _shade = new SolidShadows(_ctx);
         _sky = new CloudSky(_ctx, SceneExtent);
-        _earth = new EarthRenderer(_ctx, _scene.Samples, SkyOverEarth(), _shade.Map);
         _land = land;
         _timer = profile ? new GpuTimer(_ctx) : null;
         _landImages = land is null ? null : new LandImages(_ctx, land);
-        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map, _earth.Map, land is null ? null : new LandForLawn(land, _landImages!), fullDetail > 0f, fullDetail > 0f ? fullDetail : 300f, farTiles);
+        LandForLawn? landHere = land is null ? null : new LandForLawn(land, _landImages!);
+
+        // The worked ground lies on the land, and the lawn grows on both.
+        _earth = new EarthRenderer(_ctx, _scene.Samples, SkyOverEarth(), _shade.Map, landHere);
+        _lawn = new LawnRenderer(_ctx, _scene.Samples, SkyOverLawn(), _shade.Map, _earth.Map, landHere, fullDetail > 0f, fullDetail > 0f ? fullDetail : 300f, farTiles);
         _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
         _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
         _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);

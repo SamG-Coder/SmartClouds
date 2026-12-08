@@ -2,6 +2,7 @@
 #define SMARTEARTH_EARTH_MAP_GLSL
 
 #include "earth_frame.glsl"
+#include "earth_land.glsl"
 
 // The worked ground as a picture (Rendering/EarthMap.cs): for every point of a grid how far the
 // surface has gone up or down from the level lawn, how much lawn is left, how loose the earth

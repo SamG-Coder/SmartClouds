@@ -74,7 +74,7 @@ void main()
     // Where the grain of this cell lies - which does not depend on what the ground is like - and what the ground is like there.
     vec2 xz = grainIn(cell, anywhere).site * size;
     float reach = big ? BIG_LUMPS_TO : LUMPS_TO;
-    float shown = 1.0 - smoothstep(0.75 * reach, reach, length(vec3(xz - frame.camera.xz, frame.camera.y)));
+    float shown = 1.0 - smoothstep(0.75 * reach, reach, length(vec3(xz - frame.camera.xz, eyeAboveGround())));
     if (shown <= 0.0)
     {
         return;
@@ -103,11 +103,11 @@ void main()
     vec3 local = corner * axes * pulled;
 
     // It lies on the ground as the ground lies: on the side of a heap it leans with the slope.
-    vec2 lie = groundSlopeAt(xz);
+    vec2 lie = groundSlopeAt(xz) + landSlope(xz);
     vec3 up = normalize(vec3(-lie.x, 1.0, -lie.y));
     vec3 alongIt = normalize(vec3(grain.along.x, dot(grain.along, lie), grain.along.y));
     vec3 acrossIt = cross(up, alongIt);
-    vec3 foot = vec3(xz.x, ground.height, xz.y) + up * (grain.lift * size * shown);
+    vec3 foot = vec3(xz.x, landHeight(xz) + ground.height, xz.y) + up * (grain.lift * size * shown);
     vec3 world = foot - up * (grain.ball * GRAIN_FOOT * size * shown) + alongIt * local.x + up * local.y + acrossIt * local.z;
     vec3 outward = corner / axes;   // (how a ball squashed to these sizes faces at this corner)
 

@@ -1,5 +1,6 @@
 using System.Numerics;
 using SmartEngine.Graphics.Vulkan;
+using SmartEarth;
 using SmartGrass.Lawn;
 using SmartWorld.Biomes;
 using SmartWorld.Land;
@@ -8,11 +9,11 @@ using SmartWorld.Rendering;
 namespace SmartCore.Rendering;
 
 /// <summary>
-/// The land round the camera (Smart World) as the lawn takes it (Smart Grass): the two modules know
-/// nothing of each other, and meet here. What covers the ground is packed by the one
-/// (<c>GroundCover.Pack</c>) in the layout the other reads (<see cref="LawnCover.Pack"/>).
+/// The land round the camera (Smart World) as the lawn takes it (Smart Grass), and the worked ground
+/// that lies on it (Smart Earth): the modules know nothing of each other, and meet here. What covers
+/// the ground is packed by the one (<c>GroundCover.Pack</c>) in the layout the other reads (<see cref="LawnCover.Pack"/>).
 /// </summary>
-internal sealed class LandForLawn(LandAround land, LandImages images) : ILawnLand
+internal sealed class LandForLawn(LandAround land, LandImages images) : ILawnLand, IEarthLand
 {
     /// <summary>The square of the land whose samples are a tile of the lawn apart.</summary>
     private static readonly int TileLevel = (int)MathF.Round(MathF.Log2(ILawnLand.GrassTileSize / LandAround.FinestSpacing));

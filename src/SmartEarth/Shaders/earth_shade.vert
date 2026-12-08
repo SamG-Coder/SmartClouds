@@ -17,5 +17,5 @@ void main()
 {
     Block block = blocks[gl_InstanceIndex];
     vec2 xz = block.origin + vec2(blockGridPoint(gl_VertexIndex)) * (block.size / float(BLOCK_QUADS));
-    gl_Position = pass.worldToMap * vec4(xz.x, smoothGroundAt(xz).height, xz.y, 1.0);
+    gl_Position = pass.worldToMap * vec4(xz.x, landHeight(xz) + smoothGroundAt(xz).height, xz.y, 1.0);
 }

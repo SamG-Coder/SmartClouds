@@ -196,7 +196,7 @@ internal sealed record AppOptions
           --hud | --no-hud       Draw the hand's slots and what the item in hand shows, or not
                                  (default: drawn, except in a --screenshot that starts with nothing in hand)
           --hand <steps>         Work the item in hand without the mouse, a step a frame, for stills of it:
-                                 menu, menu-up, use, alt, turn, look:x:y, door, wait; commas between steps, + within one
+                                 menu, menu-up, use, alt, turn, look:x:y, door, slot:n, view:yaw:pitch, wait; commas between steps, + within one, step*n for n frames
           --plan <file>          Keep what is built by hand in this file: read at the start, written at every change
                                  (the ground as it has been dug, and what is carried, are kept beside it)
           --earth <file|sample>  Start from ground written to a file, or from a sample garden: a hole, heaps, a raked bed

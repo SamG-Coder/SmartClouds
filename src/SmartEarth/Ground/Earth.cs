@@ -70,6 +70,20 @@ public sealed class Earth
     /// <summary>... and the steepest the cut side of a hole in firm ground will stand: about 55 degrees.</summary>
     private const float CutSlope = 1.45f;
 
+    /// <summary>
+    /// How far one good pull of the rake brings the ground it reaches to the level of all of it (in
+    /// the middle of the rake; less towards its edge): all the way, for each pull of the rake.
+    /// </summary>
+    private const float LevelPull = 1f;
+
+    /// <summary>
+    /// How much a point is pulled towards that level for how much of the rake reaches it: in full
+    /// over the middle of the rake, less only towards its edge, so that it leaves a level bed and not
+    /// a dome. (Raking a slope round and round for 7 s at one spot took the half metre in the middle
+    /// from 7.5 cm out of level to 3: measured, with a 1.2 m square of land 15 cm out of level.)
+    /// </summary>
+    private static float Pulled(float share) => MathF.Min(share * 3f, 1f);
+
     /// <summary>How loose a rake leaves the top of the earth, however often it goes over it.</summary>
     private const float RakedLoose = 0.28f;
 
@@ -131,6 +145,13 @@ public sealed class Earth
     /// every point a tool reaches, a thousand or so at a time: it should be quick.)
     /// </summary>
     public Func<Vector2, bool>? Fixed { get; set; }
+
+    /// <summary>
+    /// The height of the ground as it was, under the earth, at a spot (m): the land it lies on. Null
+    /// for level ground at 0 everywhere. What is kept here is how far the surface is above or below
+    /// that; the rake levels the surface itself, land and earth together (<see cref="Rake"/>).
+    /// </summary>
+    public Func<Vector2, float>? Under { get; set; }
 
     /// <summary>The squares in which something has changed since this was last asked. The list is good until it is asked again.</summary>
     internal ReadOnlySpan<Chunk> TakeChanged()
@@ -263,6 +284,9 @@ public sealed class Earth
         /// <summary>Room for a tool's own sums: how much of its work each point gets, and the heights as they stood before a pass.</summary>
         public float[] Share = [], Level = [];
 
+        /// <summary>The height of the ground as it was under each point (m): the land (<see cref="Under"/>); 0 on level ground, or if not asked for.</summary>
+        public float[] Base = [];
+
         /// <summary>The squares the patch lies over, looked up once: the first of them, how many across, and the squares (null where there is none).</summary>
         public int FirstX, FirstZ, SquaresWide;
         public Chunk?[] Squares = [];
@@ -302,7 +326,7 @@ public sealed class Earth
             {
                 int room = Math.Max(Count, 2 * Height.Length);
                 (Height, Cover, Loose, Gravel, Was) = (new float[room], new float[room], new float[room], new float[room], new float[room]);
-                (Holds, Share, Level, _fixed) = (new float[room], new float[room], new float[room], new byte[room]);
+                (Holds, Share, Level, Base, _fixed) = (new float[room], new float[room], new float[room], new float[room], new byte[room]);
             }
 
             Array.Clear(_fixed, 0, Count);
@@ -319,7 +343,8 @@ public sealed class Earth
         }
     }
 
-    private Patch Take(Vector2 spot, float reach)
+    /// <param name="withBase">True to have the land under each point as well (<see cref="Patch.Base"/>).</param>
+    private Patch Take(Vector2 spot, float reach, bool withBase = false)
     {
         int i0 = (int)MathF.Floor((spot.X - reach) / Spacing), i1 = (int)MathF.Ceiling((spot.X + reach) / Spacing);
         int j0 = (int)MathF.Floor((spot.Y - reach) / Spacing), j1 = (int)MathF.Ceiling((spot.Y + reach) / Spacing);
@@ -354,6 +379,18 @@ public sealed class Earth
 
         Array.Copy(patch.Height, patch.Was, patch.Count);
         Array.Clear(patch.Holds, 0, patch.Count);
+        Array.Clear(patch.Base, 0, patch.Count);
+        if (withBase && Under is { } under)
+        {
+            for (int b = 0; b < patch.Deep; b++)
+            {
+                for (int a = 0; a < patch.Wide; a++)
+                {
+                    patch.Base[patch.At(a, b)] = under(patch.Spot(a, b));
+                }
+            }
+        }
+
         return patch;
     }
 
@@ -560,13 +597,22 @@ public sealed class Earth
     /// <summary>
     /// Draws a rake over the ground round a spot. On lawn it tears the grass out and leaves the
     /// earth bare; on earth that has been dug or tipped out it pulls the high places into the
-    /// low ones and leaves it firm and level.
+    /// low ones and leaves it firm and level - level as a floor is, on land as well: it is the
+    /// surface it evens out, the land under the earth and the earth together, so on a slope it cuts
+    /// into the high side and fills the low one, losing none, till the ground it reaches is flat.
     /// </summary>
     /// <param name="strength">How hard: 1 is one good pull of the rake.</param>
-    /// <returns>True if anything changed.</returns>
-    public bool Rake(Vector2 spot, float radius = 0.30f, float strength = 1f)
+    /// <param name="level">
+    /// The height to rake the ground to (m, land and earth together): where a stroke began
+    /// (<see cref="LevelAround"/>). Null to rake it to the level of the ground it reaches, as it is.
+    /// </param>
+    /// <param name="bring">Raking to a level: the most earth that may be brought to fill what is below it beyond what is cut (litres): what is carried.</param>
+    /// <param name="room">... and the most that may be carried off of what is cut beyond what is filled.</param>
+    /// <returns>Whether anything changed, and the earth brought to it and carried off it (litres).</returns>
+    public (bool Changed, float Brought, float Carried) Rake(
+        Vector2 spot, float radius = 0.30f, float strength = 1f, float? level = null, float bring = 0f, float room = 0f)
     {
-        Patch patch = Take(spot, radius + 2f * Spacing);
+        Patch patch = Take(spot, radius + 2f * Spacing, withBase: true);
         int before = Version;
         (int a0, int b0, int a1, int b1) = Reached(patch, spot, radius);
         (a0, b0, a1, b1) = (Math.Max(a0, 1), Math.Max(b0, 1), Math.Min(a1, patch.Wide - 2), Math.Min(b1, patch.Deep - 2));
@@ -587,7 +633,11 @@ public sealed class Earth
         for (int pass = 0; pass < 10; pass++)
         {
             // Each point towards the mean of the four round it, which moves earth and loses none: what one point gives, its neighbours get.
-            Array.Copy(patch.Height, patch.Level, patch.Count);
+            // (The surface's heights: the land under the earth and the earth on it.)
+            for (int at = 0; at < patch.Count; at++)
+            {
+                patch.Level[at] = patch.Height[at] + patch.Base[at];
+            }
             for (int b = b0; b <= b1; b++)
             {
                 for (int a = a0; a <= a1; a++)
@@ -609,6 +659,66 @@ public sealed class Earth
             }
         }
 
+        // And towards a level: a slope is smooth already, and evening out point by point leaves it a
+        // slope, so the rake also cuts into the high side and fills the low one - to the level the
+        // stroke began at, or else to the mean of what it reaches - each point as much as the rake
+        // reaches it.
+        float aim = level ?? Mean();
+        float cut = 0f, filled = 0f;
+        for (int b = b0; b <= b1; b++)
+        {
+            for (int a = a0; a <= a1; a++)
+            {
+                int at = patch.At(a, b);
+                float change = LevelPull * hard * Pulled(patch.Share[at]) * (aim - patch.Height[at] - patch.Base[at]);
+                patch.Level[at] = change;
+                (cut, filled) = change < 0f ? (cut - change, filled) : (cut, filled + change);
+            }
+        }
+
+        // What is cut fills what is filled, earth for earth; what is over is carried off, and what is
+        // short is brought - as far as there is room for the one and earth for the other.
+        const float LitresAPoint = Spacing * Spacing * 1000f;
+        float cutShare = 1f, fillShare = 1f;
+        if (filled > cut && (filled - cut) * LitresAPoint > bring)
+        {
+            fillShare = (cut + bring / LitresAPoint) / filled;
+        }
+        else if (cut > filled && (cut - filled) * LitresAPoint > room)
+        {
+            cutShare = (filled + room / LitresAPoint) / cut;
+        }
+
+        for (int b = b0; b <= b1; b++)
+        {
+            for (int a = a0; a <= a1; a++)
+            {
+                int at = patch.At(a, b);
+                patch.Height[at] += patch.Level[at] * (patch.Level[at] < 0f ? cutShare : fillShare);
+            }
+        }
+
+        (cut, filled) = (cut * cutShare, filled * fillShare);
+        float brought = MathF.Max(filled - cut, 0f) * LitresAPoint, carried = MathF.Max(cut - filled, 0f) * LitresAPoint;
+
+        // (The mean of the ground the rake reaches, each point weighed by how much it is reached: losing none when raked to.)
+        float Mean()
+        {
+            float weights = 0f, sum = 0f;
+            for (int b = b0; b <= b1; b++)
+            {
+                for (int a = a0; a <= a1; a++)
+                {
+                    int at = patch.At(a, b);
+                    float pulled = Pulled(patch.Share[at]);
+                    weights += pulled;
+                    sum += pulled * (patch.Height[at] + patch.Base[at]);
+                }
+            }
+
+            return weights > 0f ? sum / weights : 0f;
+        }
+
         for (int b = b0; b <= b1; b++)
         {
             for (int a = a0; a <= a1; a++)
@@ -627,7 +737,36 @@ public sealed class Earth
         }
 
         PutBack(patch);
-        return Version != before;
+        return (Version != before, brought, carried);
+    }
+
+    /// <summary>
+    /// The level a stroke of the rake that begins at a spot rakes to (m, land and earth together): the
+    /// mean of the ground round the edge of the rake there, and a little past it. So a stroke begun on
+    /// a hole fills it to the ground round it, one begun on a heap takes it down to that, and on a
+    /// slope it is the height in the middle.
+    /// </summary>
+    public float LevelAround(Vector2 spot, float radius)
+    {
+        const float From = 0.8f, To = 1.5f;
+        Patch patch = Take(spot, To * radius + 2f * Spacing, withBase: true);
+        (int a0, int b0, int a1, int b1) = Reached(patch, spot, To * radius);
+        float count = 0f, sum = 0f;
+        for (int b = b0; b <= b1; b++)
+        {
+            for (int a = a0; a <= a1; a++)
+            {
+                float away = Vector2.Distance(patch.Spot(a, b), spot) / radius;
+                if (away is >= From and <= To)
+                {
+                    int at = patch.At(a, b);
+                    sum += patch.Height[at] + patch.Base[at];
+                    count++;
+                }
+            }
+        }
+
+        return count > 0f ? sum / count : 0f;
     }
 
     /// <summary>
@@ -771,6 +910,50 @@ public sealed class Earth
                 patch.Gravel[at] = Math.Clamp((-patch.Height[at] - TopsoilDepth + 0.03f) / 0.06f, 0f, 1f);
             }
         }
+    }
+
+    /// <summary>
+    /// Makes the ground over a rectangle level at a height (m, land and earth together) - what a piece
+    /// of a building is put down on - cut down or filled up to it, and round it a skirt of ground
+    /// sloping from that height back to the ground as it was. Under the rectangle the lawn is gone and
+    /// the earth firm; on the skirt the earth is turned over.
+    /// </summary>
+    /// <param name="min">The rectangle's least corner (x, z), in metres.</param>
+    /// <param name="max">... and its most.</param>
+    /// <param name="skirt">How far round it the ground slopes back (m).</param>
+    public void LevelTo(Vector2 min, Vector2 max, float height, float skirt = 0.35f)
+    {
+        Vector2 middle = 0.5f * (min + max), half = 0.5f * (max - min);
+        Patch patch = Take(middle, MathF.Max(half.X, half.Y) + skirt + 2f * Spacing, withBase: true);
+        for (int b = 0; b < patch.Deep; b++)
+        {
+            for (int a = 0; a < patch.Wide; a++)
+            {
+                Vector2 spot = patch.Spot(a, b);
+                float outside = Vector2.Max(Vector2.Max(min - spot, spot - max), Vector2.Zero).Length();
+                if (outside >= skirt)
+                {
+                    continue;
+                }
+
+                // From the height itself under it to the ground as it was at the skirt's edge, smoothly.
+                int at = patch.At(a, b);
+                float keep = outside / skirt;
+                keep = keep * keep * (3f - 2f * keep);
+                float surface = patch.Height[at] + patch.Base[at];
+                patch.Height[at] = height + (surface - height) * keep - patch.Base[at];
+                if (outside <= 0f)
+                {
+                    (patch.Cover[at], patch.Loose[at]) = (0f, 0f);
+                }
+                else
+                {
+                    (patch.Cover[at], patch.Loose[at]) = (MathF.Min(patch.Cover[at], keep), MathF.Max(patch.Loose[at], 0.6f * (1f - keep)));
+                }
+            }
+        }
+
+        PutBack(patch);
     }
 
     /// <summary>
