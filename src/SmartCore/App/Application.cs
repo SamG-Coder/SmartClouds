@@ -61,6 +61,19 @@ internal sealed class Application : IDisposable
     private readonly Flooring _flooring;
     private readonly Inventory _pack;
     private readonly InventoryScreen _packScreen;
+    private readonly SettingsScreen _settingsScreen = new();
+
+    /// <summary>The settings as they are now (shown and changed on the settings page), as they were last taken up, and where they are kept (null: not kept).</summary>
+    private readonly GameSettings _settings;
+    private GameSettings _settingsApplied;
+    private GameSettings _settingsSaved;
+    private readonly string? _settingsPath;
+    private long _settingsChangedAt;
+    private readonly string[] _weatherNames = [.. WeatherPreset.All.Select(preset => preset.Name)];
+    private readonly string[] _lawnNames = [.. LawnPreset.All.Select(preset => preset.Name)];
+
+    /// <summary>How far the view turns for a pixel of the mouse's travel at a sensitivity of 1 (radians).</summary>
+    private const float BaseSensitivity = 0.0022f;
     private readonly Groundwork _groundwork;
     private readonly Spade _spade;
     private readonly Rake _rake;
@@ -111,8 +124,12 @@ internal sealed class Application : IDisposable
     private int _viewIndex;
     private string? _pendingScreenshot;
 
-    public Application(AppOptions options)
+    /// <param name="settings">The settings kept from last time (the command line's options already won over them).</param>
+    /// <param name="settingsPath">Where the settings are kept, or null if this run does not keep them.</param>
+    public Application(AppOptions options, GameSettings settings, string? settingsPath)
     {
+        _settings = settings;
+        _settingsPath = settingsPath;
         if (options.Map == MapKind.Biomes)
         {
             // Nothing that is built, laid or dug yet stands on land that is not level: on a land made
@@ -225,7 +242,7 @@ internal sealed class Application : IDisposable
 
         _renderer = new Renderer(
             _window, options.VSync, options.Validation, options.Samples, options.RayTracing, options.Road,
-            withBuildings: true, _ui.Draw.Font, _land, options.Profile, options.FullDetail, options.FarTiles);
+            withBuildings: true, _ui.Draw.Font, _land, options.Profile, options.FullDetail, options.FarTiles, options.Upscaler);
         _window.FramebufferResize += _ => _renderer.NotifyResized();
 
         _quality = options.Quality ?? RenderQuality.Fast;
@@ -254,7 +271,35 @@ internal sealed class Application : IDisposable
         Log.Info("Time:    T/G = later/earlier in the day, P = pause, -/= = slower/faster");
         Log.Info($"Road:    {string.Join(", ", RoadPreset.All.Select((p, i) => $"F{LawnPreset.All.Count + i + 1} = {p.Name}"))}");
         Log.Info($"Buildings: {options.Buildings?.Name ?? "none"} - {_build.Plan.Count} pieces on the grid, {_build.Estate.FaceCount} faces in all; N = on/off");
-        Log.Info($"Other:   C = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = quit (or give the mouse back)");
+        Log.Info($"Other:   C = clouds fast / path traced (now {QualityName}), F12 = screenshot, Esc = give the mouse back, then the settings page");
+
+        // The settings as this run starts with them: what was kept, with the command line's options over it.
+        _settings.Upscaler = _renderer.Upscaler.Id;
+        _settings.Samples = options.Samples;
+        _settings.VSync = options.VSync;
+        _settings.FarTiles = options.FarTiles;
+        _settings.PathTracedClouds = _quality == RenderQuality.PathTraced;
+        _settings.FieldOfView = MathF.Round(_camera.FovY * RadiansToDegrees);
+        _settings.TimeScale = _clock.TimeScale;
+        _settings.Hud = _hud;
+        if (options.Exposure is { } exposure)
+        {
+            _settings.Brightness = exposure / DefaultExposure;
+        }
+        else
+        {
+            _camera.Exposure = DefaultExposure * _settings.Brightness;
+        }
+
+        _view.Look.Sensitivity = BaseSensitivity * _settings.MouseSensitivity;
+        _windStrength = _settings.Wind;
+        _settingsApplied = _settings.Copy();
+        _settingsSaved = _settings.Copy();
+        if (options.ShowSettings is { } section)
+        {
+            _settingsScreen.Open(section);
+            _controls.CaptureOnClick = false;
+        }
     }
 
     public void Run()
@@ -293,7 +338,8 @@ internal sealed class Application : IDisposable
             bool drawn = _renderer.DrawFrame(
                 _camera, _sun, _weather, (float)_clock.Time, _quality,
                 _lawn.Settings, _wind, _lawnTime, _options.Road ? RoadLayout.Street : null, _road.Settings,
-                _drawBuildings ? _build.Estate : null, _build.Ghost, _earth, _drawLawn, _hud ? _ui.Draw : null, screenshot);
+                _drawBuildings ? _build.Estate : null, _build.Ghost, _earth, _drawLawn,
+                _hud || _settingsScreen.IsOpen || _packScreen.IsOpen ? _ui.Draw : null, screenshot);
             _earthPrepared += _renderer.EarthPrepareTime.TotalSeconds;
             if (drawn)
             {
@@ -350,6 +396,12 @@ internal sealed class Application : IDisposable
             asked = asked with { Look = Vector2.Zero };
         }
 
+        // With the settings page up the game keeps still under it.
+        if (_settingsScreen.IsOpen)
+        {
+            asked = default;
+        }
+
         _view.Update(asked, realSeconds);
         UpdateInterface(menu, mouseMoved, realSeconds);
 
@@ -357,10 +409,12 @@ internal sealed class Application : IDisposable
         {
             if (_keyboard.IsKeyPressed(Key.T)) _sun.AdvanceHours(TimeOfDayKeySpeed * realSeconds);
             if (_keyboard.IsKeyPressed(Key.G)) _sun.AdvanceHours(-TimeOfDayKeySpeed * realSeconds);
-            if (_keyboard.IsKeyPressed(Key.RightBracket)) _windStrength += WindKeySpeed * realSeconds;
-            if (_keyboard.IsKeyPressed(Key.LeftBracket)) _windStrength -= WindKeySpeed * realSeconds;
-            _windStrength = Math.Clamp(_windStrength, 0f, MaxWindStrength);
+            if (_keyboard.IsKeyPressed(Key.RightBracket)) _settings.Wind += WindKeySpeed * realSeconds;
+            if (_keyboard.IsKeyPressed(Key.LeftBracket)) _settings.Wind -= WindKeySpeed * realSeconds;
+            _settings.Wind = Math.Clamp(_settings.Wind, 0f, MaxWindStrength);
         }
+
+        TakeUpSettings();
 
         // The sky runs on its own, faster clock; the grass sways in real time.
         float skySeconds = _clock.Advance(realSeconds);
@@ -418,13 +472,23 @@ internal sealed class Application : IDisposable
 
     private void OnKeyDown(IKeyboard keyboard, Key key, int scancode)
     {
+        // With the settings page up, only Escape (which takes it down) means anything.
+        if (_settingsScreen.IsOpen && key != Key.Escape)
+        {
+            return;
+        }
+
         switch (key)
         {
             case Key.Escape:
-                // The first Escape gives the mouse back (or closes the pack); with the mouse free, Escape quits.
+                // The first Escape gives the mouse back (or closes the pack, or the settings page); with the mouse free, it brings up the settings page.
                 if (_packScreen.IsOpen)
                 {
                     ShowPack(false);
+                }
+                else if (_settingsScreen.IsOpen)
+                {
+                    ShowSettings(false);
                 }
                 else if (_controls.Captured)
                 {
@@ -432,7 +496,7 @@ internal sealed class Application : IDisposable
                 }
                 else
                 {
-                    _window.Close();
+                    ShowSettings(true);
                 }
 
                 break;
@@ -460,7 +524,7 @@ internal sealed class Application : IDisposable
                 _turnAsked = true;
                 break;
             case Key.C:
-                ToggleQuality();
+                _settings.PathTracedClouds = !_settings.PathTracedClouds;
                 break;
             case Key.B:
                 // The hammer, wherever in the hand it is.
@@ -486,10 +550,10 @@ internal sealed class Application : IDisposable
                 Log.Info(_drawLawn ? "Lawn -> on" : "Lawn -> off (sky alone)");
                 break;
             case Key.Minus:
-                _clock.TimeScale *= 0.5f;
+                _settings.TimeScale = _clock.TimeScale * 0.5f;
                 break;
             case Key.Equal:
-                _clock.TimeScale *= 2f;
+                _settings.TimeScale = _clock.TimeScale * 2f;
                 break;
             case >= Key.Number1 and < Key.Number1 + Hand.Slots:
                 // A slot's number takes it in hand, or puts it away again.
@@ -601,7 +665,7 @@ internal sealed class Application : IDisposable
 
         // With the pack up, the mouse is a pointer on it and whatever is in hand is left alone.
         UiInput pointer = new(default, Down: false, Present: false);
-        if (_packScreen.IsOpen)
+        if (_packScreen.IsOpen || _settingsScreen.IsOpen)
         {
             input = default;
             if (_mouse is not null)
@@ -622,7 +686,29 @@ internal sealed class Application : IDisposable
         _ui.Begin(in pointer, new Vector2(pixels.X, pixels.Y));
         _itemHasMouse = _hand.Frame(_ui, _camera, in input);
         _packScreen.Frame(_ui, half: _keyboard?.IsKeyPressed(Key.ShiftLeft) ?? false);
+        SettingsAction asked = _settingsScreen.Frame(_ui, _settings, new SettingsScreen.Facts(
+            _renderer, _renderer.Samples, _renderer.SupportsPathTracing, _settingsPath, _weatherNames, _weather.Target.Name, _lawnNames, _lawn.Target.Name));
         _ui.End();
+
+        if (asked.Weather >= 0)
+        {
+            _weather.TransitionTo(WeatherPreset.All[asked.Weather]);
+        }
+
+        if (asked.Lawn >= 0)
+        {
+            SelectLawn(asked.Lawn);
+        }
+
+        if (asked.Resume)
+        {
+            ShowSettings(false);
+        }
+
+        if (asked.Quit)
+        {
+            _window.Close();
+        }
 
         // Whatever changed the plan - the hammer, the brush, a door pushed open - is built now.
         _build.Update(seconds);
@@ -945,18 +1031,6 @@ internal sealed class Application : IDisposable
 
     private string QualityName => _quality == RenderQuality.PathTraced ? "path traced" : "fast";
 
-    private void ToggleQuality()
-    {
-        if (!_renderer.SupportsPathTracing)
-        {
-            Log.Warn("Path tracing is not available on this GPU.");
-            return;
-        }
-
-        _quality = _quality == RenderQuality.PathTraced ? RenderQuality.Fast : RenderQuality.PathTraced;
-        Log.Info($"Clouds -> {QualityName}");
-    }
-
     private void SelectRoad(int index)
     {
         if (index < RoadPreset.All.Count)
@@ -1003,8 +1077,101 @@ internal sealed class Application : IDisposable
             $"{Title}  |  {fps:F0} fps  |  {_weather.Target.Name}, {QualityName}  |  {lawn}  |  {hours:00}:{minutes:00}  |  {speed}";
     }
 
+    /// <summary>
+    /// Brings the settings page up, or takes it down. While it is up the mouse is a pointer, and the
+    /// game keeps still under it.
+    /// </summary>
+    private void ShowSettings(bool show)
+    {
+        if (show == _settingsScreen.IsOpen)
+        {
+            return;
+        }
+
+        if (show)
+        {
+            _settingsScreen.Open();
+            _controls.Release();
+            _controls.CaptureOnClick = false;
+        }
+        else
+        {
+            _settingsScreen.Close();
+            _controls.CaptureOnClick = true;
+            if (_hand.Item is not null)
+            {
+                _controls.Capture();
+            }
+
+            SaveSettings(now: true);
+        }
+    }
+
+    /// <summary>Takes up whatever setting changed since last frame, and keeps the settings once they have been left alone a moment.</summary>
+    private void TakeUpSettings()
+    {
+        GameSettings now = _settings, was = _settingsApplied;
+        if (!now.SameAs(was))
+        {
+            if (now.Upscaler != was.Upscaler)
+            {
+                _renderer.ChooseUpscaler(now.Upscaler);
+            }
+
+            if (now.FarTiles != was.FarTiles)
+            {
+                _renderer.FarTiles = now.FarTiles;
+            }
+
+            if (now.PathTracedClouds != was.PathTracedClouds)
+            {
+                now.PathTracedClouds &= _renderer.SupportsPathTracing;
+                _quality = now.PathTracedClouds ? RenderQuality.PathTraced : RenderQuality.Fast;
+                Log.Info($"Clouds -> {QualityName}");
+            }
+
+            if (now.VSync != was.VSync)
+            {
+                _renderer.VSync = now.VSync;
+            }
+
+            if (now.FieldOfView != was.FieldOfView)
+            {
+                _camera.FovY = now.FieldOfView * DegreesToRadians;
+            }
+
+            if (now.Brightness != was.Brightness)
+            {
+                _camera.Exposure = DefaultExposure * now.Brightness;
+            }
+
+            _hud = now.Hud;
+            _view.Look.Sensitivity = BaseSensitivity * now.MouseSensitivity;
+            _clock.TimeScale = now.TimeScale;
+            _windStrength = now.Wind;
+            _settingsApplied = now.Copy();
+            _settingsChangedAt = Stopwatch.GetTimestamp();
+        }
+
+        SaveSettings(now: false);
+    }
+
+    /// <summary>Writes the settings to their file - half a second after the last change, or at once if asked - if this run keeps them and they changed.</summary>
+    private void SaveSettings(bool now)
+    {
+        if (_settingsPath is null || _settings.SameAs(_settingsSaved)
+            || (!now && Stopwatch.GetElapsedTime(_settingsChangedAt).TotalSeconds < 0.5))
+        {
+            return;
+        }
+
+        SettingsStore.Save(_settingsPath, _settings);
+        _settingsSaved = _settings.Copy();
+    }
+
     public void Dispose()
     {
+        SaveSettings(now: true);
         SavePlan(now: true);
         if (_packScreen.IsOpen)
         {

@@ -23,6 +23,16 @@ internal sealed record AppOptions
     /// <summary>Samples per pixel for anti-aliasing: 2, 4 or 8.</summary>
     public int Samples { get; init; } = 8;
 
+    /// <summary>
+    /// How the picture is made from the scene (SmartEngine Graphics/Upscaling): "native", "scale-85" to
+    /// "scale-50" (drawn smaller and enlarged), "supersample-2x" or "-3x" (drawn larger and averaged
+    /// down, like a camera). Null for the saved setting, or native.
+    /// </summary>
+    public string? Upscaler { get; init; }
+
+    /// <summary>Start with the settings page up, at a section (Graphics, Display, Controls, World): for stills of it.</summary>
+    public string? ShowSettings { get; init; }
+
     /// <summary>Exit after this many rendered frames. 0 = run until the window is closed.</summary>
     public int FrameLimit { get; init; }
 
@@ -150,6 +160,15 @@ internal sealed record AppOptions
           --validation | --no-validation
                                  Vulkan validation layers (default: on in Debug builds)
           --samples <2|4|8>      Samples per pixel for anti-aliasing (default 8)
+          --upscaler <id>        How the picture is made from the scene: native, scale-85, scale-75, scale-67, scale-50
+                                 (drawn smaller and enlarged), supersample-2x, supersample-3x (drawn larger and averaged
+                                 down, like a camera: smooth grass, slow); with an NVIDIA RTX GPU, in the published game:
+                                 dlss-dlaa, dlss-quality, dlss-balanced, dlss-performance, dlss-ultra-performance
+                                 (the DLSS runtime nvngx_dlss.dll beside the game, or its folder in SMARTCORE_DLSS)
+          --render-scale <1-3>   The same as --upscaler supersample-<n>x (1 = native)
+          --show-settings <section>  Start with the settings page up at a section: graphics, display, controls, world
+          --settings <file|none> Where the settings page's choices are kept (default %APPDATA%\SmartCore\settings.json;
+                                 a run with --screenshot uses none unless one is named). Options here win over them
 
         Sky
           --weather <name>       {string.Join(", ", WeatherPreset.All.Select(p => p.Name))} (default Scattered)
@@ -232,9 +251,10 @@ internal sealed record AppOptions
     private const int DefaultPathTracedScreenshotFrames = 30;
 
     /// <returns>False if the app should not start; <paramref name="error"/> is null when help was requested.</returns>
-    public static bool TryParse(string[] args, out AppOptions options, out string? error)
+    /// <param name="start">What the options are before the command line's: the settings kept from last time, or null for the usual ones.</param>
+    public static bool TryParse(string[] args, out AppOptions options, out string? error, AppOptions? start = null)
     {
-        options = new AppOptions();
+        options = start ?? new AppOptions();
         error = null;
 
         try
@@ -263,6 +283,19 @@ internal sealed record AppOptions
                         break;
                     case "--samples":
                         options = options with { Samples = CommandLine.Int(args, ref i) };
+                        break;
+                    case "--render-scale":
+                        int scale = Math.Clamp(CommandLine.Int(args, ref i), 1, 3);
+                        options = options with { Upscaler = scale == 1 ? "native" : $"supersample-{scale}x" };
+                        break;
+                    case "--upscaler":
+                        options = options with { Upscaler = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--show-settings":
+                        options = options with { ShowSettings = CommandLine.Value(args, ref i) };
+                        break;
+                    case "--settings":
+                        CommandLine.Value(args, ref i);   // (read before the options: SettingsStore.PathFor)
                         break;
                     case "--weather":
                         options = options with { Weather = ParseWeather(args, ref i) };

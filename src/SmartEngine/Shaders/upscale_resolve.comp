@@ -1,0 +1,42 @@
+#version 460
+
+// The first half of enlarging a scene drawn smaller than the screen (Graphics/Upscaling/
+// RenderScaleUpscaler.cs): each pixel's samples averaged into one HDR colour. When the scene is drawn
+// at the screen's size each sample is tone mapped before they are averaged (present.frag), so that
+// one very bright sample - a glint on a blade, the edge of the sun - does not swamp the pixel. Here
+// the same is done with a curve that can be undone: each sample squeezed by 1 / (1 + its brightness
+// on screen), the squeezed ones averaged, and the average unsqueezed - an HDR colour again, which
+// the last pass tone maps as it would the scene.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2DMS scene;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D resolved;
+
+layout(push_constant) uniform Resolve
+{
+    ivec2 size;       // the scene's pixels
+    float exposure;   // the camera's: what the scene's light is multiplied by on the way to the screen
+} resolve;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, resolve.size)))
+    {
+        return;
+    }
+
+    const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+    int samples = textureSamples(scene);
+    vec3 sum = vec3(0.0);
+    for (int s = 0; s < samples; s++)
+    {
+        vec3 colour = texelFetch(scene, pixel, s).rgb * resolve.exposure;
+        sum += colour / (1.0 + dot(colour, LUMA));
+    }
+
+    vec3 squeezed = sum / float(samples);
+    vec3 colour = squeezed / max(1.0 - dot(squeezed, LUMA), 1e-3);
+    imageStore(resolved, pixel, vec4(colour / max(resolve.exposure, 1e-6), 1.0));
+}

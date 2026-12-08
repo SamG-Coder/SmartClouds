@@ -1,0 +1,60 @@
+#version 460
+
+// The second half of enlarging a scene drawn smaller than the screen (Graphics/Upscaling/
+// RenderScaleUpscaler.cs): each pixel on screen from a Catmull-Rom curve through the 4 x 4 pixels of
+// the scene round it - sharper than a straight blend of the nearest four - kept within the darkest
+// and brightest of those four, so that it does not ring along edges.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D source;
+layout(set = 0, binding = 1, rgba16f) uniform writeonly image2D target;
+
+layout(push_constant) uniform Enlarge
+{
+    ivec2 sourceSize;   // the scene's pixels
+    ivec2 targetSize;   // the screen's
+} enlarge;
+
+// The four Catmull-Rom weights at a point t (0 to 1) between the middle two of four samples.
+vec4 weights(float t)
+{
+    return vec4(
+        t * (-0.5 + t * (1.0 - 0.5 * t)),
+        1.0 + t * t * (-2.5 + 1.5 * t),
+        t * (0.5 + t * (2.0 - 1.5 * t)),
+        t * t * (-0.5 + 0.5 * t));
+}
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(pixel, enlarge.targetSize)))
+    {
+        return;
+    }
+
+    vec2 at = (vec2(pixel) + 0.5) * vec2(enlarge.sourceSize) / vec2(enlarge.targetSize) - 0.5;
+    ivec2 corner = ivec2(floor(at));
+    vec2 part = at - vec2(corner);
+    vec4 across = weights(part.x), down = weights(part.y);
+
+    vec3 sum = vec3(0.0);
+    vec3 least = vec3(1e30), most = vec3(0.0);
+    for (int j = 0; j < 4; j++)
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            ivec2 texel = clamp(corner + ivec2(i - 1, j - 1), ivec2(0), enlarge.sourceSize - 1);
+            vec3 colour = texelFetch(source, texel, 0).rgb;
+            sum += colour * across[i] * down[j];
+            if (i >= 1 && i <= 2 && j >= 1 && j <= 2)
+            {
+                least = min(least, colour);
+                most = max(most, colour);
+            }
+        }
+    }
+
+    imageStore(target, pixel, vec4(clamp(sum, least, most), 1.0));
+}

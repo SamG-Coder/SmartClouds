@@ -42,13 +42,16 @@ internal sealed unsafe class PresentPass : IDisposable
         /// w = how far the exposure follows the light.
         /// </summary>
         public Vector4 Metering;
+
+        /// <summary>x = how many times larger each way the scene is than the picture on screen.</summary>
+        public Vector4 Sampling;
     }
 
     private readonly VulkanContext _ctx;
     private readonly DescriptorSetLayout _setLayout;
     private readonly PipelineLayout _layout;
-    private readonly DescriptorSet _set;
-    private Pipeline _pipeline;
+    private readonly DescriptorSet _set, _upscaledSet;
+    private Pipeline _pipeline, _upscaledPipeline;
 
     /// <param name="scene">The multisampled scene to show.</param>
     /// <param name="light">The light on the ground, which the camera meters.</param>
@@ -59,13 +62,20 @@ internal sealed unsafe class PresentPass : IDisposable
         var sampled = new DescriptorBinding(DescriptorType.CombinedImageSampler, ShaderStageFlags.FragmentBit);
         _setLayout = Descriptors.CreateLayout(ctx, sampled, sampled, sampled);
         _layout = PipelineFactory.CreateLayout(ctx, ShaderStageFlags.FragmentBit, (uint)sizeof(CameraConstants), _setLayout);
-        _pipeline = CreatePipeline(colorFormat);
+        (_pipeline, _upscaledPipeline) = CreatePipelines(colorFormat);
 
         _set = Descriptors.Allocate(ctx, _setLayout);
+        _upscaledSet = Descriptors.Allocate(ctx, _setLayout);
         SetSource(scene);
-        Descriptors.WriteSampledImage(ctx, _set, 1, light.Sun, ctx.Samplers.LinearClamp);
-        Descriptors.WriteSampledImage(ctx, _set, 2, light.Sky, ctx.Samplers.LinearClamp);
+        foreach (DescriptorSet set in (ReadOnlySpan<DescriptorSet>)[_set, _upscaledSet])
+        {
+            Descriptors.WriteSampledImage(ctx, set, 1, light.Sun, ctx.Samplers.LinearClamp);
+            Descriptors.WriteSampledImage(ctx, set, 2, light.Sky, ctx.Samplers.LinearClamp);
+        }
     }
+
+    /// <summary>Points the pass at an upscaler's picture (when it makes one: <see cref="SmartEngine.Graphics.Upscaling.IUpscaler.Output"/>). The device must be idle.</summary>
+    public void SetUpscaled(GpuImage picture) => Descriptors.WriteSampledImage(_ctx, _upscaledSet, 0, picture, _ctx.Samplers.NearestClamp);
 
     /// <summary>Points the pass at the scene again after it was recreated. The device must be idle.</summary>
     public void SetSource(GpuImage scene)
@@ -78,16 +88,19 @@ internal sealed unsafe class PresentPass : IDisposable
     public void SetColorFormat(Format colorFormat)
     {
         _ctx.Vk.DestroyPipeline(_ctx.Device, _pipeline, null);
-        _pipeline = CreatePipeline(colorFormat);
+        _ctx.Vk.DestroyPipeline(_ctx.Device, _upscaledPipeline, null);
+        (_pipeline, _upscaledPipeline) = CreatePipelines(colorFormat);
     }
 
     /// <summary>Draws into the colour attachment that is currently being rendered to.</summary>
     /// <param name="light">This frame's light on the ground (the maps must be the ones given to the constructor).</param>
     /// <param name="lawnInView">Whether there is a lawn in front of the sky.</param>
-    public void Record(CommandBuffer cmd, Camera camera, Sun sun, in GroundLight light, bool lawnInView)
+    /// <param name="scale">How many times larger each way the scene is than the picture: each pixel averages that many squared of its pixels.</param>
+    /// <param name="upscaled">True to show the upscaler's picture (<see cref="SetUpscaled"/>) instead of the scene.</param>
+    public void Record(CommandBuffer cmd, Camera camera, Sun sun, in GroundLight light, bool lawnInView, int scale = 1, bool upscaled = false)
     {
         Vk vk = _ctx.Vk;
-        DescriptorSet set = _set;
+        DescriptorSet set = upscaled ? _upscaledSet : _set;
 
         // How much of the picture is lawn decides how much the lawn matters to the camera.
         float groundShare = lawnInView ? Math.Clamp(0.5f - camera.Pitch / camera.FovY, 0f, 1f) : 0f;
@@ -98,22 +111,24 @@ internal sealed unsafe class PresentPass : IDisposable
         {
             Veil = new Vector4(SunlitLawn * (VeilingGlare * groundShare * sunHeight), camera.Exposure),
             Metering = new Vector4(standing, sunHeight, ExposureFollowsLight * groundShare),
+            Sampling = new Vector4(scale, 0f, 0f, 0f),
         };
 
-        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, _pipeline);
+        vk.CmdBindPipeline(cmd, PipelineBindPoint.Graphics, upscaled ? _upscaledPipeline : _pipeline);
         vk.CmdBindDescriptorSets(cmd, PipelineBindPoint.Graphics, _layout, 0, 1, &set, 0, (uint*)null);
         vk.CmdPushConstants(cmd, _layout, ShaderStageFlags.FragmentBit, 0, (uint)sizeof(CameraConstants), &constants);
         vk.CmdDraw(cmd, 3, 1, 0, 0);
     }
 
-    private Pipeline CreatePipeline(Format colorFormat) => PipelineFactory.CreateFullscreen(
-        _ctx, _layout, ShaderLibrary.FullscreenVertex,
-        ShaderLibrary.Load(typeof(PresentPass).Assembly, "present.frag.spv"), colorFormat);
+    private (Pipeline Scene, Pipeline Upscaled) CreatePipelines(Format colorFormat) => (
+        PipelineFactory.CreateFullscreen(_ctx, _layout, ShaderLibrary.FullscreenVertex, ShaderLibrary.Load(typeof(PresentPass).Assembly, "present.frag.spv"), colorFormat),
+        PipelineFactory.CreateFullscreen(_ctx, _layout, ShaderLibrary.FullscreenVertex, ShaderLibrary.Load(typeof(PresentPass).Assembly, "present_upscaled.frag.spv"), colorFormat));
 
     public void Dispose()
     {
         Vk vk = _ctx.Vk;
         vk.DestroyPipeline(_ctx.Device, _pipeline, null);
+        vk.DestroyPipeline(_ctx.Device, _upscaledPipeline, null);
         vk.DestroyPipelineLayout(_ctx.Device, _layout, null);
         vk.DestroyDescriptorSetLayout(_ctx.Device, _setLayout, null);
     }

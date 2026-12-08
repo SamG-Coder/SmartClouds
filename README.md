@@ -14,7 +14,7 @@ by that sky. Nothing in it is a stored mesh or a painted texture.
 
 ## What is in it
 
-One application, `SmartCore`, built from six modules that know nothing of each other:
+One application, `SmartCore`, built from seven modules that know nothing of each other:
 
 | Module | What it makes | Read more |
 | --- | --- | --- |
@@ -25,6 +25,7 @@ One application, `SmartCore`, built from six modules that know nothing of each o
 
 | **Smart Earth** | Ground that can be worked: dug with a spade, heaped up, raked. Topsoil and the gravelly earth under it, every clod and stone a lump of its own; the lawn gives way where it has been | [src/SmartEarth](src/SmartEarth/README.md) |
 | **Smart World** | The maps a game is played on: level ground for ever, or an endless land made from a seed - seas, mountains, rivers that run down to the sea, kinds of country from ice cap to jungle - with the ground every 5 cm. Walked on with `--map biomes`, each biome with its own grass and bare ground | [src/SmartWorld](src/SmartWorld/README.md) |
+| **Smart DLSS** | NVIDIA DLSS Super Resolution as an upscaler, in C# alone: the driver's own NGX library called directly. The scene drawn smaller (or at full size, DLAA) and rebuilt at the window's size from this frame and the ones before | [src/SmartDlss](src/SmartDlss/README.md) |
 
 They share `SmartEngine`, a thin layer over Vulkan.
 
@@ -205,10 +206,14 @@ SmartCore/
    │                             has been worked, Tools/ the spade, the rake and earth that is carried
    ├─ SmartWorld/                The world module - Maps/ the two maps (BiomeMap.cs is the land made from a seed),
    │                             Generation/ its layers: land and sea, water, climate; Biomes/ the kinds of country
-   └─ SmartEngine/               What all seven are built on. Knows nothing about clouds, grass, roads or walls
+   ├─ SmartDlss/                 NVIDIA DLSS as an upscaler - DlssUpscaler.cs is its front door, Ngx/ the
+   │                             driver's NGX library called from C#
+   └─ SmartEngine/               What all eight are built on. Knows nothing about clouds, grass, roads or walls
       ├─ Graphics/Vulkan/        HOW to talk to the GPU: device, swapchain, images, buffers, pipelines,
       │                          uniform blocks, acceleration structures, the frame loop; SolidShadows, the
       │                          shade of solid things on everything else
+      ├─ Graphics/Upscaling/     How the picture is made from the scene: the upscaler interface, the built-in
+      │                          ones, and each pixel's depth and motion for one that gathers frames
       ├─ Shaders/shared/         GLSL every module can include: concrete and its slabs, what a hard surface
       │                          mirrors, sampling the shade
       ├─ Ui/                     The user interface: a list of shapes drawn in one call, a baked font, and an

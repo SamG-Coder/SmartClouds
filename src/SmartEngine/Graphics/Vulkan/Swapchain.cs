@@ -10,7 +10,14 @@ namespace SmartEngine.Graphics.Vulkan;
 public sealed unsafe class Swapchain : IDisposable
 {
     private readonly VulkanContext _ctx;
-    private readonly bool _vsync;
+    private bool _vsync;
+
+    /// <summary>True if presenting waits for the display's refresh. A change is taken up the next time the swapchain is recreated.</summary>
+    public bool VSync
+    {
+        get => _vsync;
+        set => _vsync = value;
+    }
     private SwapchainKHR _handle;
 
     public SwapchainKHR Handle => _handle;

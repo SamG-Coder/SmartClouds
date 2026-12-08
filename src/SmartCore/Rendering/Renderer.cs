@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Numerics;
 using Silk.NET.Maths;
 using Silk.NET.Vulkan;
@@ -7,9 +8,11 @@ using SmartBuildings.Structure;
 using SmartClouds;
 using SmartClouds.Clouds;
 using SmartClouds.Rendering;
+using SmartDlss;
 using SmartEarth;
 using SmartEarth.Ground;
 using SmartEngine;
+using SmartEngine.Graphics.Upscaling;
 using SmartEngine.Graphics.Vulkan;
 using SmartEngine.Scene;
 using SmartEngine.Ui;
@@ -64,6 +67,63 @@ internal sealed class Renderer : IDisposable
 
     private bool _swapchainDirty;
 
+    /// <summary>
+    /// The upscalers offered (SmartEngine Graphics/Upscaling), and the one in use: it says what size
+    /// the scene is drawn at, and turns the scene into the picture on screen. A module adds its own to
+    /// the set (<see cref="Upscalers"/>); one is chosen by id (<see cref="ChooseUpscaler"/>).
+    /// </summary>
+    private readonly UpscalerSet _upscalers = new();
+    private IUpscaler _upscaler;
+    private string? _upscalerAsked;
+    private long _upscaledFrames;
+    private readonly Stopwatch _frameClock = Stopwatch.StartNew();
+
+    /// <summary>Each pixel's depth and motion, made for an upscaler that asks for them; null while the one in use does not.</summary>
+    private SceneMotion? _motion;
+
+    /// <summary>
+    /// What the renderer makes for an upscaler besides the scene's colour and depth: the camera moved by
+    /// a fraction of a pixel each frame, and how far each pixel moved (the camera's motion only).
+    /// Not a scene of one sample a pixel: the scene is always multisampled, and is averaged for one.
+    /// </summary>
+    public const UpscalerNeeds UpscalerSupport = UpscalerNeeds.Jitter | UpscalerNeeds.MotionVectors;
+
+    /// <summary>The size the scene is drawn at: as the upscaler in use asks, for the window's size.</summary>
+    private Extent2D SceneExtent => _upscaler.RenderSize(_swapchain.Extent);
+
+    /// <summary>Every upscaler offered, usable here or not (<see cref="WhyNot"/>).</summary>
+    public IReadOnlyList<IUpscaler> Upscalers => _upscalers.All;
+
+    /// <summary>The upscaler in use.</summary>
+    public IUpscaler Upscaler => _upscaler;
+
+    /// <summary>Null if an upscaler can be used here; otherwise why not.</summary>
+    public static string? WhyNot(IUpscaler upscaler) => UpscalerSet.WhyNot(upscaler, UpscalerSupport);
+
+    /// <summary>Uses another upscaler from the next frame on (the scene is made again at its size).</summary>
+    public void ChooseUpscaler(string id) => _upscalerAsked = id;
+
+    /// <summary>True if presenting waits for the display's refresh; a change is taken up at the next frame.</summary>
+    public bool VSync
+    {
+        get => _swapchain.VSync;
+        set
+        {
+            if (value != _swapchain.VSync)
+            {
+                _swapchain.VSync = value;
+                _swapchainDirty = true;
+            }
+        }
+    }
+
+    /// <summary>True if the far ground is drawn into kept pictures, tile by tile (SmartGrass FarTiles).</summary>
+    public bool FarTiles
+    {
+        get => _lawn.DrawsFarTiles;
+        set => _lawn.DrawsFarTiles = value;
+    }
+
     public string DeviceName => _ctx.DeviceName;
 
     /// <summary>Whether <see cref="RenderQuality.PathTraced"/> is available on this GPU.</summary>
@@ -85,7 +145,7 @@ internal sealed class Renderer : IDisposable
     /// <param name="font">The font of the user interface.</param>
     public Renderer(
         IWindow window, bool vsync, bool validation, int samples, bool allowRayTracing, bool withRoad, bool withBuildings, UiFont font,
-        LandAround? land = null, bool profile = false, float fullDetail = 0f, bool farTiles = true)
+        LandAround? land = null, bool profile = false, float fullDetail = 0f, bool farTiles = true, string? upscaler = null)
     {
         _window = window;
 
@@ -94,16 +154,38 @@ internal sealed class Renderer : IDisposable
             throw new PlatformNotSupportedException("The window was not created with Vulkan support.");
         }
 
-        _ctx = new VulkanContext("Smart Core", window.VkSurface, validation, allowRayTracing);
+        // The device is made with what the upscaler modules ask of it, where the GPU has it (DLSS: NVIDIA's extensions).
+        _ctx = new VulkanContext("Smart Core", window.VkSurface, validation, allowRayTracing, Dlss.InstanceExtensions, Dlss.DeviceExtensions);
 
         Vector2D<int> size = window.FramebufferSize;
         _swapchain = new Swapchain(_ctx, (uint)size.X, (uint)size.Y, vsync);
         _frameLoop = new FrameLoop(_ctx, _swapchain);
 
-        _scene = new SceneTargets(_ctx, _swapchain.Extent, ChooseSampleCount(samples));
+        // The built-in upscalers, then the modules' (SmartDlss: NVIDIA's DLSS, where the GPU and driver have it).
+        _upscalers.Add(new NativeUpscaler());
+        foreach (int percent in (ReadOnlySpan<int>)[85, 75, 67, 50])
+        {
+            _upscalers.Add(new RenderScaleUpscaler(_ctx, percent));
+        }
+
+        _upscalers.Add(new SupersampleUpscaler(2));
+        _upscalers.Add(new SupersampleUpscaler(3));
+        foreach (IUpscaler dlss in Dlss.Upscalers(_ctx))
+        {
+            _upscalers.Add(dlss);
+        }
+
+        _upscaler = _upscalers.Choose(upscaler, UpscalerSupport, out string? why);
+        if (why is not null)
+        {
+            Log.Warn($"Upscaler '{upscaler}': {why}; using {_upscaler.Name}.");
+        }
+
+        // The depth is kept and read at the end of the frame when an upscaler asks for each pixel's motion.
+        _scene = new SceneTargets(_ctx, SceneExtent, ChooseSampleCount(samples), sampledDepth: true);
 
         _shade = new SolidShadows(_ctx);
-        _sky = new CloudSky(_ctx, _swapchain.Extent);
+        _sky = new CloudSky(_ctx, SceneExtent);
         _earth = new EarthRenderer(_ctx, _scene.Samples, SkyOverEarth(), _shade.Map);
         _land = land;
         _timer = profile ? new GpuTimer(_ctx) : null;
@@ -112,7 +194,26 @@ internal sealed class Renderer : IDisposable
         _road = withRoad ? new RoadRenderer(_ctx, _scene.Samples, SkyOverRoad(), _shade.Map) : null;
         _buildings = withBuildings ? new BuildingRenderer(_ctx, _scene.Samples, SkyOverBuildings(), _shade.Map) : null;
         _presentPass = new PresentPass(_ctx, _scene.Color, _sky.GroundLight, _swapchain.Format);
+        ResizeMotion();
+        _upscaler.Resize(_scene, _swapchain.Extent);
+        if (_upscaler.Output is { } picture)
+        {
+            _presentPass.SetUpscaled(picture);
+        }
         _ui = new UiRenderer(_ctx, font, _swapchain.Format);
+    }
+
+    /// <summary>Makes each pixel's depth and motion at the scene's size if the upscaler in use asks for them; lets them go if not. The device must be idle.</summary>
+    private void ResizeMotion()
+    {
+        if ((_upscaler.Needs & UpscalerNeeds.MotionVectors) == 0)
+        {
+            _motion?.Release();
+            return;
+        }
+
+        _motion ??= new SceneMotion(_ctx);
+        _motion.Resize(_scene);
     }
 
     /// <summary>Call when the window's framebuffer size changed; the swapchain is rebuilt on the next frame.</summary>
@@ -152,6 +253,12 @@ internal sealed class Renderer : IDisposable
             _buildings.Estate = buildings ?? Estate.Empty;
         }
 
+        if (_upscalerAsked is { } asked)
+        {
+            _upscalerAsked = null;
+            UseUpscaler(asked);
+        }
+
         if (_swapchainDirty && !RecreateSwapchain())
         {
             return false;
@@ -169,6 +276,13 @@ internal sealed class Renderer : IDisposable
             Log.Info(_timer.Report());
             Log.Info(_lawn.FarTilesReport());
         }
+
+        // An upscaler that gathers detail across frames has the scene drawn a fraction of a pixel
+        // aside each frame, and is told each pixel's depth and motion: the depth is kept to the end.
+        Extent2D sceneSize = _scene.Extent;
+        Vector2 jitter = (_upscaler.Needs & UpscalerNeeds.Jitter) != 0 ? _upscaler.Jitter(_upscaledFrames) : Vector2.Zero;
+        camera.Jitter = new Vector2(-2f * jitter.X / sceneSize.Width, -2f * jitter.Y / sceneSize.Height);
+        bool keepDepth = _motion?.Motion is not null;
 
         if (_land is not null)
         {
@@ -230,17 +344,17 @@ internal sealed class Renderer : IDisposable
 
         _lawn.Record(
             in frame, _scene, camera, sun, lawn, wind, lawnTime, SkyOverLawn(), in shade, paved[..strips], patches[..patchCount],
-            drawLawn, othersFollow: drawBuildings, new WorkedGround(_earth.MapReach, EarthRenderer.MapSide, EarthRenderer.MapTexels), _timer);
-        _earth.Record(in frame, _scene, camera, sun, SkyOverEarth(), in shade, othersFollow: road is not null || drawBuildings);
+            drawLawn, othersFollow: drawBuildings || keepDepth, new WorkedGround(_earth.MapReach, EarthRenderer.MapSide, EarthRenderer.MapTexels), _timer);
+        _earth.Record(in frame, _scene, camera, sun, SkyOverEarth(), in shade, othersFollow: road is not null || drawBuildings || keepDepth);
         _timer?.Mark(frame.CommandBuffer, "earth");
         if (road is not null)
         {
-            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad(), in shade, othersFollow: drawBuildings);
+            _road!.Record(in frame, _scene, camera, sun, road, roadSurface, SkyOverRoad(), in shade, othersFollow: drawBuildings || keepDepth);
         }
 
         if (drawBuildings)
         {
-            _buildings!.Record(in frame, _scene, camera, sun, SkyOverBuildings(), in shade, preview);
+            _buildings!.Record(in frame, _scene, camera, sun, SkyOverBuildings(), in shade, preview, othersFollow: keepDepth);
         }
 
         _timer?.Mark(frame.CommandBuffer, "road, buildings");
@@ -249,9 +363,35 @@ internal sealed class Renderer : IDisposable
         Vk vk = _ctx.Vk;
         CommandBuffer cmd = frame.CommandBuffer;
         _scene.Color.Transition(cmd, ImageLayout.ShaderReadOnlyOptimal);
+
+        // Each pixel's depth and motion, if the upscaler asks; then the camera is still again.
+        float aspect = (float)sceneSize.Width / sceneSize.Height;
+        Matrix4x4 projection = camera.Projection(aspect);
+        bool continues = _motion?.Record(cmd, _scene, camera) ?? true;
+        camera.Jitter = Vector2.Zero;
+        _timer?.Mark(cmd, "motion");
+
+        // The upscaler makes the picture from the scene - or leaves it to the camera's last step, which
+        // averages each block of the scene's pixels into one on screen.
+        double now = _frameClock.Elapsed.TotalSeconds;
+        UpscalerFrame upscaling = new(
+            _scene, _swapchain.Extent, jitter, camera.View(), projection, _motion?.Motion, _motion?.Depth,
+            camera.Exposure, Reset: _upscaledFrames == 0 || !continues, FrameSeconds: (float)(now - _lastFrameAt));
+        _lastFrameAt = now;
+        _upscaledFrames++;
+        bool upscaled = _upscaler.Record(cmd, in upscaling);
+        if (!upscaled && sceneSize.Width < _swapchain.Extent.Width && _upscalerAsked is null)
+        {
+            // It could not make the picture, and the scene is too small to stand for it: back to the window's size.
+            Log.Warn($"Upscaler '{_upscaler.Id}' made no picture; going back to native.");
+            _upscalerAsked = "native";
+        }
+
+        _timer?.Mark(cmd, "upscale");
+        int block = (int)Math.Max(sceneSize.Width / Math.Max(_swapchain.Extent.Width, 1u), 1u);
         ImageBarrier.Transition(vk, cmd, frame.SwapchainImage, ImageLayout.Undefined, ImageLayout.ColorAttachmentOptimal);
         ColorTarget.Begin(vk, cmd, frame.SwapchainView, _swapchain.Extent);
-        _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn);
+        _presentPass.Record(cmd, camera, sun, _sky.GroundLight, drawLawn, block, upscaled);
         if (ui is not null)
         {
             _ui.Record(cmd, frame.Slot, ui);
@@ -369,17 +509,53 @@ internal sealed class Renderer : IDisposable
             _ui.SetColorFormat(_swapchain.Format);
         }
 
-        _sky.Resize(_swapchain.Extent);
-        _scene.Resize(_swapchain.Extent);
+        ResizeScene();
+        _swapchainDirty = false;
+        return true;
+    }
+
+    /// <summary>Makes the scene again at the size the upscaler in use asks for, and points everyone at it. The device must be idle.</summary>
+    private void ResizeScene()
+    {
+        _sky.Resize(SceneExtent);
+        _scene.Resize(SceneExtent);
         _lawn.SetSky(SkyOverLawn());
         _earth.SetSky(SkyOverEarth());
         _road?.SetSky(SkyOverRoad());
         _buildings?.SetSky(SkyOverBuildings());
         _presentPass.SetSource(_scene.Color);
-
-        _swapchainDirty = false;
-        return true;
+        ResizeMotion();
+        _upscaler.Resize(_scene, _swapchain.Extent);
+        if (_upscaler.Output is { } picture)
+        {
+            _presentPass.SetUpscaled(picture);
+        }
     }
+
+    /// <summary>Takes another upscaler into use (if it can be used here), making the scene again at its size.</summary>
+    private void UseUpscaler(string id)
+    {
+        IUpscaler next = _upscalers.Choose(id, UpscalerSupport, out string? why);
+        if (why is not null)
+        {
+            Log.Warn($"Upscaler '{id}': {why}.");
+            return;
+        }
+
+        if (next == _upscaler)
+        {
+            return;
+        }
+
+        _ctx.WaitIdle();
+        _upscaler.Release();
+        _upscaler = next;
+        _upscaledFrames = 0;
+        ResizeScene();
+        Log.Info($"Upscaler -> {_upscaler.Name}: scene drawn at {SceneExtent.Width}x{SceneExtent.Height} for {_swapchain.Extent.Width}x{_swapchain.Extent.Height}");
+    }
+
+    private double _lastFrameAt;
 
     public void Dispose()
     {
@@ -387,6 +563,8 @@ internal sealed class Renderer : IDisposable
 
         _ui.Dispose();
         _presentPass.Dispose();
+        _motion?.Dispose();
+        _upscalers.Dispose();
         _buildings?.Dispose();
         _landImages?.Dispose();
         if (_timer is not null)

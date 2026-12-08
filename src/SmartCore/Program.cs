@@ -10,7 +10,22 @@ internal static class Program
 {
     private static int Main(string[] args)
     {
-        if (!AppOptions.TryParse(args, out AppOptions options, out string? error))
+        // The settings kept from last time, if this run keeps them; the command line's options win over them.
+        string? settingsPath = SettingsStore.PathFor(args);
+        GameSettings settings = SettingsStore.Load(settingsPath);
+        AppOptions? start = settingsPath is null ? null : new AppOptions
+        {
+            Upscaler = settings.Upscaler,
+            Samples = settings.Samples,
+            VSync = settings.VSync,
+            FarTiles = settings.FarTiles,
+            Quality = settings.PathTracedClouds ? SmartClouds.Rendering.RenderQuality.PathTraced : SmartClouds.Rendering.RenderQuality.Fast,
+            FovDegrees = settings.FieldOfView,
+            TimeScale = settings.TimeScale,
+            Hud = settings.Hud,
+        };
+
+        if (!AppOptions.TryParse(args, out AppOptions options, out string? error, start))
         {
             if (error is not null)
             {
@@ -28,7 +43,7 @@ internal static class Program
 
         try
         {
-            using var app = new Application(options);
+            using var app = new Application(options, settings, settingsPath);
             app.Run();
             return 0;
         }

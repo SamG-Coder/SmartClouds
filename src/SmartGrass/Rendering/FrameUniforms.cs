@@ -135,6 +135,7 @@ internal struct FrameUniforms
     /// While a far tile's picture is drawn: x = 1, y and z = how far off the middle of the view the
     /// picture's middle is, to the right and up (as tangents of the angle: its view is off-centre),
     /// w = the share of its distance everything counts as at, for its detail (FarTiles.DetailScale).
+    /// Otherwise x = 0, and y and z are how far the view is moved for an upscaler (the camera's jitter, as tangents).
     /// </summary>
     public Vector4 Capture;
 

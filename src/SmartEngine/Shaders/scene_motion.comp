@@ -1,0 +1,46 @@
+#version 460
+
+// What an upscaler that gathers detail across frames needs besides the scene's colour
+// (Graphics/Upscaling/SceneMotion.cs), made from the scene's depth once it is drawn: each pixel's
+// depth, the nearest of its samples, in an image of one sample a pixel; and how far what the pixel
+// shows has moved on the screen since the last frame - from where it is now to where it was, in
+// pixels. Only the camera's motion: what the pixel shows is taken to have stood still in the world.
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2DMS sceneDepth;
+layout(set = 0, binding = 1, r32f) uniform writeonly image2D nearest;
+layout(set = 0, binding = 2, rg16f) uniform writeonly image2D motion;
+
+// Mirrors MotionConstants in SceneMotion.cs.
+layout(push_constant) uniform Motion
+{
+    mat4 toPrevious;   // this frame's clip space, as the scene was drawn (moved by the jitter), to the last frame's (not moved)
+    vec4 size;         // xy = the scene's pixels; zw = this frame's jitter: how far the picture was moved (clip space)
+} motion_;
+
+void main()
+{
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec2 size = motion_.size.xy;
+    if (any(greaterThanEqual(pixel, ivec2(size))))
+    {
+        return;
+    }
+
+    int samples = textureSamples(sceneDepth);
+    float depth = 1.0;
+    for (int s = 0; s < samples; s++)
+    {
+        depth = min(depth, texelFetch(sceneDepth, pixel, s).r);
+    }
+
+    imageStore(nearest, pixel, vec4(depth, 0.0, 0.0, 0.0));
+
+    // The spot the pixel's centre shows, as it was seen last frame; and as it is seen now without the jitter.
+    vec2 here = (vec2(pixel) + 0.5) / size * 2.0 - 1.0;
+    vec4 then = motion_.toPrevious * vec4(here, depth, 1.0);
+    vec2 now = here - motion_.size.zw;
+    vec2 was = then.w > 1e-6 ? then.xy / then.w : now;   // (behind the camera as it was: no motion known)
+    imageStore(motion, pixel, vec4((was - now) * 0.5 * size, 0.0, 0.0));
+}

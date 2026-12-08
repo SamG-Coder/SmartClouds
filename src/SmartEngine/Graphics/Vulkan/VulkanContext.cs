@@ -19,7 +19,7 @@ namespace SmartEngine.Graphics.Vulkan;
 public sealed unsafe class VulkanContext : IDisposable
 {
     private const string ValidationLayerName = "VK_LAYER_KHRONOS_validation";
-    private const uint MaxDescriptorSets = 96;
+    private const uint MaxDescriptorSets = 256;
 
     /// <summary>What ray queries need: the structures themselves, the shader feature, and a dependency of the first.</summary>
     private static readonly string[] RayQueryExtensions =
@@ -41,6 +41,9 @@ public sealed unsafe class VulkanContext : IDisposable
     private DescriptorPool _descriptorPool;
     private readonly bool _allowRayQuery;
     private readonly string _applicationName;
+    private readonly IReadOnlyList<string> _wantedInstanceExtensions;
+    private readonly IReadOnlyList<string> _wantedDeviceExtensions;
+    private readonly HashSet<string> _enabledExtensions = [];
 
     public Vk Vk { get; }
     public KhrSurface KhrSurface { get; }
@@ -84,13 +87,28 @@ public sealed unsafe class VulkanContext : IDisposable
     /// <summary>The most samples per pixel a multisampled colour and depth target can both have on this GPU.</summary>
     public SampleCountFlags MaxSampleCount { get; private set; } = SampleCountFlags.Count1Bit;
 
+    /// <summary>
+    /// True if the device was made with this extension (one asked for as wanted, that the GPU has;
+    /// or one the context always takes).
+    /// </summary>
+    public bool HasExtension(string name) => _enabledExtensions.Contains(name);
+
+    /// <summary>True if buffers can be given addresses that shaders read through (Vulkan 1.2's bufferDeviceAddress).</summary>
+    public bool SupportsBufferDeviceAddress { get; private set; }
+
     /// <param name="applicationName">Name reported to the driver and to debugging tools.</param>
     /// <param name="allowRayQuery">False to ignore the GPU's ray-tracing support (to compare, or to rule it out when diagnosing).</param>
-    public VulkanContext(string applicationName, IVkSurface windowSurface, bool enableValidation, bool allowRayQuery = true)
+    /// <param name="wantedInstanceExtensions">Instance extensions to enable where they are offered (a module's: an upscaler's); none are required.</param>
+    /// <param name="wantedDeviceExtensions">Device extensions to enable where the GPU offers them (see <see cref="HasExtension"/>).</param>
+    public VulkanContext(
+        string applicationName, IVkSurface windowSurface, bool enableValidation, bool allowRayQuery = true,
+        IReadOnlyList<string>? wantedInstanceExtensions = null, IReadOnlyList<string>? wantedDeviceExtensions = null)
     {
         Vk = Vk.GetApi();
         _applicationName = applicationName;
         _allowRayQuery = allowRayQuery;
+        _wantedInstanceExtensions = wantedInstanceExtensions ?? [];
+        _wantedDeviceExtensions = wantedDeviceExtensions ?? [];
 
         bool validation = enableValidation && IsLayerAvailable(ValidationLayerName);
         if (enableValidation && !validation)
@@ -240,6 +258,16 @@ public sealed unsafe class VulkanContext : IDisposable
             extensions.Add(ExtDebugUtils.ExtensionName);
         }
 
+        HashSet<string> offered = InstanceExtensionsOffered();
+        foreach (string wanted in _wantedInstanceExtensions)
+        {
+            if (offered.Contains(wanted) && !extensions.Contains(wanted))
+            {
+                extensions.Add(wanted);
+            }
+        }
+
+        _enabledExtensions.UnionWith(extensions);
         byte** extensionNames = (byte**)SilkMarshal.StringArrayToPtr(extensions.ToArray());
         byte** layerNames = validation ? (byte**)SilkMarshal.StringArrayToPtr(new[] { ValidationLayerName }) : null;
         byte* appName = (byte*)SilkMarshal.StringToPtr(_applicationName);
@@ -276,6 +304,24 @@ public sealed unsafe class VulkanContext : IDisposable
                 SilkMarshal.Free((nint)layerNames);
             }
         }
+    }
+
+    private HashSet<string> InstanceExtensionsOffered()
+    {
+        uint count = 0;
+        Vk.EnumerateInstanceExtensionProperties((byte*)null, &count, (ExtensionProperties*)null).Check();
+        var available = new ExtensionProperties[count];
+        HashSet<string> names = [];
+        fixed (ExtensionProperties* p = available)
+        {
+            Vk.EnumerateInstanceExtensionProperties((byte*)null, &count, p).Check();
+            for (uint i = 0; i < count; i++)
+            {
+                names.Add(Marshal.PtrToStringUTF8((nint)p[i].ExtensionName) ?? string.Empty);
+            }
+        }
+
+        return names;
     }
 
     private void CreateDebugMessenger()
@@ -528,17 +574,23 @@ public sealed unsafe class VulkanContext : IDisposable
             PNext = &rayQuery,
             AccelerationStructure = true,
         };
+        // Buffer addresses where the GPU has them: ray queries need them, and so does a vendor's upscaler (DLSS).
+        PhysicalDeviceVulkan12Features offered12 = new() { SType = StructureType.PhysicalDeviceVulkan12Features };
+        PhysicalDeviceFeatures2 offered = new() { SType = StructureType.PhysicalDeviceFeatures2, PNext = &offered12 };
+        Vk.GetPhysicalDeviceFeatures2(_physicalDevice, &offered);
+        SupportsBufferDeviceAddress = offered12.BufferDeviceAddress;
+
         PhysicalDeviceVulkan12Features features12 = new()
         {
             SType = StructureType.PhysicalDeviceVulkan12Features,
-            PNext = &acceleration,
-            BufferDeviceAddress = true,
+            PNext = SupportsRayQuery ? &acceleration : null,
+            BufferDeviceAddress = SupportsBufferDeviceAddress,
         };
 
         PhysicalDeviceVulkan13Features features13 = new()
         {
             SType = StructureType.PhysicalDeviceVulkan13Features,
-            PNext = SupportsRayQuery ? &features12 : null,
+            PNext = &features12,
             DynamicRendering = true,
             Synchronization2 = true,
             ShaderDemoteToHelperInvocation = true,   // 'discard' in a fragment shader; every Vulkan 1.3 device has it
@@ -558,6 +610,15 @@ public sealed unsafe class VulkanContext : IDisposable
             extensions.AddRange(RayQueryExtensions);
         }
 
+        foreach (string wanted in _wantedDeviceExtensions)
+        {
+            if (!extensions.Contains(wanted) && SupportsExtension(_physicalDevice, wanted))
+            {
+                extensions.Add(wanted);
+            }
+        }
+
+        _enabledExtensions.UnionWith(extensions);
         byte** extensionNames = (byte**)SilkMarshal.StringArrayToPtr(extensions.ToArray());
         try
         {

@@ -62,7 +62,8 @@ layout(set = 0, binding = 0, std140) uniform FrameUniforms
     // The far tiles (Rendering/FarTiles.cs, far_tiles.glsl)
     vec4 capture;            // while a far tile's picture is drawn: x = 1, yz = how far off the middle of the view its middle is,
                              // to the right and up (tangents: the picture's view is off-centre), w = how much nearer than it is
-                             // everything is drawn, for detail (its pixels are finer than the lawn near's are at that distance)
+                             // everything is drawn, for detail (its pixels are finer than the lawn near's are at that distance).
+                             // Otherwise x = 0, and yz are how far the view is moved for an upscaler (the camera's jitter)
     vec4 farTiles;           // x = where the lawn drawn every frame ends (m), and the far tiles' pictures are shown from;
                              // y = side of the smallest far tile (m), z = how many sizes there are, w = how far the tiles reach (m),
                              // 0 if none is shown. While a picture is drawn: x = its far distance along its view (m)

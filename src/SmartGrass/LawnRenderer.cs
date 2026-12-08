@@ -50,7 +50,8 @@ public sealed class LawnRenderer : IDisposable
     private readonly UniformBlock<FrameUniforms> _bakeUniforms;
     private int _framesSinceMade = -1;
     private readonly FarTiles _far;
-    private readonly bool _farOn;
+    private bool _farOn;
+    private readonly bool _farAllowed;
     private readonly GrassField _farField;
     private readonly LawnResources _farLawn;
     private readonly UniformBlock<FrameUniforms>[] _farUniforms = new UniformBlock<FrameUniforms>[FarTiles.MostPerFrame];
@@ -99,7 +100,8 @@ public sealed class LawnRenderer : IDisposable
         _field = new GrassField(ctx, fullDetail, fullReach);
         _swatches = new GroundSwatches(ctx, samples);
         _far = new FarTiles(ctx, FarTiles.Samples(samples));
-        _farOn = farTiles && !fullDetail;
+        _farAllowed = !fullDetail;
+        _farOn = farTiles && _farAllowed;
         _lawn = new LawnResources(ctx, _lawnMapPass.Map, _noise, _field, workedGround, landHeights, landCovers, _swatches.Image, _far);
 
         // The swatches are drawn with the lawn's own passes, from a tile list and per-frame data of their own.
@@ -191,6 +193,9 @@ public sealed class LawnRenderer : IDisposable
 
             Wind = new Vector4(wind.Direction, wind.Speed, wind.Gustiness),
             WindDrift = new Vector4(wind.Drift, 0f, 0f),
+
+            // The camera moved by a fraction of a pixel (for an upscaler): the backdrop's rays turned with it, as the projection is.
+            Capture = new Vector4(0f, -camera.Jitter.X * tanHalfFov * aspect, camera.Jitter.Y * tanHalfFov, 0f),
 
             Lawn = new Vector4(lawn.Vitality, lawn.Cover, lawn.Patchiness, lawn.MapTile),
             Growth = new Vector4(lawn.BladeLength, lawn.Thatch, lawn.Weeds, GrassLayer.Tufts.CellSize),
@@ -321,6 +326,13 @@ public sealed class LawnRenderer : IDisposable
         _farDrawn += drawn;
         _farFrames++;
         _farCpu += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    /// <summary>True if the far ground is drawn into kept pictures (FarTiles), false if shaded from what covers it. (Never in full detail.)</summary>
+    public bool DrawsFarTiles
+    {
+        get => _farOn;
+        set => _farOn = value && _farAllowed;
     }
 
     private long _farDrawn, _farFrames;
