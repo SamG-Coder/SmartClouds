@@ -15,6 +15,15 @@
 const float NEAR_SHADOW_WIDTH = 0.006;
 const float SHADOW_SPREAD_POWER = 0.7;
 
+// That holds down to about this share of a cell's slots drawn (FAR_SHADOW_MEASURED / full slots: the
+// thinning about 160 m off, as the far tiles count it; the lawn near never thins so far). Thinned
+// further, far out, the blades widen their shadows by much less again: widened as much, the ground far
+// off came out darker than far tiles drawn in full, and in a ring - from 300 m up, 24 in 255 darker
+// from 320 m out. Measured against tiles drawn in full (SMARTCORE_FAR_DETAIL=0.1), standing and from
+// 100 and 300 m up: now within 9 in 255 of them, with no step.
+const float FAR_SHADOW_MEASURED = 0.3;
+const float FAR_SHADOW_SPREAD_POWER = 0.2;
+
 void main()
 {
     BladeSlot slot = bladeSlot(gl_InstanceIndex);
@@ -26,9 +35,11 @@ void main()
     }
 
     // Widened to a texel of the map, so that thin blades do not slip between its samples.
-    // (How thinned out it is, from how much wider its blades are drawn: layer.glsl.)
-    float thinned = pow(slot.widened, -1.0 / WIDEN_POWER);
-    float minWidth = max(layer.minWidth, NEAR_SHADOW_WIDTH * pow(thinned, -SHADOW_SPREAD_POWER));
+    // (How thinned out it is: layer.glsl.)
+    float thinned = slot.thinned;
+    float measured = FAR_SHADOW_MEASURED / float(layer.fullSlots);
+    float spread = pow(max(thinned, measured), -SHADOW_SPREAD_POWER) * pow(min(thinned / measured, 1.0), -FAR_SHADOW_SPREAD_POWER);
+    float minWidth = max(layer.minWidth, NEAR_SHADOW_WIDTH * spread);
 
     BladeVertex vertex = isStone(layer.kind) ? stoneVertex(blade, gl_VertexIndex) : bladeVertex(blade, gl_VertexIndex, minWidth);
     gl_Position = frame.sunViewProjection * vec4(vertex.position, 1.0);

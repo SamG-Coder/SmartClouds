@@ -45,8 +45,12 @@ internal sealed unsafe class FarTiles : IDisposable
     /// <summary>Cells along a side of each size's table of tiles (include/far_tiles.glsl, FAR_TABLE).</summary>
     public const int TableSide = 64;
 
-    /// <summary>How far (m) the tiles reach; towards it they fade into the ground shaded without pictures.</summary>
-    public const float Farthest = 640f;
+    /// <summary>
+    /// How far (m) the tiles reach, from the eye: as far as the camera sees anything drawn (Camera.FarPlane),
+    /// so that the ground shaded without pictures, which never quite matches them, is seen only past where
+    /// everything is drawn, and over a tile while its picture is not drawn yet. Towards it they fade into that.
+    /// </summary>
+    public const float Farthest = 2000f;
 
     /// <summary>A picture's texels: fitted to its tile, so seldom square.</summary>
     public const int PictureWidth = 256, PictureHeight = 128;
@@ -58,11 +62,16 @@ internal sealed unsafe class FarTiles : IDisposable
     /// </summary>
     private const float MostPixelsAcross = PictureWidth / 1.25f;
 
-    /// <summary>Pictures side by side in the atlas, and rows of them: 1024 compressed (32 MB), 512 if not.</summary>
-    private const int AtlasColumns = 16;
+    /// <summary>
+    /// The most pictures the atlas holds (include/far_tiles.glsl: farPictures): enough that the tiles
+    /// all round the camera, near and far, and those of places it has just come from, are kept, and
+    /// turning round or going back draws few again. Compressed, 4096 take 128 MB, and their depths 256 MB;
+    /// half as many if the GPU cannot keep them compressed, and fewer if its images cannot be so large.
+    /// </summary>
+    public const int MostPictures = 4096;
 
-    /// <summary>The most pictures the atlas can hold (include/far_tiles.glsl: farPictures).</summary>
-    public const int MostPictures = AtlasColumns * 64;
+    /// <summary>Pictures side by side in the atlas: rows of them below (each picture 256 x 128 texels).</summary>
+    private const int MostColumns = 32;
 
     /// <summary>The most pictures drawn in one frame.</summary>
     public const int MostPerFrame = 24;
@@ -185,9 +194,21 @@ internal sealed unsafe class FarTiles : IDisposable
     /// z, w the middle, to the right and up), its near and far distance along its view (m); and the
     /// stretch of ground whose plants it can see.
     /// </summary>
+    /// <param name="Span">Tiles of lawn along a side of each entry its lawn is listed in (GrassField.CollectFarTile).</param>
     public readonly record struct Job(
         Key Tile, Vector3 Eye, Vector3 Right, Vector3 Up, Vector3 Forward, Vector4 Frustum, float Near, float Far, Matrix4x4 ViewProjection,
-        Vector2 RegionMin, Vector2 RegionMax);
+        Vector2 RegionMin, Vector2 RegionMax, uint Span);
+
+    /// <summary>
+    /// How many metres across from the camera the lawn is listed a block of tiles at a time, for each
+    /// tile of lawn along the block's side: the land round the camera is known in squares whose samples
+    /// lie further apart the further out they reach - at d metres, about d / 128 apart - so a block no
+    /// wider than that loses nothing of it (GrassField.CollectFarTile).
+    /// </summary>
+    private const float AcrossPerSpan = 51.2f;
+
+    /// <summary>The widest block of tiles of lawn listed as one (a power of two).</summary>
+    private const int MostSpan = 32;
 
     private readonly VulkanContext _ctx;
     private readonly GpuBuffer[] _lists = new GpuBuffer[FrameLoop.SlotCount];
@@ -208,6 +229,14 @@ internal sealed unsafe class FarTiles : IDisposable
     private readonly List<(Key Key, bool Quiet)> _leaves = [];
     private readonly List<(Key Key, float Order)> _wanted = [];
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly int _columns;
+
+    // What of each place in the atlas the GPU's lists hold: a place's version goes up whenever what is
+    // there changes, and each frame slot's list is written again only where it holds an older one
+    // (or while the picture there fades in).
+    private readonly int[] _slotVersion;
+    private readonly bool[] _inFade;
+    private readonly int[][] _written = new int[FrameLoop.SlotCount][];
     private float _nearness = 4f;
     private int _frame;
     private double _now;
@@ -238,6 +267,9 @@ internal sealed unsafe class FarTiles : IDisposable
 
     private int _seenCount;
 
+    /// <summary>True if this frame some tile in view had no picture of its own yet.</summary>
+    public bool AnyMissing { get; private set; }
+
     /// <summary>About how many blades may be drawn into pictures this frame (<see cref="FarTileLists.Instances"/>).</summary>
     public long BudgetNow { get; private set; }
 
@@ -245,14 +277,24 @@ internal sealed unsafe class FarTiles : IDisposable
     {
         _ctx = ctx;
         Compressed = ctx.SupportsBlockCompression;
-        int rows = Compressed ? MostPictures / AtlasColumns : MostPictures / AtlasColumns / 2;
-        Capacity = AtlasColumns * rows;
+        int largest = (int)Math.Min(ctx.MaxImageDimension2D, 16384u);
+        _columns = Math.Min(MostColumns, largest / PictureWidth);
+        int rows = Math.Min((Compressed ? MostPictures : MostPictures / 2) / _columns, largest / PictureHeight);
+        Capacity = _columns * rows;
         _bySlot = new Picture?[Capacity];
+        _slotVersion = new int[Capacity];
+        _inFade = new bool[Capacity];
+        for (int slot = 0; slot < _written.Length; slot++)
+        {
+            _written[slot] = new int[Capacity];
+            Array.Fill(_written[slot], -1);
+        }
+
         Atlas = new GpuImage(
-            ctx, new Extent3D(AtlasColumns * PictureWidth, (uint)(rows * PictureHeight), 1), Compressed ? Format.BC6HUfloatBlock : Format.R16G16B16A16Sfloat,
+            ctx, new Extent3D((uint)(_columns * PictureWidth), (uint)(rows * PictureHeight), 1), Compressed ? Format.BC6HUfloatBlock : Format.R16G16B16A16Sfloat,
             ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
         DepthAtlas = new GpuImage(
-            ctx, new Extent3D(AtlasColumns * PictureWidth, (uint)(rows * PictureHeight), 1), Format.R16Unorm,
+            ctx, new Extent3D((uint)(_columns * PictureWidth), (uint)(rows * PictureHeight), 1), Format.R16Unorm,
             ImageUsageFlags.SampledBit | ImageUsageFlags.TransferDstBit);
         _drawn = new SceneTargets(ctx, new Extent2D(PictureWidth, PictureHeight), samples, sampledDepth: true);
         _flat = new GpuImage(
@@ -261,7 +303,7 @@ internal sealed unsafe class FarTiles : IDisposable
         _blocks = new GpuBuffer(ctx, (ulong)(PictureWidth / 4 * (PictureHeight / 4) * 16), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, BufferMemory.GpuOnly);
         _depths = new GpuBuffer(ctx, (ulong)(PictureWidth * PictureHeight * 2), BufferUsageFlags.StorageBufferBit | BufferUsageFlags.TransferSrcBit, BufferMemory.GpuOnly);
 
-        ulong bytes = (ulong)(TableInts * sizeof(int) + MostPictures * sizeof(GpuPicture));
+        ulong bytes = (ulong)(TableInts * sizeof(int) + Capacity * sizeof(GpuPicture));
         for (int slot = 0; slot < _lists.Length; slot++)
         {
             _lists[slot] = new GpuBuffer(ctx, bytes, BufferUsageFlags.StorageBufferBit);
@@ -339,7 +381,7 @@ internal sealed unsafe class FarTiles : IDisposable
         {
             for (int x = x0; x <= x1; x++)
             {
-                Visit(new Key(Sizes - 1, x, z), spot, in around, land, quiet: false);
+                Visit(new Key(Sizes - 1, x, z), eye, in around, land, quiet: false);
             }
         }
 
@@ -382,6 +424,7 @@ internal sealed unsafe class FarTiles : IDisposable
         }
 
         BudgetNow = anyMissing ? FillBudget : Budget;
+        AnyMissing = anyMissing;
         _wanted.Sort((a, b) => a.Order.CompareTo(b.Order));
         foreach ((Key key, _) in _wanted)
         {
@@ -404,39 +447,65 @@ internal sealed unsafe class FarTiles : IDisposable
         {
             if (_retiring[n].Until <= _now)
             {
-                _bySlot[_retiring[n].Slot] = null;
-                _freeSlots.Push(_retiring[n].Slot);
+                int slot = _retiring[n].Slot;
+                _bySlot[slot] = null;
+                _slotVersion[slot]++;
+                _freeSlots.Push(slot);
                 _retiring.RemoveAt(n);
             }
         }
 
-        _fading.RemoveAll(picture => _now - picture.FadeStart >= FadeSeconds || _bySlot[picture.Slot] != picture);
+        for (int n = _fading.Count - 1; n >= 0; n--)
+        {
+            Picture picture = _fading[n];
+            if (_now - picture.FadeStart >= FadeSeconds || _bySlot[picture.Slot] != picture)
+            {
+                // (Written once more, faded in all the way.)
+                _inFade[picture.Slot] = false;
+                _slotVersion[picture.Slot]++;
+                _fading.RemoveAt(n);
+            }
+        }
     }
 
     /// <summary>
-    /// Adds a tile, or the tiles it is cut into, to this frame's: cut while near; and while a tile that
-    /// is no longer to be cut has no picture but the smaller ones do, those stay until it has one.
+    /// Adds a tile, or the tiles it is cut into, to this frame's: cut while near - its nearest point,
+    /// ground and plants, to the eye, wherever the eye is (high over it as well as across) - and while a
+    /// tile that is no longer to be cut has no picture but the smaller ones do, those stay until it has one.
     /// </summary>
     /// <param name="quiet">True if it is one of those staying: it is shown, but no picture is drawn for it.</param>
-    private void Visit(Key key, Vector2 spot, in Frustum around, ILawnLand? land, bool quiet)
+    private void Visit(Key key, Vector3 eye, in Frustum around, ILawnLand? land, bool quiet)
     {
         Vector2 min = key.Min, max = key.Max;
-        float nearest = Vector2.Distance(spot, Vector2.Clamp(spot, min, max));
+        Vector2 spot = new(eye.X, eye.Z);
+        if (Vector2.Distance(spot, Vector2.Clamp(spot, min, max)) > Farthest)
+        {
+            return;   // (beyond the tiles' reach even across: not worth knowing its ground)
+        }
+
+        Ground ground = GroundOf(key, land);
+        if (!ground.Known)
+        {
+            return;   // not known yet: asked again next frame
+        }
+
+        // The box its ground and plants are in, and how near and how far from the eye that is.
+        Vector3 low = new(min.X, ground.Low, min.Y), high = new(max.X, ground.High + TallestPlants, max.Y);
+        float nearest = Vector3.Distance(eye, Vector3.Clamp(eye, low, high));
         if (nearest > Farthest)
         {
             return;
         }
 
-        Vector2 farthestPoint = new(MathF.Abs(spot.X - min.X) > MathF.Abs(spot.X - max.X) ? min.X : max.X, MathF.Abs(spot.Y - min.Y) > MathF.Abs(spot.Y - max.Y) ? min.Y : max.Y);
-        if (Vector2.Distance(spot, farthestPoint) < Start)
+        Vector3 apart = Vector3.Max(Vector3.Abs(eye - low), Vector3.Abs(eye - high));
+        if (apart.Length() < Start)
         {
             return;   // all of it near enough to be drawn every frame
         }
 
-        Ground ground = GroundOf(key, land);
-        if (!ground.Known || !around.Sees(new Vector3(min.X, ground.Low - 1f, min.Y), new Vector3(max.X, ground.High + 1f, max.Y)))
+        if (!around.Sees(low - Vector3.UnitY, high + Vector3.UnitY))
         {
-            return;   // out of view (or not known yet): nothing to draw
+            return;   // out of view: nothing to draw
         }
 
         bool cut = key.Size > 0 && nearest < _nearness * key.Side;
@@ -455,7 +524,7 @@ internal sealed unsafe class FarTiles : IDisposable
 
         for (int n = 0; n < 4; n++)
         {
-            Visit(key.Child(n), spot, in around, land, quiet || waiting);
+            Visit(key.Child(n), eye, in around, land, quiet || waiting);
         }
     }
 
@@ -519,12 +588,9 @@ internal sealed unsafe class FarTiles : IDisposable
         Vector3 middle = new(0.5f * (min.X + max.X), 0.5f * (ground.Low + ground.High), 0.5f * (min.Y + max.Y));
         Vector3 forward = Vector3.Normalize(middle - eye);
         Vector3 right = Vector3.Cross(forward, Vector3.UnitY);
-        if (right.LengthSquared() < 1e-6f)
-        {
-            return null;   // straight down: not a far tile
-        }
 
-        right = Vector3.Normalize(right);
+        // (Straight down on it from high over it: any level way will do for the picture's right.)
+        right = right.LengthSquared() < 1e-6f ? Vector3.UnitX : Vector3.Normalize(right);
         Vector3 up = Vector3.Cross(right, forward);
 
         // What the picture must hold: the tile's ground, and the tallest plants on it.
@@ -562,7 +628,8 @@ internal sealed unsafe class FarTiles : IDisposable
         float flat = MathF.Max(Vector2.Distance(flatEye, Vector2.Clamp(flatEye, min, max)), 0.5f);
         float slant = MathF.Max((eye.Y - ground.Low) / flat, 0.02f);
         float inFront = Math.Clamp(SeenThrough / slant, 0.5f, 1.5f * key.Side);
-        Vector2 toEye = Vector2.Normalize(flatEye - 0.5f * (min + max));
+        Vector2 across = flatEye - 0.5f * (min + max);
+        Vector2 toEye = across.LengthSquared() > 1e-6f ? Vector2.Normalize(across) : Vector2.Zero;   // (none: straight over it)
         Vector2 regionMin = Vector2.Min(min, min + toEye * inFront) - new Vector2(0.5f);
         Vector2 regionMax = Vector2.Max(max, max + toEye * inFront) + new Vector2(0.5f);
 
@@ -587,7 +654,8 @@ internal sealed unsafe class FarTiles : IDisposable
         projection.M22 = -projection.M22;   // Vulkan's clip space has +Y pointing down
         projection.M32 = -projection.M32;
         Vector4 frustum = new(0.5f * (rightmost - left), 0.5f * (topmost - bottom), 0.5f * (left + rightmost), 0.5f * (bottom + topmost));
-        return new Job(key, eye, right, up, forward, frustum, near, far, view * projection, regionMin, regionMax);
+        uint span = (uint)Math.Clamp((int)BitOperations.RoundUpToPowerOf2((uint)(flat / AcrossPerSpan) + 1) / 2, 1, MostSpan);
+        return new Job(key, eye, right, up, forward, frustum, near, far, view * projection, regionMin, regionMax, span);
     }
 
     private static float Angle(Vector3 a, Vector3 b)
@@ -625,6 +693,8 @@ internal sealed unsafe class FarTiles : IDisposable
 
         _pictures[key] = picture;
         _bySlot[slot] = picture;
+        _slotVersion[slot]++;
+        _inFade[slot] = true;
         _fading.Add(picture);
         Store(cmd, slot, job.Near, job.Far);
     }
@@ -677,6 +747,7 @@ internal sealed unsafe class FarTiles : IDisposable
 
         _pictures.Remove(oldest.Key);
         _bySlot[oldest.Slot] = null;
+        _slotVersion[oldest.Slot]++;
         return oldest.Slot;
     }
 
@@ -713,7 +784,7 @@ internal sealed unsafe class FarTiles : IDisposable
         vk.CmdPushConstants(cmd, _resolvePipelineLayout, ShaderStageFlags.ComputeBit, 0, 4 * sizeof(int), constants);
         vk.CmdDispatch(cmd, PictureWidth / 16, PictureHeight / 8, 1);
 
-        Offset3D place = new(slot % AtlasColumns * PictureWidth, slot / AtlasColumns * PictureHeight, 0);
+        Offset3D place = new(slot % _columns * PictureWidth, slot / _columns * PictureHeight, 0);
         Extent3D extent = new(PictureWidth, PictureHeight, 1);
 
         // The depths, beside it.
@@ -827,9 +898,17 @@ internal sealed unsafe class FarTiles : IDisposable
             }
         }
 
-        float atlasWidth = AtlasColumns * PictureWidth, atlasHeight = Capacity / AtlasColumns * PictureHeight;
+        // The pictures: only where this slot's list holds an older one, or one fading in.
+        float atlasWidth = _columns * PictureWidth, atlasHeight = Capacity / _columns * PictureHeight;
+        int[] written = _written[frameSlot];
         for (int slot = 0; slot < Capacity; slot++)
         {
+            if (written[slot] == _slotVersion[slot] && !_inFade[slot])
+            {
+                continue;
+            }
+
+            written[slot] = _slotVersion[slot];
             Picture? picture = _bySlot[slot];
             if (picture is null)
             {
@@ -841,7 +920,7 @@ internal sealed unsafe class FarTiles : IDisposable
             {
                 ViewProjection = picture.ViewProjection,
                 Place = new Vector4(
-                    (slot % AtlasColumns * PictureWidth + 0.5f) / atlasWidth, (slot / AtlasColumns * PictureHeight + 0.5f) / atlasHeight,
+                    (slot % _columns * PictureWidth + 0.5f) / atlasWidth, (slot / _columns * PictureHeight + 0.5f) / atlasHeight,
                     (PictureWidth - 1) / atlasWidth, (PictureHeight - 1) / atlasHeight),
                 Size = picture.Key.Size, X = picture.Key.X, Z = picture.Key.Z,
                 From0 = picture.From[0] + 1, From1 = picture.From[1] + 1, From2 = picture.From[2] + 1, From3 = picture.From[3] + 1,

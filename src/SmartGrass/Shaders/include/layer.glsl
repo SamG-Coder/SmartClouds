@@ -40,6 +40,8 @@ layout(push_constant) uniform LayerConstants
     float fadeStart;    // distance from the camera (m) at which this kind of plant starts to thin out
     float fadeEnd;      // distance at which the last of it is gone
     uint stride;        // only one cell in stride x stride is drawn (far off, in the far tiles' pictures), 1 = every cell
+    uint span;          // tiles along a side of each entry of the tile list: 1, or more far off, where one entry
+                        // stands for a block of them (its ground one plane, its cover one), every cell of each drawn
 } layer;
 
 // Mirrors Tile in Rendering/GrassField.cs.
@@ -70,13 +72,15 @@ struct BladeSlot
     uint index;     // slot within the cell
     float share;    // share of the full number of slots that is being drawn here, 0 to 1
     float widened;  // how many times wider than life the blades are drawn
+    float thinned;  // the share of the full number of blades drawn here, before any fading
     GroundPlane ground;  // the ground under the tile it is in
     Cover cover;         // what covers the ground there
 };
 
 BladeSlot bladeSlot(int instance)
 {
-    uint drawnPerSide = max(layer.cellsPerSide / layer.stride, 1u);
+    // (An entry for a block of span x span tiles has the cells of all of them: the same blades.)
+    uint drawnPerSide = max(layer.cellsPerSide * layer.span / layer.stride, 1u);
     uint slotsPerTile = drawnPerSide * drawnPerSide * layer.slots;
     Tile tile = tiles[layer.firstTile + uint(instance) / slotsPerTile];
     uint local = uint(instance) % slotsPerTile;
@@ -102,9 +106,10 @@ BladeSlot bladeSlot(int instance)
     // it: there the ground takes over its colour (include/ground.glsl).
     GroundPlane ground = GroundPlane(vec2(tile.coordinate) * TILE_SIZE, tile.height, tile.slope);
     vec2 centre = (vec2(cell) + 0.5) * layer.cellSize;
-    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, distanceForDetail(distance(onGround(ground, centre), frame.cameraPosition.xyz)));
+    vec3 rooted = onGround(ground, centre);
+    float faded = smoothstep(layer.fadeStart, layer.fadeEnd, distanceForDetail(distance(rooted, frame.cameraPosition.xyz)));
 
-    return BladeSlot(cell, local % layer.slots, thinned * (1.0 - faded), pow(thinned, -WIDEN_POWER), ground, unpackCover(uvec4(tile.cover, tile.coverMore)));
+    return BladeSlot(cell, local % layer.slots, thinned * (1.0 - faded), pow(thinned, -WIDEN_POWER), thinned, ground, unpackCover(uvec4(tile.cover, tile.coverMore)));
 }
 
 #endif

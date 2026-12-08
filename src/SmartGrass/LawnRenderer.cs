@@ -57,6 +57,10 @@ public sealed class LawnRenderer : IDisposable
     private readonly UniformBlock<FrameUniforms>[] _farUniforms = new UniformBlock<FrameUniforms>[FarTiles.MostPerFrame];
     private readonly ShadowPass _farShadowPass;
     private readonly List<FarTiles.Job> _farJobs = [];
+
+    /// <summary>The far tiles' pictures' tiles of lawn being worked out at once: one for each of the processor's cores (up to 16).</summary>
+    private readonly GrassField.FarListing[] _farListings =
+        Enumerable.Range(0, Math.Clamp(Environment.ProcessorCount, 2, 16)).Select(_ => new GrassField.FarListing()).ToArray();
     private readonly LawnMapPass _lawnMapPass;
     private readonly GrassField _field;
     private readonly LawnResources _lawn;
@@ -280,52 +284,80 @@ public sealed class LawnRenderer : IDisposable
         int drawn = 0;
         float detailScale = FarTiles.DetailScale(live.Timing.Z);
         DescriptorSet lawnSet = _farLawn.Set(frame.Slot);
-        foreach (FarTiles.Job job in _farJobs)
+        PavedStrip[] pavedHere = paved.ToArray();
+        PavedPatch[] patchesHere = patches.ToArray();
+        ILawnLand? land = _land;
+
+        // Working out which tiles of lawn a picture is drawn from is the processor's part, and the slow
+        // one: several pictures' at once, one to a core; then they are drawn in turn while the budget lasts.
+        for (int first = 0; first < _farJobs.Count && spent < _far.BudgetNow && drawn < _farUniforms.Length; first += _farListings.Length)
         {
-            if (spent >= _far.BudgetNow || drawn >= _farUniforms.Length)
+            int batch = Math.Min(_farListings.Length, _farJobs.Count - first);
+            Parallel.For(0, batch, i =>
             {
-                break;
-            }
+                FarTiles.Job job = _farJobs[first + i];
+                Matrix4x4 jobViewProjection = job.ViewProjection;
+                GrassField.CollectFarTile(
+                    _farListings[i], job.Eye, in jobViewProjection, detailScale, toSun, land, flatCover, job.RegionMin, job.RegionMax, job.Span, pavedHere, patchesHere);
+            });
 
-            Matrix4x4 jobViewProjection = job.ViewProjection;
-            if (!_farField.ListFarTile(job.Eye, in jobViewProjection, detailScale, toSun, _land, flatCover, job.RegionMin, job.RegionMax, paved, patches, out FarTileLists lists))
+            for (int i = 0; i < batch; i++)
             {
-                break;
+                if (spent >= _far.BudgetNow || drawn >= _farUniforms.Length || !DrawFarTile(in frame, in live, _farJobs[first + i], _farListings[i], drawn, lawnSet, detailScale, toSun, time, ref spent))
+                {
+                    break;
+                }
+
+                drawn++;
             }
-
-            spent += lists.Instances();
-            Matrix4x4 sunViewProjection = SunShadow.Fit(toSun, lists.ShadowBoundsMin, lists.ShadowBoundsMax, out float shadowTexel, FarTiles.ShadowMapSize);
-            FrameUniforms uniforms = live;
-            uniforms.ViewProjection = job.ViewProjection;
-            uniforms.SunViewProjection = sunViewProjection;
-            uniforms.CameraPosition = new Vector4(job.Eye, 0f);
-            uniforms.CameraRight = new Vector4(job.Right, job.Frustum.X);
-            uniforms.CameraUp = new Vector4(job.Up, job.Frustum.Y);
-            uniforms.CameraForward = new Vector4(job.Forward, 0f);
-            uniforms.Resolution = new Vector4(FarTiles.PictureWidth, FarTiles.PictureHeight, 1f / FarTiles.PictureWidth, 1f / FarTiles.PictureHeight);
-            uniforms.Timing = new Vector4(time, 0f, 2f * job.Frustum.X / FarTiles.PictureWidth, live.Timing.W);
-            // Shadows from the picture's own map all through, as the lawn near has them.
-            uniforms.Shadow = new Vector4(1f / FarTiles.ShadowMapSize, 1e9f, 2e9f, 0f);
-            uniforms.Detail = new Vector4(1e9f, 2e9f, GrassLayer.Thatch.FadeStart, GrassLayer.Thatch.FadeEnd);
-            uniforms.Capture = new Vector4(1f, job.Frustum.Z, job.Frustum.W, detailScale);
-            uniforms.FarTiles = new Vector4(job.Far, 0f, 0f, 0f);
-
-            DescriptorSet frameSet = _farUniforms[drawn].Write(frame.Slot, in uniforms);
-            if (lists.Shadows)
-            {
-                _farShadowPass.Record(cmd, frameSet, lawnSet, lists.ShadowCasters, Fades.GrassToTheEnd, shadowTexel);
-            }
-
-            // (Its depth is kept: the picture is kept in three dimensions.)
-            _farScenePass.Record(cmd, frameSet, lawnSet, _farShadowPass.SampleSet, _sky.Set, _far.Target, lists.View, Fades.GrassToTheEnd, othersFollow: true);
-            _far.Drawn(cmd, in job, toSun);
-            drawn++;
         }
 
         _far.EndDrawing(frame.Slot);
         _farDrawn += drawn;
         _farFrames++;
+        _farFilling += _far.AnyMissing ? 1 : 0;
         _farCpu += System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+    }
+
+    /// <summary>Records one far tile's picture from its tiles of lawn (worked out already): its shadows, its ground and blades; and puts it into the atlas. False if the frame's list is full.</summary>
+    private bool DrawFarTile(
+        in Frame frame, in FrameUniforms live, in FarTiles.Job job, GrassField.FarListing listing, int drawn, DescriptorSet lawnSet, float detailScale,
+        Vector3 toSun, float time, ref long spent)
+    {
+        CommandBuffer cmd = frame.CommandBuffer;
+        if (!_farField.PlaceFarTile(listing, out FarTileLists lists))
+        {
+            return false;
+        }
+
+        spent += lists.Instances();
+        Matrix4x4 sunViewProjection = SunShadow.Fit(toSun, lists.ShadowBoundsMin, lists.ShadowBoundsMax, out float shadowTexel, FarTiles.ShadowMapSize);
+        FrameUniforms uniforms = live;
+        uniforms.ViewProjection = job.ViewProjection;
+        uniforms.SunViewProjection = sunViewProjection;
+        uniforms.CameraPosition = new Vector4(job.Eye, 0f);
+        uniforms.CameraRight = new Vector4(job.Right, job.Frustum.X);
+        uniforms.CameraUp = new Vector4(job.Up, job.Frustum.Y);
+        uniforms.CameraForward = new Vector4(job.Forward, 0f);
+        uniforms.Resolution = new Vector4(FarTiles.PictureWidth, FarTiles.PictureHeight, 1f / FarTiles.PictureWidth, 1f / FarTiles.PictureHeight);
+        uniforms.Timing = new Vector4(time, 0f, 2f * job.Frustum.X / FarTiles.PictureWidth, live.Timing.W);
+        // Shadows from the picture's own map all through, as the lawn near has them.
+        uniforms.Shadow = new Vector4(1f / FarTiles.ShadowMapSize, 1e9f, 2e9f, 0f);
+        uniforms.Detail = new Vector4(1e9f, 2e9f, GrassLayer.Thatch.FadeStart, GrassLayer.Thatch.FadeEnd);
+        uniforms.Capture = new Vector4(1f, job.Frustum.Z, job.Frustum.W, detailScale);
+        uniforms.FarTiles = new Vector4(job.Far, 0f, 0f, 0f);
+
+        DescriptorSet frameSet = _farUniforms[drawn].Write(frame.Slot, in uniforms);
+        if (lists.Shadows)
+        {
+            _farShadowPass.Record(cmd, frameSet, lawnSet, lists.ShadowCasters, Fades.GrassToTheEnd, shadowTexel);
+        }
+
+        // (Its depth is kept: the picture is kept in three dimensions.)
+        _farScenePass.Record(cmd, frameSet, lawnSet, _farShadowPass.SampleSet, _sky.Set, _far.Target, lists.View, Fades.GrassToTheEnd, othersFollow: true);
+        _far.Drawn(cmd, in job, toSun);
+
+        return true;
     }
 
     /// <summary>True if the far ground is drawn into kept pictures (FarTiles), false if shaded from what covers it. (Never in full detail.)</summary>
@@ -335,7 +367,7 @@ public sealed class LawnRenderer : IDisposable
         set => _farOn = value && _farAllowed;
     }
 
-    private long _farDrawn, _farFrames;
+    private long _farDrawn, _farFrames, _farFilling;
     private double _farCpu;
 
     /// <summary>The far tiles since the last report: how many pictures were drawn a frame, and the processor's time on them; then starts again.</summary>
@@ -343,8 +375,8 @@ public sealed class LawnRenderer : IDisposable
     {
         string report = _farFrames == 0
             ? "far tiles: none"
-            : $"far tiles: {(double)_farDrawn / _farFrames:0.00} pictures a frame, CPU {_farCpu / _farFrames:0.00} ms a frame; tiles {_far.Counts.Tiles}, in view {_far.Counts.InView}, pictures kept {_far.Counts.Kept} of {_far.Capacity}";
-        _farDrawn = _farFrames = 0;
+            : $"far tiles: {(double)_farDrawn / _farFrames:0.00} pictures a frame, CPU {_farCpu / _farFrames:0.00} ms a frame; {_farFilling} frames with tiles in view not drawn yet; tiles {_far.Counts.Tiles}, in view {_far.Counts.InView}, pictures kept {_far.Counts.Kept} of {_far.Capacity}";
+        _farDrawn = _farFrames = _farFilling = 0;
         _farCpu = 0;
         return report;
     }

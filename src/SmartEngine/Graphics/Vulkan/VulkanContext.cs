@@ -87,6 +87,9 @@ public sealed unsafe class VulkanContext : IDisposable
     /// <summary>The most samples per pixel a multisampled colour and depth target can both have on this GPU.</summary>
     public SampleCountFlags MaxSampleCount { get; private set; } = SampleCountFlags.Count1Bit;
 
+    /// <summary>The widest and tallest a 2D image may be on this GPU (texels).</summary>
+    public uint MaxImageDimension2D { get; private set; } = 4096;
+
     /// <summary>
     /// True if the device was made with this extension (one asked for as wanted, that the GPU has;
     /// or one the context always takes).
@@ -403,6 +406,7 @@ public sealed unsafe class VulkanContext : IDisposable
         }
 
         Vk.GetPhysicalDeviceProperties(_physicalDevice, out PhysicalDeviceProperties chosen);
+        MaxImageDimension2D = chosen.Limits.MaxImageDimension2D;
         SampleCountFlags supported = chosen.Limits.FramebufferColorSampleCounts & chosen.Limits.FramebufferDepthSampleCounts;
         foreach (SampleCountFlags samples in (ReadOnlySpan<SampleCountFlags>)
                  [SampleCountFlags.Count8Bit, SampleCountFlags.Count4Bit, SampleCountFlags.Count2Bit])

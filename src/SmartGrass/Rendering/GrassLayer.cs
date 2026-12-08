@@ -119,18 +119,28 @@ internal readonly record struct GrassLayer(
     };
 
     /// <summary>How many blades one draw of this kind makes on a run of tiles at a level of detail (an estimate of what it costs).</summary>
-    public long Instances(int level, uint tiles)
+    /// <param name="span">Tiles of lawn along a side of each entry (GrassField.CollectFarTile).</param>
+    public long Instances(int level, uint tiles, uint span = 1)
     {
-        uint stride = StrideAt(level);
-        uint perSide = Math.Max(CellsPerSide / stride, 1);
+        uint stride = StrideAt(level, span);
+        uint perSide = Math.Max(CellsPerSide * span / stride, 1);
         return (long)tiles * perSide * perSide * SlotsAt(level);
     }
 
-    /// <summary>Only one cell in stride x stride is drawn at a level (far off, where the far tiles' pictures need no more), for kinds whose cells it divides.</summary>
-    public uint StrideAt(int level)
+    /// <summary>
+    /// Only one cell in stride x stride is drawn at a level (far off, where the far tiles' pictures need
+    /// no more): as many as the level asks, or fewer, so that the stride divides the cells along an
+    /// entry's side.
+    /// </summary>
+    public uint StrideAt(int level, uint span = 1)
     {
         uint stride = GrassField.StrideAt(level);
-        return CellsPerSide % stride == 0 ? stride : 1;
+        while (stride > 1 && CellsPerSide * span % stride != 0)
+        {
+            stride /= 2;
+        }
+
+        return stride;
     }
 
     private static unsafe void DrawLayer(Vk vk, CommandBuffer cmd, PipelineLayout layout, ReadOnlySpan<TileRun> runs, float minWidth, GrassLayer layer)
@@ -159,12 +169,13 @@ internal readonly record struct GrassLayer(
                     MinWidth = minWidth,
                     FadeStart = layer.FadeStart,
                     FadeEnd = layer.FadeEnd,
-                    Stride = layer.StrideAt(level),
+                    Stride = layer.StrideAt(level, run.Span),
+                    Span = run.Span,
                 };
                 vk.CmdPushConstants(cmd, layout, ShaderStageFlags.VertexBit, 0, (uint)sizeof(LayerConstants), &constants);
 
                 // A blade is a triangle strip: two vertices per cut plus one at the tip.
-                vk.CmdDraw(cmd, 2 * segments + 1, (uint)layer.Instances(level, run.Count), 0, 0);
+                vk.CmdDraw(cmd, 2 * segments + 1, (uint)layer.Instances(level, run.Count, run.Span), 0, 0);
             }
         }
     }
@@ -205,4 +216,7 @@ internal struct LayerConstants
 
     /// <summary>Only one cell in stride x stride is drawn; 1 = every cell.</summary>
     public uint Stride;
+
+    /// <summary>Tiles of lawn along a side of each entry of the tile list: 1, or more far off (GrassField.CollectFarTile).</summary>
+    public uint Span;
 }
